@@ -1599,8 +1599,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("djinn-linux-aarch64"), b"new program").unwrap();
         std::fs::write(dir.join("djinn-linux-aarch64.sha256"), "abc123").unwrap();
+        // Not without the release's signed checksums, which the node checks.
+        let (_, body) = send(&state, Method::GET, "/api/nodes/me", None, node, true).await;
+        assert!(body.contains(r#""update":null"#), "{body}");
+        std::fs::write(dir.join("SHA256SUMS"), "abc123  djinn-linux-aarch64\n").unwrap();
+        std::fs::write(dir.join("SHA256SUMS.sig"), "00ff\n").unwrap();
         let (_, body) = send(&state, Method::GET, "/api/nodes/me", None, node, true).await;
         assert!(body.contains(r#""sha256":"abc123""#), "{body}");
+        assert!(body.contains(r#""signature":"00ff""#), "{body}");
         let (status, file) =
             send(&state, Method::GET, "/api/nodes/me/build", None, node, true).await;
         assert_eq!((status, file.as_str()), (StatusCode::OK, "new program"));

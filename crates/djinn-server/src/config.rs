@@ -22,6 +22,17 @@ pub struct Config {
     pub database: DatabaseConfig,
     pub audio: AudioConfig,
     pub go: GoConfig,
+    pub node: NodeConfig,
+}
+
+/// For a box set up as a node.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct NodeConfig {
+    /// Take unsigned test builds from the main DJINN, not only signed
+    /// releases. For testing nodes only: whoever runs that Main decides what
+    /// program the node runs.
+    pub test_builds: bool,
 }
 
 /// DJINN GO, personal listening. It's turned on and off in the app; this

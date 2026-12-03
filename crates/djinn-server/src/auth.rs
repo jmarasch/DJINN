@@ -1053,11 +1053,12 @@ struct BootstrapNode {
 }
 
 /// On a fresh install, makes this box a node instead of a main DJINN, with
-/// the same one-time token; DJINN starts again as a node.
+/// the same one-time token; DJINN starts again as a node. The browser that
+/// did it owns the node (`node_mode::OWNER_COOKIE`).
 async fn bootstrap_node(
     State(state): State<AppState>,
     Json(body): Json<BootstrapNode>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<axum::response::Response> {
     if !setup_allowed(&state, &body.token).await? {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
@@ -1071,9 +1072,14 @@ async fn bootstrap_node(
     if let Ok(mut token) = state.bootstrap_token.lock() {
         *token = None;
     }
+    let owner = crate::node_mode::new_owner(&state.store).await?;
     tracing::info!("set up as a node; starting again");
     state.update.restart(&state.shutdown_request);
-    Ok(StatusCode::ACCEPTED)
+    Ok((
+        StatusCode::ACCEPTED,
+        [(axum::http::header::SET_COOKIE, owner)],
+    )
+        .into_response())
 }
 
 async fn list_users(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Vec<User>>> {

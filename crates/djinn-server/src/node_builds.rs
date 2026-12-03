@@ -5,8 +5,10 @@
 //! file for that node's system and processor from its own release (checked against the
 //! signed SHA256SUMS, like Main's own updates), keeps it in
 //! `<db dir>/node-builds/<version>/`, and offers it in the node's next
-//! check-in. The node downloads it over its pinned connection, checks the
-//! sum, puts it in place and starts again. Only ever forward: an older
+//! check-in, with the release's SHA256SUMS and its signature. The node
+//! checks the signature against DJINN's release key itself (so not even
+//! Main can hand it a program of its own), downloads the file over its
+//! pinned connection, checks the sum, puts it in place and starts again. Only ever forward: an older
 //! program can't open a newer node's database.
 //!
 //! A local build goes the same way, so testing never means reinstalling a
@@ -115,12 +117,76 @@ pub struct NodeUpdate {
     pub version: String,
     /// SHA-256 of the file, in hex.
     pub sha256: String,
+    /// A release's SHA256SUMS and the release key's signature of it; none
+    /// for a local test build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sums: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+}
+
+/// Files kept beside a release's node builds: its checksums and their
+/// signature, passed on with each offer.
+const SUMS_FILE: &str = "SHA256SUMS";
+const SIGNATURE_FILE: &str = "SHA256SUMS.sig";
+
+/// The node's side: whether it may install `update` from Main. A release
+/// must come with SHA256SUMS signed by DJINN's release key, listing this
+/// node's file with the sum Main gave; an unsigned (local test) build only
+/// when `test_builds` is on in the node's own config. Never an older
+/// version than the node runs.
+pub fn may_install(
+    update: &NodeUpdate,
+    own_version: &str,
+    platform: &str,
+    test_builds: bool,
+) -> Result<(), String> {
+    may_install_with(
+        update,
+        own_version,
+        platform,
+        test_builds,
+        crate::update::release_signed,
+    )
+}
+
+fn may_install_with(
+    update: &NodeUpdate,
+    own_version: &str,
+    platform: &str,
+    test_builds: bool,
+    signed: impl Fn(&str, &str) -> bool,
+) -> Result<(), String> {
+    if crate::update::newer(own_version, &update.version) {
+        return Err(format!(
+            "Main offered {}, older than this node's {own_version}",
+            update.version
+        ));
+    }
+    match (&update.sums, &update.signature) {
+        (Some(sums), Some(signature)) => {
+            if !signed(sums, signature) {
+                return Err("Main offered an update not signed with DJINN's release key".into());
+            }
+            let name = asset(platform).ok_or("there are no releases for this computer")?;
+            match crate::update::expected_sum(sums, &name) {
+                Some(sum) if sum == update.sha256.to_lowercase() => Ok(()),
+                _ => Err("Main offered a file the release's signed checksums don't list".into()),
+            }
+        }
+        _ if test_builds => Ok(()),
+        _ => Err(
+            "Main offered a test build; this node only takes signed releases \
+             (test_builds under [node] in its config.toml allows them)"
+                .into(),
+        ),
+    }
 }
 
 /// The release file for a node's platform ("linux-aarch64" and so on), if
 /// releases have one. Main fetches it whatever it runs on itself: a Linux
 /// Main updates Windows nodes and a Windows Main updates Linux ones.
-fn asset(platform: &str) -> Option<String> {
+pub fn asset(platform: &str) -> Option<String> {
     match platform {
         "linux-x86_64" | "linux-aarch64" | "linux-arm" => Some(format!("djinn-{platform}")),
         "windows-x86_64" => Some("djinn-windows-x86_64.exe".to_owned()),
@@ -160,6 +226,8 @@ pub fn offer(state: &AppState, node: &djinn_store::Node, running: &Running) -> O
         return Some(NodeUpdate {
             version: build.version,
             sha256: build.sha256,
+            sums: None,
+            signature: None,
         });
     }
     if !should_update(VERSION, running.version.as_deref())
@@ -168,11 +236,16 @@ pub fn offer(state: &AppState, node: &djinn_store::Node, running: &Running) -> O
         return None;
     }
     let dir = builds_dir(state);
-    let sum = std::fs::read_to_string(dir.join(format!("{name}.sha256"))).ok();
-    match sum {
-        Some(sum) if dir.join(&name).is_file() => Some(NodeUpdate {
+    let read = |file: &str| std::fs::read_to_string(dir.join(file)).ok();
+    let sum = read(&format!("{name}.sha256"));
+    // Builds fetched before nodes checked signatures have no checksums
+    // beside them: fetched again.
+    match (sum, read(SUMS_FILE), read(SIGNATURE_FILE)) {
+        (Some(sum), Some(sums), Some(signature)) if dir.join(&name).is_file() => Some(NodeUpdate {
             version: VERSION.to_owned(),
             sha256: sum.trim().to_owned(),
+            sums: Some(sums),
+            signature: Some(signature.trim().to_owned()),
         }),
         _ => {
             fetch(dir, name);
@@ -248,6 +321,8 @@ async fn download(dir: &Path, name: &str) -> Result<(), String> {
     let part = dir.join(format!("{name}.part"));
     std::fs::write(&part, &bytes).map_err(|e| e.to_string())?;
     std::fs::rename(&part, dir.join(name)).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(SUMS_FILE), &release.sums).map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(SIGNATURE_FILE), &release.signature).map_err(|e| e.to_string())?;
     std::fs::write(dir.join(format!("{name}.sha256")), &got).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -355,6 +430,72 @@ mod tests {
         assert!(opens_its_database(56, &running(Some(50))));
         assert!(opens_its_database(56, &running(None)), "an older node");
         assert!(!opens_its_database(56, &running(Some(67))));
+    }
+
+    #[test]
+    fn a_node_takes_only_signed_releases_unless_it_allows_test_builds() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let key = SigningKey::from_bytes(&[9u8; 32]);
+        let public = crate::security::hex(key.verifying_key().as_bytes());
+        let sums = "aa11  djinn-linux-aarch64\nbb22  djinn-linux-x86_64\n".to_owned();
+        let signature = crate::security::hex(&key.sign(sums.as_bytes()).to_bytes());
+        let check = |update: &NodeUpdate, test_builds: bool| {
+            may_install_with(
+                update,
+                "2026.11.27",
+                "linux-aarch64",
+                test_builds,
+                |sums, sig| crate::update::signed(sums.as_bytes(), sig, &public),
+            )
+        };
+        let release = NodeUpdate {
+            version: "2026.12.4".into(),
+            sha256: "AA11".into(),
+            sums: Some(sums.clone()),
+            signature: Some(signature.clone()),
+        };
+        assert_eq!(check(&release, false), Ok(()));
+
+        let other_file = NodeUpdate {
+            sha256: "bb22".into(),
+            ..release.clone()
+        };
+        assert!(check(&other_file, true).is_err(), "another platform's file");
+        let tampered = NodeUpdate {
+            sums: Some(sums.replace("aa11", "cc33")),
+            sha256: "cc33".into(),
+            ..release.clone()
+        };
+        assert!(
+            check(&tampered, true).is_err(),
+            "checksums changed after signing"
+        );
+        let older = NodeUpdate {
+            version: "2026.11.20".into(),
+            ..release.clone()
+        };
+        assert!(check(&older, true).is_err(), "never back");
+
+        let test_build = NodeUpdate {
+            version: "2026.12.4-nightly".into(),
+            sha256: "dd44".into(),
+            sums: None,
+            signature: None,
+        };
+        assert!(check(&test_build, false).is_err(), "unsigned, not allowed");
+        assert_eq!(check(&test_build, true), Ok(()));
+        let half = NodeUpdate {
+            signature: None,
+            ..release
+        };
+        assert!(
+            check(&half, false).is_err(),
+            "checksums without a signature"
+        );
+        assert!(
+            may_install(&test_build, "2026.11.27", "linux-aarch64", false).is_err(),
+            "the real key"
+        );
     }
 
     #[test]

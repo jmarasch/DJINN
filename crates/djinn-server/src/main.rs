@@ -235,10 +235,12 @@ async fn run() -> anyhow::Result<()> {
                 .first()
                 .cloned()
                 .unwrap_or_default();
+            let code = node_mode::owner_code(&store).await?;
             write_banner(
                 banner,
                 &format!(
-                    "DJINN node: {url}/node (or http://{}.local:8066/node)\n",
+                    "DJINN node: {url}/node (or http://{}.local:8066/node)\n\
+                     Node code (to change its main DJINN from another browser): {code}\n",
                     go_announce::computer_name()
                 ),
             );
@@ -254,6 +256,7 @@ async fn run() -> anyhow::Result<()> {
             store,
             &config.database.path,
             config.server.listen,
+            config.node.test_builds,
             stop,
             until,
         )

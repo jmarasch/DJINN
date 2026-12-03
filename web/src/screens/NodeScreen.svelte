@@ -52,6 +52,34 @@
   let busy = $state(false)
   let editing = $state(false)
   let speakerOpen = $state(false)
+  /** This browser may point the node at a Main; the code, on its own screen. */
+  let owner = $state<{ owner: boolean; code: string | null } | null>(null)
+  let ownerCode = $state('')
+
+  async function loadOwner() {
+    const res = await fetch('/api/node/owner').catch(() => null)
+    if (res?.ok) owner = await res.json()
+  }
+
+  async function enterCode(e: SubmitEvent) {
+    e.preventDefault()
+    busy = true
+    error = ''
+    try {
+      const res = await fetch('/api/node/owner', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ code: ownerCode }),
+      })
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? t('common.failed'))
+      ownerCode = ''
+      await loadOwner()
+    } catch (e) {
+      error = e instanceof Error ? e.message : t('common.failed')
+    } finally {
+      busy = false
+    }
+  }
   let speakerView = $state<{ audio: NodeAudio | null; speakers: NodeSpeaker[] } | null>(null)
 
   async function openSpeaker() {
@@ -153,6 +181,7 @@
   onMount(() => {
     document.title = 'DJINN node'
     void load()
+    void loadOwner()
     if (showCode) void loadJoin()
     void checkManaging()
     const timer = setInterval(load, 3000)
@@ -172,6 +201,7 @@
       if (!res.ok) throw new Error(data?.error ?? t('common.failed'))
       status = data
       editing = false
+      void loadOwner()
     } catch (e) {
       error = e instanceof Error ? e.message : t('common.failed')
     } finally {
@@ -322,6 +352,10 @@
                   })}
             </dd>
           {/if}
+          {#if owner?.code && status.pairing !== 'joined'}
+            <dt>{t('np2.owner_code')}</dt>
+            <dd><code>{owner.code}</code></dd>
+          {/if}
           {#if status.code && status.pairing === 'waiting'}
             <dt>{t('np2.request_code')}</dt>
             <dd class="code big">{status.code}</dd>
@@ -349,6 +383,16 @@
             <p class="small muted">{t('np2.arriving')}</p>
           {/if}
         {/if}
+        {#if status.pairing !== 'joined' && owner && !owner.owner}
+          <form class="owner" onsubmit={enterCode}>
+            <p class="small muted">{t('np2.owner_note')}</p>
+            <label>
+              {t('np2.owner_code')}
+              <input bind:value={ownerCode} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20" required />
+            </label>
+            <button class="primary" disabled={busy}>{t('np2.owner_enter')}</button>
+          </form>
+        {:else}
         <div class="buttons">
           {#if status.pairing === 'waiting'}
             <button disabled={busy} onclick={() => ((editing = true), (address = status?.main ?? ''))}>
@@ -361,6 +405,7 @@
             </button>
           {/if}
         </div>
+        {/if}
       {/if}
     {/if}
   </div>
@@ -373,6 +418,11 @@
 {#if onScreen}<ScaleWarning />{/if}
 
 <style>
+  .owner {
+    display: grid;
+    gap: 0.6rem;
+  }
+
   .join {
     align-items: center;
     text-align: center;
