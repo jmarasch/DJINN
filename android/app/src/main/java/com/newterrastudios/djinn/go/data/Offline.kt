@@ -415,7 +415,11 @@ enum class WhenAway { Nothing, Lock, Delete }
 /** What the admin's rules say to do with kept songs, given the last word from the server. */
 fun whenAway(lastContact: Long, now: Long, rules: KeepRules): WhenAway {
     // Never having reached the server isn't being away.
-    if (lastContact == 0L || now - lastContact <= rules.awayDays * DAY_MS) return WhenAway.Nothing
+    if (lastContact == 0L) return WhenAway.Nothing
+    // A clock set back to before the last word from the server can't count
+    // as just now: it counts as away for good.
+    val rolledBack = now < lastContact - DAY_MS
+    if (!rolledBack && now - lastContact <= rules.awayDays * DAY_MS) return WhenAway.Nothing
     return when (rules.away) {
         "off" -> WhenAway.Nothing
         "delete" -> WhenAway.Delete
@@ -595,12 +599,26 @@ class OfflineStore(
             } catch (_: IOException) {
                 // An older server: the language stays as it was.
             }
-        } catch (_: IOException) {
-            when (whenAway(prefs.lastContact, now, prefs.keepRules)) {
-                WhenAway.Nothing -> prefs.awayLocked = false
-                WhenAway.Lock -> prefs.awayLocked = true
-                WhenAway.Delete -> deleteEverything()
+        } catch (e: ApiException) {
+            // The server answered and said no (this account may no longer use
+            // GO): kept songs lock until it says yes again. Other answers
+            // (the server unwell) count as not reaching it.
+            if (e.status == 401 || e.status == 403) {
+                prefs.awayLocked = true
+            } else {
+                away(now)
             }
+        } catch (_: IOException) {
+            away(now)
+        }
+    }
+
+    /** The server couldn't be reached: what the admin's rules say to do. */
+    private suspend fun away(now: Long) {
+        when (whenAway(prefs.lastContact, now, prefs.keepRules)) {
+            WhenAway.Nothing -> prefs.awayLocked = false
+            WhenAway.Lock -> prefs.awayLocked = true
+            WhenAway.Delete -> deleteEverything()
         }
     }
 

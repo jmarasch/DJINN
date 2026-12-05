@@ -70,13 +70,18 @@ class GoApi(private val account: Account) {
         .addNetworkInterceptor(Interceptor { chain ->
             val url = chain.request().url
             val expected = serverAt(account.servers.value, url.host, url.port)?.pin
+            // Not handshake().peerCertificates, which is empty for a certificate no authority signed.
+            val socket = chain.connection()?.socket() as? SSLSocket
+            val presented = runCatching { socket?.session?.peerCertificates?.firstOrNull() }.getOrNull()
             if (expected != null) {
-                // Not handshake().peerCertificates, which is empty for a certificate no authority signed.
-                val socket = chain.connection()?.socket() as? SSLSocket
-                val presented = socket?.session?.peerCertificates?.firstOrNull()
                 if (presented == null || fingerprint(presented) != expected) {
                     throw CertificateChanged()
                 }
+            } else if (presented != null && fingerprint(presented) in pins()) {
+                // A server that should have a real certificate showed another
+                // saved server's own one: the trust above let it through only
+                // because it's pinned for that other server.
+                throw CertificateChanged()
             }
             chain.proceed(chain.request())
         })

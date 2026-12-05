@@ -47,6 +47,10 @@ Add `-s -- --autostart` after `sh` to start DJINN when you log in. To look
 before you run it, download `djinn-linux-x86_64.tar.gz`, unpack it, and run
 `./djinn/install.sh`. It needs no root rights.
 
+The script checks the download's signature with OpenSSL 3 and stops if it
+can't (install `openssl` first). To install without the check anyway, run it
+with `DJINN_ALLOW_UNSIGNED=1` in front of `sh`.
+
 ### PC install disc
 
 `djinn-installer-pc-x86_64.iso` turns a spare PC into a DJINN box with nothing

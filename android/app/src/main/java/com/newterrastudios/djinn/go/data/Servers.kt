@@ -75,6 +75,14 @@ class Account(context: Context) {
     private val prefs = context.getSharedPreferences("account", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val _servers = MutableStateFlow(load())
+
+    init {
+        // Tokens saved before they were encrypted get encrypted now.
+        val saved = prefs.getString(SERVERS, null).orEmpty()
+        if (_servers.value.any { it.token != null } && !saved.contains("k1:")) {
+            prefs.edit { putString(SERVERS, json.encodeToString(_servers.value.map { it.copy(token = TokenSeal.seal(it.token)) })) }
+        }
+    }
     private val _current = MutableStateFlow(_servers.value.firstOrNull { it.address == prefs.getString(CURRENT, null) })
     private val _signedIn = MutableStateFlow(_current.value?.token != null && _current.value?.accountId != null)
     /** A new sign-in's token, while finding out whose it is. */
@@ -103,11 +111,12 @@ class Account(context: Context) {
         prefs.getString(SERVERS, null)
             ?.let { runCatching { json.decodeFromString<List<SavedServer>>(it) }.getOrNull() }
             .orEmpty()
+            .map { it.copy(token = TokenSeal.open(it.token)) }
 
     @Synchronized
     private fun save(servers: List<SavedServer>, current: String?) {
         prefs.edit {
-            putString(SERVERS, json.encodeToString(servers))
+            putString(SERVERS, json.encodeToString(servers.map { it.copy(token = TokenSeal.seal(it.token)) }))
             if (current != null) putString(CURRENT, current) else remove(CURRENT)
         }
         val now = servers.firstOrNull { it.address == current }
@@ -144,8 +153,20 @@ class Account(context: Context) {
         save(left, _current.value?.address?.takeIf { it != server.address })
     }
 
+    /**
+     * A server heard at a new address is followed only once it shows the
+     * certificate saved for it: anyone on a network can announce a server's
+     * id, and a wrong address saved would cut the phone off from it.
+     */
+    suspend fun followIfSame(id: String, address: String) {
+        val known = _servers.value.firstOrNull { it.id == id && it.pin != null } ?: return
+        val secure = withScheme(address, "https") ?: return
+        if (known.address == secure) return
+        if (certificateAt(secure) == known.pin) moved(id, address)
+    }
+
     /** A server with a certificate to check can safely follow a new address. */
-    fun moved(id: String, address: String) {
+    private fun moved(id: String, address: String) {
         val known = _servers.value.firstOrNull { it.id == id && it.pin != null } ?: return
         val secure = withScheme(address, "https") ?: return
         if (known.address == secure) return
@@ -211,6 +232,24 @@ class PinnedHostnames(private val pins: () -> Set<String>) : HostnameVerifier {
         if (leaf != null && fingerprint(leaf) in pins()) return true
         return HttpsURLConnection.getDefaultHostnameVerifier().verify(hostname, session)
     }
+}
+
+/** The fingerprint of the certificate a server at `address` presents, or null. Sends nothing private. */
+internal suspend fun certificateAt(address: String): String? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    runCatching {
+        val reader = CertificateReader()
+        val client = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .sslSocketFactory(
+                javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(reader), null) }.socketFactory,
+                reader,
+            )
+            .hostnameVerifier { _, _ -> true }
+            .build()
+        client.newCall(okhttp3.Request.Builder().url("$address/api/go/hello").build()).execute().close()
+        reader.seen?.let(::fingerprint)
+    }.getOrNull()
 }
 
 /** For the one request that reads a certificate before anything is trusted. Sends nothing private. */
