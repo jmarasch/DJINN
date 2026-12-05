@@ -70,9 +70,19 @@ fn discover_cast(wait: Duration) -> Vec<Device> {
         let mdns_sd::ServiceEvent::ServiceResolved(service) = event else {
             continue;
         };
-        let Some(ip) = service.get_addresses_v4().into_iter().next() else {
+        // Only a device on the home network, on a port a program of its
+        // own listens on (Cast uses 8009, groups a high one): anyone can
+        // announce a "Cast device", and DJINN hands it the stream's link.
+        let Some(ip) = service
+            .get_addresses_v4()
+            .into_iter()
+            .find(|ip| upnp::on_lan(IpAddr::V4(*ip)))
+        else {
             continue;
         };
+        if service.port < 1024 {
+            continue;
+        }
         let txt = |key: &str| service.get_property_val_str(key).map(str::to_owned);
         let Some(id) = txt("id") else { continue };
         let model = txt("md");

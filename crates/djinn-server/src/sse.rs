@@ -21,7 +21,11 @@ use crate::state::AppState;
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Audience {
-    /// Signed-in people: everything.
+    /// Admins: everything.
+    Admin,
+    /// Other signed-in people: everything their screens show, not the
+    /// house's running of things (cast devices, song identification, artist
+    /// lookups), which only Admin's pages show.
     Member,
     /// The TV page: playback and queue only.
     Tv,
@@ -30,7 +34,13 @@ enum Audience {
 impl Audience {
     fn wants(self, event: &ServerEvent) -> bool {
         match self {
-            Self::Member => true,
+            Self::Admin => true,
+            Self::Member => !matches!(
+                event,
+                ServerEvent::CastStatus(_)
+                    | ServerEvent::IdentifyStatus(_)
+                    | ServerEvent::ArtistLookup(_)
+            ),
             Self::Tv => matches!(
                 event,
                 ServerEvent::Hello { .. }
@@ -91,7 +101,12 @@ pub async fn events(
 ) -> ApiResult<Sse<impl Stream<Item = Result<Event, Infallible>>>> {
     let room = state.room_of(user.id).await;
     let here = state.presence.arrive(room, user.id);
-    live(state, Audience::Member, room, Some(here)).await
+    let audience = if user.is_admin() {
+        Audience::Admin
+    } else {
+        Audience::Member
+    };
+    live(state, audience, room, Some(here)).await
 }
 
 /// The TV page's feed. Public while the TV page is on.

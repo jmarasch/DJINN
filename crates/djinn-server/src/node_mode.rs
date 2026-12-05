@@ -184,6 +184,9 @@ pub struct FoundMain {
     pub joining: bool,
 }
 
+/// Manage cookies: until when each works, and the address it works from.
+type Managers = std::collections::HashMap<String, (std::time::Instant, Option<String>)>;
+
 /// The node's running parts.
 #[derive(Clone)]
 pub struct Node {
@@ -210,7 +213,9 @@ pub struct Node {
     held: Arc<AtomicBool>,
     /// Browsers let in to manage this node (by a link from Main's Admin >
     /// Nodes > Manage), and until when.
-    managers: Arc<Mutex<std::collections::HashMap<String, std::time::Instant>>>,
+    /// The address each was let in from: the cookie only works from there,
+    /// since the node's page is plain HTTP on the home network.
+    managers: Arc<Mutex<Managers>>,
     /// Putting an update from Main in place now; and when the last try
     /// failed, so it isn't tried again on every check-in.
     updating: Arc<AtomicBool>,
@@ -1378,7 +1383,7 @@ impl Node {
     /// Sends settings changed on this node's page to Main, which keeps them.
     /// Asks Main whether a manage link is real and for this node; if so,
     /// lets the browser in and gives back its cookie value.
-    async fn let_in(&self, token: &str) -> Result<String, String> {
+    async fn let_in(&self, token: &str, from: Option<String>) -> Result<String, String> {
         let (main, pin) = self
             .joined_main()
             .await
@@ -1399,8 +1404,8 @@ impl Node {
         let cookie = crate::security::random_hex(16).map_err(|e| e.to_string())?;
         if let Ok(mut managers) = self.managers.lock() {
             let now = std::time::Instant::now();
-            managers.retain(|_, until| *until > now);
-            managers.insert(cookie.clone(), now + MANAGE_FOR);
+            managers.retain(|_, (until, _)| *until > now);
+            managers.insert(cookie.clone(), (now + MANAGE_FOR, from));
         }
         Ok(cookie)
     }
@@ -1411,9 +1416,12 @@ impl Node {
             return false;
         };
         let now = std::time::Instant::now();
-        self.managers
-            .lock()
-            .is_ok_and(|managers| managers.get(&cookie).is_some_and(|until| *until > now))
+        let from = peer_of(headers);
+        self.managers.lock().is_ok_and(|managers| {
+            managers
+                .get(&cookie)
+                .is_some_and(|(until, at)| *until > now && *at == from)
+        })
     }
 
     async fn save_audio(&self, audio: &crate::nodes::AudioSettings) -> Result<(), String> {
@@ -1898,7 +1906,34 @@ pub fn router(node: Node) -> Router {
         .fallback(crate::web::static_handler)
         .layer(axum::middleware::from_fn(crate::security::same_origin))
         .layer(axum::middleware::from_fn(node_headers))
+        .layer(axum::middleware::from_fn(note_peer))
         .with_state(node)
+}
+
+/// Where the node's page notes the address a request came from, for the
+/// manage cookie. Whatever a browser sent under this name is dropped first.
+const PEER_HEADER: &str = "x-djinn-node-peer";
+
+async fn note_peer(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    request.headers_mut().remove(PEER_HEADER);
+    let peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0.ip().to_canonical().to_string());
+    if let Some(value) = peer.and_then(|p| axum::http::HeaderValue::from_str(&p).ok()) {
+        request.headers_mut().insert(PEER_HEADER, value);
+    }
+    next.run(request).await
+}
+
+fn peer_of(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get(PEER_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
 }
 
 /// The same security headers as Main's pages, with the node's own policy.
@@ -1979,10 +2014,11 @@ struct ManageBody {
 /// may manage the node for a while.
 async fn manage(
     State(node): State<Node>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<ManageBody>,
 ) -> ApiResult<axum::response::Response> {
     let cookie = node
-        .let_in(&body.token)
+        .let_in(&body.token, peer_of(&headers))
         .await
         .map_err(|e| ApiError::new(StatusCode::FORBIDDEN, e))?;
     let set = format!(
@@ -3145,10 +3181,10 @@ mod tests {
             assert_eq!(res.status(), StatusCode::FORBIDDEN, "{path}");
         }
 
-        node.managers
-            .lock()
-            .unwrap()
-            .insert("let-in".to_owned(), std::time::Instant::now() + MANAGE_FOR);
+        node.managers.lock().unwrap().insert(
+            "let-in".to_owned(),
+            (std::time::Instant::now() + MANAGE_FOR, None),
+        );
         for path in [
             "/api/node/diagnostics",
             "/api/node/log",

@@ -195,16 +195,8 @@ impl Gateway {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        let description = client
-            .get(url.clone())
-            .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?;
-        if description.len() > 256_000 {
-            bail!("router description is too large");
-        }
+        let description =
+            read_capped(client.get(url.clone()).send().await?.error_for_status()?).await?;
         let service = service_from_description(&description)?;
         let control = url.join(&service.1)?;
         if control.host_str() != url.host_str()
@@ -243,10 +235,8 @@ impl Gateway {
             .body(body)
             .send()
             .await?
-            .error_for_status()?
-            .text()
-            .await?;
-        Ok(result)
+            .error_for_status()?;
+        read_capped(result).await
     }
 
     async fn map(&self, hostname: &str) -> anyhow::Result<Ipv4Addr> {
@@ -308,6 +298,18 @@ impl Gateway {
     }
 }
 
+/// A router's answer, read only as far as any real one goes.
+async fn read_capped(mut response: reqwest::Response) -> anyhow::Result<String> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > 256_000 {
+            bail!("the router's answer is too large");
+        }
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn service_from_description(description: &str) -> anyhow::Result<(String, String)> {
     let doc = roxmltree::Document::parse(description)?;
     doc.descendants()
@@ -317,7 +319,10 @@ fn service_from_description(description: &str) -> anyhow::Result<(String, String
                 .children()
                 .find(|c| c.has_tag_name("serviceType"))?
                 .text()?;
-            if !kind.contains("WANIPConnection") && !kind.contains("WANPPPConnection") {
+            let plain = kind
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-'));
+            if !plain || (!kind.contains("WANIPConnection") && !kind.contains("WANPPPConnection")) {
                 return None;
             }
             let path = node

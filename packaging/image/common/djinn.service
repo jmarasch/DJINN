@@ -21,6 +21,16 @@ Restart=always
 RestartSec=3
 # DJINN's own shutdown saves where the song was.
 TimeoutStopSec=20
+# Hardening that leaves what DJINN does alone: it updates itself in
+# /opt/djinn, writes to music folders wherever they're mounted, and may
+# restart the computer through sudo (so no NoNewPrivileges or ProtectSystem).
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictNamespaces=yes
 
 [Install]
 WantedBy=multi-user.target

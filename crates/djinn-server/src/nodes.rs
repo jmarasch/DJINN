@@ -227,6 +227,13 @@ impl FromRequestParts<AppState> for NodeAuth {
             .and_then(|v| v.strip_prefix("Node "))
             .ok_or_else(unknown)?;
         let (node_id, secret) = value.split_once(':').ok_or_else(unknown)?;
+        // Wrong secrets from one address are limited, counted before
+        // checking; a right one doesn't count.
+        let ip = crate::security::peer(&parts.extensions);
+        state
+            .limiter
+            .begin_key("node", ip, NODE_TRIES)
+            .map_err(crate::auth::too_many_tries)?;
         let node = state
             .store
             .node_by_node_id(node_id)
@@ -235,9 +242,14 @@ impl FromRequestParts<AppState> for NodeAuth {
         if !same(&hash_secret(secret), &node.secret_hash) {
             return Err(unknown());
         }
+        state.limiter.key_ok("node", ip, NODE_TRIES);
         Ok(NodeAuth(node))
     }
 }
+
+/// Wrong node secrets allowed from one address in the limiter's window (a
+/// kicked node asks a few times before it notices).
+const NODE_TRIES: usize = 30;
 
 /// How many speakers a node may play to at once, the first included.
 pub const MAX_NODE_OUTPUTS: usize = 6;
@@ -1244,6 +1256,9 @@ async fn put_my_devices(
     NodeAuth(node): NodeAuth,
     Json(body): Json<Speakers>,
 ) -> ApiResult<StatusCode> {
+    if node.status != "approved" {
+        return Err(ApiError::forbidden());
+    }
     let devices: Vec<Speaker> = body
         .devices
         .into_iter()

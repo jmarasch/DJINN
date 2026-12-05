@@ -141,8 +141,9 @@ async fn upload(
             (decodes, djinn_library::basics(&path))
         }
     })
-    .await
-    .map_err(anyhow::Error::from)?;
+    .await;
+    // A file that crashes the reader is no song either, and doesn't stay.
+    let checked = checked.unwrap_or((false, None));
     let basics = match checked {
         (true, Some(basics)) => basics,
         _ => {
@@ -236,16 +237,7 @@ fn clean_name(name: &str, fallback: &str) -> String {
         .collect();
     let trimmed = cleaned.trim().trim_matches('.').trim();
     let short: String = trimmed.chars().take(120).collect();
-    let reserved = matches!(
-        short
-            .split('.')
-            .next()
-            .unwrap_or("")
-            .to_ascii_uppercase()
-            .as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "COM1" | "COM2" | "COM3" | "LPT1" | "LPT2" | "LPT3"
-    );
-    if short.is_empty() || reserved {
+    if short.is_empty() || crate::editor_api::windows_reserved(&short) {
         fallback.to_owned()
     } else {
         short
@@ -436,11 +428,18 @@ async fn get_settings(
     Ok(Json(settings_view(&state).await?))
 }
 
+/// Saves the upload settings. Moving where approved uploads go writes music
+/// into a new place (and makes it a library folder), so that's a protected
+/// action, like approving.
 async fn put_settings(
-    _: AdminUser,
+    session: crate::auth::CurrentSession,
+    device: crate::auth::Device,
     State(state): State<AppState>,
     Json(body): Json<UploadSettings>,
 ) -> ApiResult<Json<UploadSettings>> {
+    if !session.user.is_admin() {
+        return Err(ApiError::forbidden());
+    }
     if !(1..=4096).contains(&body.max_mb) {
         return Err(ApiError::bad_request("the size limit must be 1 to 4096 MB"));
     }
@@ -450,7 +449,27 @@ async fn put_settings(
             "give the full path of a folder, like D:\\Music\\Uploads",
         ));
     }
-    state.store.set_setting(UPLOAD_FOLDER, folder).await?;
+    let now = state
+        .store
+        .get_setting(UPLOAD_FOLDER)
+        .await?
+        .unwrap_or_default();
+    if now.trim() != folder {
+        crate::protected::require_open(&state, &session).await?;
+        state.store.set_setting(UPLOAD_FOLDER, folder).await?;
+        crate::protected::audit(
+            &state,
+            &session.user,
+            device.ip.as_deref(),
+            "upload_folder",
+            if folder.is_empty() {
+                "(default)"
+            } else {
+                folder
+            },
+        )
+        .await;
+    }
     state
         .store
         .set_setting(UPLOAD_MAX_MB, &body.max_mb.to_string())
@@ -468,6 +487,9 @@ mod tests {
         assert_eq!(clean_name("b:c?.flac", "x"), "b_c_.flac");
         assert_eq!(clean_name("  ...  ", "Singles"), "Singles");
         assert_eq!(clean_name("CON.mp3", "song"), "song");
+        assert_eq!(clean_name("com7.flac", "song"), "song");
+        assert_eq!(clean_name("LPT9", "song"), "song");
+        assert_eq!(clean_name("COM10.mp3", "song"), "COM10.mp3");
         assert_eq!(clean_name("AC/DC", "Unknown"), "AC_DC");
         assert_eq!(clean_name("Sigur Rós", "x"), "Sigur Rós");
     }

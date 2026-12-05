@@ -129,7 +129,6 @@
     const params = new URLSearchParams(location.search)
     const token = params.get('manage')
     const back = params.get('back')
-    if (back && /^https?:\/\//.test(back)) sessionStorage.setItem(BACK_KEY, back)
     if (token || back) {
       params.delete('manage')
       params.delete('back')
@@ -145,6 +144,10 @@
         body: JSON.stringify({ token }),
       }).catch(() => null)
       if (res && !res.ok) error = (await res.json().catch(() => null))?.error ?? t('np2.bad_link')
+      // Where Exit goes is only kept from a link Main itself made (its
+      // manage token checked out), so a made-up link can't send anyone
+      // off to another site.
+      else if (res?.ok && back && /^https?:\/\//.test(back)) sessionStorage.setItem(BACK_KEY, back)
     }
     const res = await fetch('/api/node/manage').catch(() => null)
     managing = !!res?.ok && !!(await res.json()).managing

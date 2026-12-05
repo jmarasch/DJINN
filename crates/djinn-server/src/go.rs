@@ -714,26 +714,23 @@ async fn play(
     let token = new_token()?;
     let now = Instant::now();
     if let Ok(mut grants) = state.go.grants.lock() {
-        grants.retain(|_, g| g.expires > now);
-        grants.insert(
-            token.clone(),
-            Grant {
-                user_id: me.user.id,
-                username: me.user.name().to_owned(),
-                session_id: me.session_id,
-                title: match &track.artist {
-                    Some(artist) => format!("{artist} - {}", track.title),
-                    None => track.title.clone(),
-                },
-                path,
-                max_streams: permissions.max_streams,
-                downloads: permissions.downloads,
-                convert_kbps: convert_kbps.filter(|_| convert),
-                vbr: false,
-                offline: false,
-                expires: now + GRANT_LIFE,
+        let grant = Grant {
+            user_id: me.user.id,
+            username: me.user.name().to_owned(),
+            session_id: me.session_id,
+            title: match &track.artist {
+                Some(artist) => format!("{artist} - {}", track.title),
+                None => track.title.clone(),
             },
-        );
+            path,
+            max_streams: permissions.max_streams,
+            downloads: permissions.downloads,
+            convert_kbps: convert_kbps.filter(|_| convert),
+            vbr: false,
+            offline: false,
+            expires: now + GRANT_LIFE,
+        };
+        keep_grant(&mut grants, token.clone(), grant, now);
     }
     let url = format!("/go/stream/{token}");
     Ok(Json(PlayLinks {
@@ -830,23 +827,20 @@ async fn offline_link(
     let token = new_token()?;
     let now = Instant::now();
     if let Ok(mut grants) = state.go.grants.lock() {
-        grants.retain(|_, g| g.expires > now);
-        grants.insert(
-            token.clone(),
-            Grant {
-                user_id: me.user.id,
-                username: me.user.name().to_owned(),
-                session_id: me.session_id,
-                title: track.title,
-                path,
-                max_streams: 0,
-                downloads: true,
-                convert_kbps: kbps,
-                vbr: query.vbr,
-                offline: true,
-                expires: now + GRANT_LIFE,
-            },
-        );
+        let grant = Grant {
+            user_id: me.user.id,
+            username: me.user.name().to_owned(),
+            session_id: me.session_id,
+            title: track.title,
+            path,
+            max_streams: 0,
+            downloads: true,
+            convert_kbps: kbps,
+            vbr: query.vbr,
+            offline: true,
+            expires: now + GRANT_LIFE,
+        };
+        keep_grant(&mut grants, token.clone(), grant, now);
     }
     Ok(Json(OfflineLink {
         url: format!("/go/stream/{token}"),
@@ -856,6 +850,38 @@ async fn offline_link(
         convert_refused: wanted.is_some() && !allowed,
         version,
     }))
+}
+
+/// Play links kept per device and in all: plenty for any queue, and a stop
+/// for a loop asking for links until the memory runs out. The oldest go
+/// first.
+const GRANTS_PER_SESSION: usize = 500;
+const GRANTS_IN_ALL: usize = 20_000;
+
+/// Keeps a new play link, making room under the limits.
+fn keep_grant(grants: &mut HashMap<String, Grant>, token: String, grant: Grant, now: Instant) {
+    grants.retain(|_, g| g.expires > now);
+    let session = grant.session_id;
+    let oldest = |grants: &HashMap<String, Grant>, mine: bool| {
+        grants
+            .iter()
+            .filter(|(_, g)| !mine || g.session_id == session)
+            .min_by_key(|(_, g)| g.expires)
+            .map(|(token, _)| token.clone())
+    };
+    while grants.values().filter(|g| g.session_id == session).count() >= GRANTS_PER_SESSION {
+        let Some(token) = oldest(grants, true) else {
+            break;
+        };
+        grants.remove(&token);
+    }
+    while grants.len() >= GRANTS_IN_ALL {
+        let Some(token) = oldest(grants, false) else {
+            break;
+        };
+        grants.remove(&token);
+    }
+    grants.insert(token, grant);
 }
 
 #[derive(Deserialize)]
@@ -871,6 +897,7 @@ async fn stream(
     State(state): State<AppState>,
     Path(token): Path<String>,
     Query(query): Query<StreamQuery>,
+    device: crate::auth::Device,
     request: Request,
 ) -> Response {
     let now = Instant::now();
@@ -890,6 +917,33 @@ async fn stream(
             return ApiError::new(StatusCode::FORBIDDEN, "this link has expired").into_response()
         }
         Err(e) => return ApiError::from(e).into_response(),
+    }
+    // The account's role as it is now, not when the link was made: a role
+    // changed since, or GO taken away (or away from home), applies at once.
+    let user = match state.store.user(grant.user_id).await {
+        Ok(Some(user)) => user,
+        Ok(None) => return ApiError::forbidden().into_response(),
+        Err(e) => return ApiError::from(e).into_response(),
+    };
+    match crate::auth::go_refusal(&state, &user, &device).await {
+        Ok(None) => {}
+        Ok(Some((_, message))) => {
+            return ApiError::new(StatusCode::FORBIDDEN, message).into_response()
+        }
+        Err(e) => return e.into_response(),
+    }
+    let permissions = match state.store.permissions(&user).await {
+        Ok(permissions) => permissions,
+        Err(e) => return ApiError::from(e).into_response(),
+    };
+    // Keeping songs on the phone needs the downloads permission too.
+    if grant.offline && !permissions.downloads {
+        return ApiError::forbidden().into_response();
+    }
+    let mut grant = grant;
+    grant.downloads &= permissions.downloads;
+    if !grant.offline {
+        grant.max_streams = permissions.max_streams;
     }
     if query.download && !grant.downloads {
         return ApiError::forbidden().into_response();

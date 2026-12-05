@@ -663,12 +663,18 @@ async fn local_key(state: &AppState, d: &Path) -> anyhow::Result<String> {
         }
     }
     let key = crate::ai_work::replace_key(state, LOCAL_KEY_NAME).await?;
-    tokio::fs::write(&file, &key).await?;
+    // Private from the moment it exists: written beside, then moved in.
+    let part = file.with_extension("part");
+    let _ = tokio::fs::remove_file(&part).await;
+    let mut options = tokio::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tokio::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).await?;
-    }
+    options.mode(0o600);
+    let mut out = options.open(&part).await?;
+    tokio::io::AsyncWriteExt::write_all(&mut out, key.as_bytes()).await?;
+    out.sync_all().await?;
+    drop(out);
+    tokio::fs::rename(&part, &file).await?;
     Ok(key)
 }
 

@@ -66,6 +66,7 @@ impl Identifier {
                 contact.trim()
             ))
             .timeout(Duration::from_secs(20))
+            .redirect(crate::fetch::redirects())
             .build()
             .map_err(|e| IdentifyError::Network(e.to_string()))?;
         Ok(Self {
@@ -104,7 +105,11 @@ impl Identifier {
         let Some(mut found) = choose(response, hint)? else {
             return Ok(None);
         };
-        // Year and genres from MusicBrainz.
+        // Year and genres from MusicBrainz, for an id that is one (it goes
+        // into the address as it is).
+        if !crate::fetch::is_mbid(&found.recording) {
+            return Ok(Some(found));
+        }
         pace(&mut self.last_musicbrainz, MUSICBRAINZ_GAP).await;
         let url = format!(
             "{MUSICBRAINZ}/recording/{}?inc=genres&fmt=json",

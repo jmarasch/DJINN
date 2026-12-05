@@ -1134,8 +1134,10 @@ struct UnsplashChoice {
 
 async fn unsplash_json(path: &str, key: &str) -> ApiResult<serde_json::Value> {
     let _ = rustls::crypto::ring::default_provider().install_default();
+    // No redirects: the key rides along in a header.
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let response = client
         .get(format!("https://api.unsplash.com/{path}"))
@@ -1149,7 +1151,10 @@ async fn unsplash_json(path: &str, key: &str) -> ApiResult<serde_json::Value> {
             "Unsplash could not be reached or rejected the API key",
         ));
     }
-    Ok(serde_json::from_slice(&response.bytes().await?)?)
+    let body = djinn_library::fetch::body(response, 4 * 1024 * 1024)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::BAD_GATEWAY, e))?;
+    Ok(serde_json::from_slice(&body)?)
 }
 
 fn unsplash_choice(photo: &serde_json::Value) -> Option<UnsplashChoice> {

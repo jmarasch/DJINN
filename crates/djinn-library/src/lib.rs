@@ -4,6 +4,7 @@ pub mod art;
 pub mod compare;
 pub mod credits;
 pub mod duplicates;
+pub mod fetch;
 pub mod genre_groups;
 pub mod genre_web;
 pub mod genres;

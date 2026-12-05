@@ -49,7 +49,7 @@
     e.preventDefault()
     if (!settings) return
     try {
-      settings = await api.saveUploadSettings(settings)
+      settings = await unlocked(() => api.saveUploadSettings(settings!))
       toast(t('common.saved'))
     } catch (err) {
       toast(err instanceof Error ? err.message : t('common.save_failed_short'), true)

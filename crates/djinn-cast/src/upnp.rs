@@ -45,10 +45,11 @@ pub(crate) fn client() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-/// A device on the local network, on the address it answered from, so that
-/// anyone on the network answering a search can't send DJINN somewhere else.
-pub(crate) fn describes_itself(location: &str, responder: IpAddr) -> bool {
-    let local = match responder.to_canonical() {
+/// An address on the home network: private ranges, link-local, and
+/// Tailscale's 100.64.0.0/10. Never this computer, the internet or
+/// multicast.
+pub(crate) fn on_lan(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
         IpAddr::V4(ip) => {
             let [a, b, ..] = ip.octets();
             ip.is_private() || ip.is_link_local() || (a == 100 && (64..128).contains(&b))
@@ -57,8 +58,23 @@ pub(crate) fn describes_itself(location: &str, responder: IpAddr) -> bool {
             let first = ip.segments()[0];
             (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
         }
-    };
-    local
+    }
+}
+
+/// A service type as UPnP names them ("urn:schemas-upnp-org:service:
+/// AVTransport:1"): it goes into SOAP requests and headers as it is.
+pub(crate) fn plain_service_type(kind: &str) -> bool {
+    !kind.is_empty()
+        && kind.len() <= 200
+        && kind
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-'))
+}
+
+/// A device on the local network, on the address it answered from, so that
+/// anyone on the network answering a search can't send DJINN somewhere else.
+pub(crate) fn describes_itself(location: &str, responder: IpAddr) -> bool {
+    on_lan(responder)
         && Url::parse(location).is_ok_and(|url| {
             matches!(url.scheme(), "http" | "https")
                 && url
@@ -106,9 +122,14 @@ pub(crate) async fn describe(
     )
 }
 
-/// Whether `url` is on the same host as the address the description came from.
+/// Whether `url` is on the same host and port, over the same kind of
+/// connection, as the address the description came from.
 fn same_device(url: &Url, location: &str) -> bool {
-    Url::parse(location).is_ok_and(|from| url.host_str() == from.host_str())
+    Url::parse(location).is_ok_and(|from| {
+        url.scheme() == from.scheme()
+            && url.host_str() == from.host_str()
+            && url.port_or_known_default() == from.port_or_known_default()
+    })
 }
 
 type Description = (String, String, DeviceKind, Option<String>, UpnpControl);
@@ -138,7 +159,7 @@ fn parse_description(xml: &str, location: &str) -> Option<Description> {
             .filter(|c| c.tag_name().name() == "serviceList")
             .flat_map(|list| list.children().filter(|s| s.tag_name().name() == "service"))
             .filter_map(|s| {
-                let kind = child_text(s, "serviceType")?;
+                let kind = child_text(s, "serviceType").filter(|k| plain_service_type(k))?;
                 let control = base.join(&child_text(s, "controlURL")?).ok()?;
                 // Control stays on the device that described itself.
                 if !same_device(&control, location) {
@@ -309,7 +330,15 @@ async fn soap(
         .await
         .map_err(|e| format!("cannot reach the device: {e}"))?;
     let status = response.status();
-    let text = response.text().await.unwrap_or_default();
+    let mut bytes = Vec::new();
+    let mut response = response;
+    while let Ok(Some(chunk)) = response.chunk().await {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > MAX_DESCRIPTION {
+            return Err(format!("the device's answer to {action} is too big"));
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
     if !status.is_success() {
         let reason = tag(&text, "errorDescription").unwrap_or_else(|| status.to_string());
         return Err(format!("the device refused {action}: {reason}"));

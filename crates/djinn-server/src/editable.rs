@@ -51,18 +51,50 @@ pub async fn editable_roots(state: &AppState) -> anyhow::Result<Vec<PathBuf>> {
 
 /// Whether a file may be changed: it sits under an editable library folder.
 /// A path with `..` in it never does, since "/music/../elsewhere" starts with
-/// "/music" piece by piece but isn't inside it.
+/// "/music" piece by piece but isn't inside it. Nor does one that a link
+/// inside the folder leads out of it (or to nothing): where it really is
+/// must be inside too.
 pub async fn is_editable(state: &AppState, file: &Path) -> anyhow::Result<bool> {
-    if file
+    let roots = editable_roots(state).await?;
+    Ok(really_inside(file, &roots))
+}
+
+/// Whether `path` is inside one of `roots`, both as written and where it
+/// really is once links are followed.
+pub fn really_inside(path: &Path, roots: &[PathBuf]) -> bool {
+    if path
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Ok(false);
+        return false;
     }
-    Ok(editable_roots(state)
-        .await?
-        .iter()
-        .any(|root| file.starts_with(root)))
+    let Some(real) = resolved(path) else {
+        return false;
+    };
+    roots.iter().any(|root| {
+        path.starts_with(root)
+            && std::fs::canonicalize(root).is_ok_and(|real_root| real.starts_with(real_root))
+    })
+}
+
+/// Where `path` really is: its deepest part that exists, with every link
+/// followed, plus the parts that don't exist yet. None when a link along
+/// the way leads nowhere (copying onto it would create its target).
+pub fn resolved(path: &Path) -> Option<PathBuf> {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    while std::fs::symlink_metadata(existing).is_err() {
+        rest.push(existing.file_name()?);
+        existing = existing.parent()?;
+        if existing.as_os_str().is_empty() {
+            return None;
+        }
+    }
+    let mut real = std::fs::canonicalize(existing).ok()?;
+    for part in rest.iter().rev() {
+        real.push(part);
+    }
+    Some(real)
 }
 
 /// Refuses a change to a file in a view-only folder.
@@ -171,6 +203,42 @@ mod tests {
 
     use super::*;
     use crate::test_util::{call, get_body, json_text, session};
+
+    #[cfg(unix)]
+    #[test]
+    fn links_out_of_a_folder_dont_count_as_inside_it() {
+        let base = std::env::temp_dir().join(format!("djinn-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (music, elsewhere) = (base.join("music"), base.join("elsewhere"));
+        std::fs::create_dir_all(music.join("Album")).unwrap();
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        std::fs::write(elsewhere.join("secret.txt"), b"x").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, music.join("out")).unwrap();
+        std::os::unix::fs::symlink(music.join("Album"), music.join("same")).unwrap();
+        std::os::unix::fs::symlink(base.join("nowhere"), music.join("broken.mp3")).unwrap();
+        let roots = vec![music.clone()];
+        assert!(really_inside(&music.join("Album/song.mp3"), &roots));
+        assert!(
+            really_inside(&music.join("New/Folder/song.mp3"), &roots),
+            "not made yet"
+        );
+        assert!(
+            really_inside(&music.join("same/song.mp3"), &roots),
+            "a link that stays inside"
+        );
+        assert!(!really_inside(&music.join("out/secret.txt"), &roots));
+        assert!(!really_inside(&music.join("out/new.mp3"), &roots));
+        assert!(
+            !really_inside(&music.join("broken.mp3"), &roots),
+            "copying would create its target"
+        );
+        assert!(!really_inside(
+            &music.join("../elsewhere/secret.txt"),
+            &roots
+        ));
+        assert!(!really_inside(&elsewhere.join("secret.txt"), &roots));
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[tokio::test]
     async fn folders_are_view_only_until_allowed_and_the_choice_is_locked() {

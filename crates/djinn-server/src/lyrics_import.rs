@@ -537,9 +537,9 @@ fn read_entry(
     if let Some(why) = lines::suspicious(&name) {
         return Ok(Item::Warning(name, why));
     }
-    *total += file.size();
-    if *total > MAX_TOTAL_BYTES {
-        return Err("the zip holds more text than is allowed once unpacked".into());
+    let too_much = || "the zip holds more text than is allowed once unpacked".to_owned();
+    if total.saturating_add(file.size()) > MAX_TOTAL_BYTES {
+        return Err(too_much());
     }
     if file.size() > lines::MAX_FILE_BYTES {
         return Ok(Item::TooBig);
@@ -550,6 +550,11 @@ fn read_entry(
         .take(lines::MAX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
+    // What was really read counts, not what the zip claimed.
+    *total += bytes.len() as u64;
+    if *total > MAX_TOTAL_BYTES {
+        return Err(too_much());
+    }
     if bytes.len() as u64 > lines::MAX_FILE_BYTES {
         return Ok(Item::TooBig);
     }

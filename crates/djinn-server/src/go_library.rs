@@ -167,6 +167,11 @@ async fn offline_versions(
     Json(body): Json<SongIds>,
 ) -> ApiResult<Json<Vec<djinn_store::TrackVersion>>> {
     downloads_allowed(&state, &me).await?;
+    if body.ids.len() > 50_000 {
+        return Err(ApiError::bad_request(
+            "ask about at most 50,000 songs at once",
+        ));
+    }
     Ok(Json(state.store.track_versions(&body.ids).await?))
 }
 

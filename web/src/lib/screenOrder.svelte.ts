@@ -57,13 +57,21 @@ export function choose(song: { playing: boolean; timed: boolean }): ScreenPage {
   return order[0] ?? 'tv'
 }
 
+/** The node page framing this one, when the browser says (Chromium does);
+ * otherwise any, which the page's frame-ancestors rule already limits to
+ * this computer and accepted nodes. */
+function parentOrigin(): string {
+  const ancestors = (location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins
+  return ancestors && ancestors.length > 0 ? ancestors[0] : '*'
+}
+
 /** Tells the node's page what this one shows, so it draws the visual only
  * when it's wanted, and the song playing, so its visualizers can take turns
  * with each song. */
 export function announce(page: ScreenPage, song: number | null) {
   // The node draws the visual for both visualizer pages.
   const mode = page === 'visual_lyrics' ? 'visual' : page
-  if (framed) window.parent.postMessage({ djinn: 'screen-mode', mode, song }, '*')
+  if (framed) window.parent.postMessage({ djinn: 'screen-mode', mode, song }, parentOrigin())
 }
 
 /** The same screen as another page (`/tv` or `/lyrics`), keeping its settings. */

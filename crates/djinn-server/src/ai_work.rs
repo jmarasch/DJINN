@@ -127,6 +127,9 @@ pub async fn replace_key(state: &AppState, name: &str) -> anyhow::Result<String>
 /// the home network.
 pub struct Worker(pub String);
 
+/// Wrong worker keys allowed from one address in the limiter's window.
+const WORKER_TRIES: usize = 20;
+
 impl FromRequestParts<AppState> for Worker {
     type Rejection = ApiError;
 
@@ -142,13 +145,20 @@ impl FromRequestParts<AppState> for Worker {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Worker "))
             .ok_or_else(ApiError::unauthorized)?;
+        let ip = crate::security::peer(&parts.extensions);
+        state
+            .limiter
+            .begin_key("worker", ip, WORKER_TRIES)
+            .map_err(crate::auth::too_many_tries)?;
         let hash = hash_key(key.trim());
-        keys(state)
+        let worker = keys(state)
             .await?
             .into_iter()
             .find(|k| same_secret(k.hash.as_bytes(), hash.as_bytes()))
             .map(|k| Worker(k.name))
-            .ok_or_else(ApiError::unauthorized)
+            .ok_or_else(ApiError::unauthorized)?;
+        state.limiter.key_ok("worker", ip, WORKER_TRIES);
+        Ok(worker)
     }
 }
 

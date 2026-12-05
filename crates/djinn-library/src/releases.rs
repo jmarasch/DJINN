@@ -119,6 +119,7 @@ fn client(agent: &str) -> Result<reqwest::Client, LibraryError> {
     reqwest::Client::builder()
         .user_agent(agent)
         .timeout(Duration::from_secs(20))
+        .redirect(crate::fetch::redirects())
         .build()
         .map_err(|e| LibraryError::Task(format!("http client: {e}")))
 }
@@ -1218,8 +1219,7 @@ pub async fn cover(
             None => Ok(None),
         };
     };
-    let bytes = response
-        .bytes()
+    let bytes = crate::fetch::body(response, crate::fetch::MAX_IMAGE)
         .await
         .map_err(|e| failed("the cover's site", e))?;
     let picture = bytes.starts_with(&[0xFF, 0xD8]) || bytes.starts_with(&[0x89, b'P', b'N', b'G']);

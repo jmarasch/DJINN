@@ -47,8 +47,16 @@ MCowBQYDK2VwAyEArzmY8Bl4FxBssSOq8xUBW4hn3ZHQrNYBJ+Toa+u2n54=
 # OpenSSL 3; without it the checksum alone has to do, and this says so.
 check_signature() {
     if ! command -v openssl >/dev/null 2>&1 || ! openssl pkeyutl -help 2>&1 | grep -q rawin; then
-        echo "Note: OpenSSL 3 wasn't found, so the release's signature wasn't checked." >&2
-        return 0
+        # Without a signature check, whoever answers for the download could
+        # hand over any program; so only when asked for in so many words.
+        if [ "${DJINN_ALLOW_UNSIGNED:-}" = "1" ]; then
+            echo "Note: OpenSSL 3 wasn't found, so the release's signature wasn't checked (DJINN_ALLOW_UNSIGNED=1)." >&2
+            return 0
+        fi
+        echo "OpenSSL 3 is needed to check the release's signature. Install it (for example" >&2
+        echo "  sudo apt install openssl) and run this again, or set DJINN_ALLOW_UNSIGNED=1" >&2
+        echo "to install without checking." >&2
+        exit 1
     fi
     printf '%s\n' "$release_key" > "$1/release-key.pem"
     hex=$(tr -d '[:space:]' < "$1/SHA256SUMS.sig")
@@ -150,8 +158,10 @@ for part in guide lang; do
 done
 install -Dm644 "$png" "$icon"
 mkdir -p "$(dirname "$desktop")"
-sed -e "s|@BIN@|$bin|" -e "s|@LOG@|$conf/djinn/djinn.log|" -e "s|@ICON@|$icon|" \
-    "$template" > "$desktop"
+# Paths go into sed as they are; |, & and \ in them would mean something.
+sed_text() { printf '%s' "$1" | sed 's/[\\|&]/\\&/g'; }
+sed -e "s|@BIN@|$(sed_text "$bin")|" -e "s|@LOG@|$(sed_text "$conf/djinn/djinn.log")|" \
+    -e "s|@ICON@|$(sed_text "$icon")|" "$template" > "$desktop"
 echo "Installed $("$bin" --version 2>/dev/null || echo DJINN) to $bin and added DJINN to the app menu."
 
 if [ "${1:-}" = "--autostart" ]; then
