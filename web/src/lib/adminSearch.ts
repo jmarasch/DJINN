@@ -157,6 +157,7 @@ export const adminEntries: AdminEntry[] = [
   { label: 'When heavy work runs', text: 'libx.heavy_when', tab: 'library', keywords: 'background hours idle schedule' },
   { label: 'Artist photos and bios', text: 'libx.artist_info', tab: 'library', keywords: 'pictures wikipedia deezer online', key: 'online_artist_info' },
   { label: 'Rooms', text: 'admin.menu.rooms', tab: 'rooms', keywords: 'room area zone link speakers party patio kitchen sync timing earlier later delay test sound' },
+  { label: 'Settings shown', text: 'admin.level', tab: 'system', keywords: 'basic advanced simple expert hide more less level' },
   { label: 'Default language', text: 'hl.default', tab: 'system', keywords: 'language translation spanish french german english idioma' },
   { label: 'Visualizers', text: 'admin.menu.visuals', tab: 'visuals', keywords: 'visualizer visuals spectrogram node screen rotation cycle' },
   { label: 'Allow nodes to ask to join', text: 'np.allow', tab: 'nodes', keywords: 'node pi raspberry room speaker box join pair', key: 'nodes_join' },

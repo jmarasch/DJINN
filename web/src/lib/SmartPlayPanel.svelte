@@ -122,7 +122,7 @@
 
 {#if settings}
   {#if part === 'play'}
-  <section class="card">
+  <section class="card" data-advanced>
     <h2>{t('sp.title')}</h2>
     <p class="small muted">
       {t('sp.intro')}
@@ -161,7 +161,7 @@
         <input type="checkbox" bind:checked={mood.on} onchange={saveMood} />
         {t('sp.mood_on')}
       </label>
-      <label class="slider">
+      <label class="slider" data-advanced>
         <span class="row-label">
           {t('sp.mood_strength')} <span class="muted">{strengthLabel(mood.strength)} ({mood.strength}%)</span>
         </span>

@@ -13,6 +13,10 @@
 # everything); the released disc leaves it out, and the keepsake is
 # published beside it as separate files (see docs/releasing.md).
 #
+# With DJINN_TEST_BUILDS=1 the installed DJINN also takes unsigned test
+# builds when it's a node (test_builds under [node] in its config.toml), for
+# discs built locally to try a build; released discs never set it.
+#
 # Needs xorriso, cpio, gzip, curl. The third argument is for tests that
 # answer the remaining questions too.
 set -eu
@@ -48,6 +52,10 @@ cp "$here/../common/install-files.sh" "$here/../common/config.toml" "$here/../co
     "$here/../common/kiosk.sh" "$here/late.sh" "$work/iso/djinn/"
 # The user guide and language files (packaging/content.sh), beside the
 # program; late.sh hands them to install-files.sh with it.
+if [ "${DJINN_TEST_BUILDS:-}" = 1 ]; then
+    printf '\n# A test disc: as a node, take unsigned test builds from Main.\n[node]\ntest_builds = true\n' \
+        >> "$work/iso/djinn/config.toml"
+fi
 content=${DJINN_CONTENT:-$here/../../../target/content}
 for part in guide lang; do
     if [ -f "$content/$part/VERSION" ]; then cp -r "$content/$part" "$work/iso/djinn/$part"; fi

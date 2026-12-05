@@ -134,6 +134,7 @@
       {t('lyrp.lookup_note')}
       {#if settings.lookup && status && status.not_looked_up > 0}{t('lyrp.to_ask', { n: n(status.not_looked_up) })}{/if}
     </p>
+    <div class="adv" data-advanced>
     <label class="switch">
       <input type="checkbox" bind:checked={settings.ai_note} onchange={save} />
       {t('lyrp.ai_note')}
@@ -141,6 +142,7 @@
     <p class="small muted sub">
       {t('lyrp.ai_note_note')}
     </p>
+    </div>
     <label class="switch">
       <input type="checkbox" bind:checked={settings.page} onchange={save} />
       {t('lyrp.page')}
@@ -150,6 +152,7 @@
       {#if settings.page}<a href="/lyrics" target="_blank" rel="noopener">{pageUrl}</a>{:else}{pageUrl}{/if}.
     </p>
   {/if}
+  <div class="adv" data-advanced>
   <div class="actions">
     <button onclick={recheck}>{t('lyrp.recheck')}</button>
     {#if withWords}<a class="button" href="/api/lyrics/export" download>{t('lyrp.export')}</a>{/if}
@@ -163,9 +166,10 @@
   <p class="small muted">
     {t('lyrp.recheck_note')}
   </p>
+  </div>
 </section>
 
-<section class="card">
+<section class="card" data-advanced>
   <h3>{t('lyrp.import_title')}</h3>
   <p class="small muted">
     {t('lyrp.import_note')}

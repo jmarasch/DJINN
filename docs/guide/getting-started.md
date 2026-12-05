@@ -166,8 +166,19 @@ items form a menu down the left side.
 ![Admin's Overview page, with the side menu](images/admin-overview.webp)
 
 Some sections have tabs along the top (Stats, Library, Audio, Smart Play and AI).
+
+**Settings shown** (Basic or Advanced, in Admin > System) chooses how much
+Admin shows.
+Basic keeps to the everyday settings: music folders, party rules, sound,
+speakers, DJINN GO, accounts and the system's updates and backups. Advanced
+shows everything, including Genres, the Library Editor, Rooms, Nodes,
+Visualizers, Protected Areas, AI and the logs. Hidden settings keep working;
+only what's shown changes. Each admin has their own choice, and everyone
+starts on Basic until they choose Advanced.
+
 **Find a setting** at the top of the menu searches every setting by its
-wording and jumps to it. A dot next to a section means something there has
+wording and jumps to it, on either level: picking an advanced one switches to
+Advanced. A dot next to a section means something there has
 been changed from its default. On a phone, Admin starts with the list of
 sections; tap one to open it.
 

@@ -193,7 +193,7 @@
     </dl>
 
     {#if ports}
-      <div class="port-settings">
+      <div class="port-settings" data-advanced>
         <h3>{t('ss.ports')}</h3>
         <div class="port-fields">
           <label>{t('ss.party')}

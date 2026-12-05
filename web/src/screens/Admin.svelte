@@ -30,7 +30,8 @@
   import SmartPlayPanel from '../lib/SmartPlayPanel.svelte'
   import SchedulePanel from '../lib/SchedulePanel.svelte'
   import PageTitle from '../lib/PageTitle.svelte'
-  import { adminGroups, adminSubtabs, adminTabLabel, type AdminTab } from '../lib/adminTabs'
+  import { adminGroups, adminSubtabs, adminTabLabel, advancedSubtabs, isAdvancedTab, type AdminTab } from '../lib/adminTabs'
+  import { adminLevel, loadAdminLevel, setAdminLevel } from '../lib/adminLevel.svelte'
   import { adminEntries, entryLabel, searchAdmin, type AdminEntry } from '../lib/adminSearch'
   import AdminHome from '../lib/AdminHome.svelte'
   import GuidePanel from '../lib/GuidePanel.svelte'
@@ -50,6 +51,25 @@
   import type { LibraryRoot, RequestLogEntry, Settings } from '../lib/types'
 
   let { tab = 'home' }: { tab?: AdminTab } = $props()
+
+  // Basic or Advanced: each admin's own choice of how much is shown.
+  if (!adminLevel.loaded) void loadAdminLevel()
+  const basic = $derived(adminLevel.level === 'basic')
+  const shownGroups = $derived(
+    adminGroups
+      .map((g) => ({ label: g.label, tabs: g.tabs.filter((x) => !basic || !('advanced' in x)) }))
+      .filter((g) => g.tabs.length),
+  )
+  const shownSubtabs = (group: string, items: [string, string][]) =>
+    basic ? items.filter(([id]) => !advancedSubtabs[group]?.includes(id)) : items
+
+  // On Basic, a section's open sub-tab is never one of the hidden ones.
+  $effect(() => {
+    if (!basic) return
+    for (const [group, hidden] of Object.entries(advancedSubtabs)) {
+      if (hidden.includes(sub[group])) sub[group] = adminSubtabs(group as 'smart')[0][0]
+    }
+  })
 
   // Two layouts: one section at a time, or every section on one page with
   // the menu jumping to each section and card. Only sections are offered for
@@ -171,6 +191,7 @@
   function find(entry: AdminEntry) {
     query = ''
     showChanged = false
+    if (basic && isAdvancedTab(entry.tab)) void setAdminLevel('advanced')
     finding = entry
     if (layout === 'page') void highlight(entry)
     else if (tab !== entry.tab) location.hash = `#/admin/${entry.tab}`
@@ -193,6 +214,12 @@
         .sort((a, b) => (a.textContent ?? '').length - (b.textContent ?? '').length)[0]
       if (found) {
         const holder = found.closest<HTMLElement>('[data-subtab]')
+        // A setting Basic hides: show everything, then go to it.
+        const hiddenSub = holder?.dataset.subtab && advancedSubtabs[entry.tab]?.includes(holder.dataset.subtab)
+        if (basic && (found.closest('[data-advanced]') || hiddenSub)) {
+          await setAdminLevel('advanced')
+          await tick()
+        }
         if (holder?.hidden) {
           const group = holder.closest('.admin-content')?.querySelector('.subtabs')
             ? Object.keys(sub).find((g) => entry.tab === g)
@@ -306,7 +333,9 @@
     new Date(ms).toLocaleString(locale.code, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 </script>
 
-{#snippet subtabs(group: string, items: [string, string][])}
+{#snippet subtabs(group: string, all: [string, string][])}
+  {@const items = shownSubtabs(group, all)}
+  {#if items.length > 1}
   <div class="subtabs" role="tablist">
     {#each items as [id, label] (id)}
       <button role="tab" aria-selected={sub[group] === id} class:active={sub[group] === id} onclick={() => openSub(group, id)}>
@@ -314,10 +343,16 @@
       </button>
     {/each}
   </div>
+  {/if}
 {/snippet}
 
 {#snippet sectionContent(id: AdminTab)}
-{#if id === 'home'}
+{#if basic && isAdvancedTab(id)}
+  <section class="card">
+    <p>{t('admin.level_hidden')}</p>
+    <button class="primary" onclick={() => setAdminLevel('advanced')}>{t('admin.level_show_all')}</button>
+  </section>
+{:else if id === 'home'}
   <AdminHome />
 {:else if id === 'guide'}
   <GuidePanel />
@@ -382,7 +417,7 @@
     <button disabled={scanning} onclick={checkForChanges}>{t('admin.check_changes')}</button>
   </section>
 
-  <section class="card">
+  <section class="card" data-advanced>
     <h2>{t('admin.image_cache')}</h2>
     <p class="small muted">
       {t('admin.image_cache_note')}
@@ -415,6 +450,7 @@
           {t('admin.original_years')}
         </label>
         <p class="small muted">{t('admin.original_years_note')}</p>
+        <div class="adv" data-advanced>
         <label class="switch big">
           <input type="checkbox" bind:checked={settings.album_folders} />
           {t('admin.album_folders')}
@@ -453,6 +489,7 @@
             {t('admin.keep_whole_note')}
           </span>
         </label>
+        </div>
         <button class="primary">{t('common.save')}</button>
       </form>
     </section>
@@ -556,6 +593,7 @@
           {t('admin.skip_votes_note')}
         </span>
       </label>
+      <div class="adv" data-advanced>
       <label>
         {t('admin.history_window')}
         <input type="number" min="0" max="500" bind:value={settings.history_window} />
@@ -567,6 +605,7 @@
       <p class="small muted">
         {t('admin.avoid_copies_note')}
       </p>
+      </div>
       <button class="primary">{t('common.save')}</button>
     </form>
   </section>
@@ -575,10 +614,18 @@
     <AboutPanel part="build" />
     <SystemStatus />
     <AppearancePanel />
+    <section class="card">
+      <h2>{t('admin.level')}</h2>
+      <p class="small muted">{t('admin.level_note')}</p>
+      <div class="layout" role="group" aria-label={t('admin.level')}>
+        <button class:active={basic} aria-pressed={basic} onclick={() => setAdminLevel('basic')}>{t('admin.level_basic')}</button>
+        <button class:active={!basic} aria-pressed={!basic} onclick={() => setAdminLevel('advanced')}>{t('admin.level_advanced')}</button>
+      </div>
+    </section>
     <HouseLanguage />
     <UpdatePanel />
     <BackupPanel />
-    <ResetPanel />
+    <div class="adv" data-advanced><ResetPanel /></div>
     <AboutPanel part="credits" />
   </div>
 {:else if id === 'serverlog'}
@@ -589,7 +636,7 @@
 {/snippet}
 
 <UnlockHost />
-<div class="admin" class:one-page={layout === 'page'}>
+<div class="admin" class:one-page={layout === 'page'} class:basic>
 <aside class="side">
   {#if OFFER_ONE_PAGE}
     <div class="layout" role="group" aria-label={t('admin.layout')}>
@@ -607,7 +654,7 @@
     value={tab}
     onchange={(e) => (location.hash = `#/admin/${e.currentTarget.value}`)}
   >
-    {#each adminGroups as group (group.label)}
+    {#each shownGroups as group (group.label)}
       <optgroup label={group.label}>
         {#each group.tabs as item (item.id)}<option value={item.id}>{item.label}</option>{/each}
       </optgroup>
@@ -619,7 +666,7 @@
         <li>
           <button onclick={() => find(entry)}>
             <span>{entryLabel(entry)}</span>
-            <span class="small muted">{adminTabLabel(entry.tab)}{entry.key && changed.includes(entry.key) ? t('admin.changed_mark') : ''}</span>
+            <span class="small muted">{adminTabLabel(entry.tab)}{basic && isAdvancedTab(entry.tab) ? ` · ${t('admin.level_advanced')}` : ''}{entry.key && changed.includes(entry.key) ? t('admin.changed_mark') : ''}</span>
           </button>
         </li>
       {:else}
@@ -628,7 +675,7 @@
     </ul>
   {:else}
     <nav aria-label={t('admin.sections_nav')}>
-      {#each adminGroups as group (group.label)}
+      {#each shownGroups as group (group.label)}
         <div class="group">
           <div class="group-label">{group.label}</div>
           <div class="links">
