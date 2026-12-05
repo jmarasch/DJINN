@@ -125,14 +125,12 @@ checks DJINN's signature itself, so it only ever installs a real DJINN
 release, even if something pretends to be Main. Then it replaces itself and
 restarts. Nodes are never moved to an older version.
 
-Test builds made on your own computer aren't signed, so nodes refuse them. To
-let a node you test with take them, add this to that node's `config.toml`
-and restart it:
-
-```toml
-[node]
-test_builds = true
-```
+Test builds made on your own computer aren't signed, so nodes refuse them.
+To let a node you test with take them, open its Dev page,
+`http://<its name>.local:8066/node/dev`, and tick **Take test builds from
+the main DJINN**. Only the node's owner can: the browser that set it up, the
+node's own screen, or anyone who enters its **Node code**. Setting
+`test_builds = true` under `[node]` in the node's `config.toml` does the same.
 
 ## If Main moves
 

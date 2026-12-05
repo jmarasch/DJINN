@@ -250,6 +250,9 @@ pub const OWNER_COOKIE: &str = "djinn_node_owner";
 /// SHA-256 of each owner cookie handed out, newest first, one per line.
 const NODE_OWNERS: &str = "node_owners";
 const OWNERS_KEPT: usize = 8;
+/// Set on the node's Dev page by its owner: "1" takes Main's unsigned test
+/// builds. Never from Main: that would let Main choose the node's program.
+const NODE_TEST_BUILDS: &str = "node_test_builds";
 /// The owner code, shown on the node's own screen and console.
 const NODE_OWNER_CODE: &str = "node_owner_code";
 const CODE_LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
@@ -373,6 +376,20 @@ impl Node {
             test_builds: false,
             code_misses: Arc::default(),
         })
+    }
+
+    /// Takes unsigned test builds: its config says so, or its owner switched
+    /// it on on the node's Dev page.
+    async fn takes_test_builds(&self) -> bool {
+        self.test_builds
+            || self
+                .store
+                .get_setting(NODE_TEST_BUILDS)
+                .await
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("1")
     }
 
     /// Lets this node take unsigned test builds from Main.
@@ -908,7 +925,7 @@ impl Node {
             update,
             env!("DJINN_RELEASE_VERSION"),
             &platform(),
-            self.test_builds,
+            self.takes_test_builds().await,
         )?;
         let (main, pin) = self
             .joined_main()
@@ -1888,6 +1905,7 @@ pub fn router(node: Node) -> Router {
         .route("/api/node/connect", post(connect))
         .route("/api/node/ask-again", post(ask_again))
         .route("/api/node/owner", get(owner_state).post(become_owner))
+        .route("/api/node/dev", get(dev_options).put(set_dev_options))
         .route("/api/node/audio", get(get_audio).put(put_audio))
         .route(
             "/api/node/manage",
@@ -2375,6 +2393,51 @@ async fn owner_state(
         owner: here.0 || node.is_owner(&headers).await,
         code,
     }))
+}
+
+/// The node's Dev page: options only for testing, for its owner only.
+#[derive(Serialize, Deserialize)]
+struct DevOptions {
+    /// Take Main's unsigned test builds.
+    test_builds: bool,
+    /// The config file already says so (the switch can't turn it off).
+    #[serde(default)]
+    test_builds_in_config: bool,
+}
+
+async fn dev_options(
+    State(node): State<Node>,
+    here: Here,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Json<DevOptions>> {
+    must_own(&node, &here, &headers).await?;
+    let on = node.store.get_setting(NODE_TEST_BUILDS).await?.as_deref() == Some("1");
+    Ok(Json(DevOptions {
+        test_builds: on,
+        test_builds_in_config: node.test_builds,
+    }))
+}
+
+async fn set_dev_options(
+    State(node): State<Node>,
+    here: Here,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<DevOptions>,
+) -> ApiResult<Json<DevOptions>> {
+    must_own(&node, &here, &headers).await?;
+    node.store
+        .set_setting(NODE_TEST_BUILDS, if body.test_builds { "1" } else { "" })
+        .await?;
+    if body.test_builds {
+        tracing::warn!("this node now takes unsigned test builds from its main DJINN");
+    } else {
+        tracing::info!("this node takes only signed releases again");
+    }
+    // A test build turned down a moment ago can come now.
+    if let Ok(mut failed) = node.update_failed.lock() {
+        *failed = None;
+    }
+    dev_options(State(node), here, headers).await
 }
 
 #[derive(Deserialize)]
@@ -3149,6 +3212,25 @@ mod tests {
             StatusCode::FORBIDDEN,
             "locked out for a while"
         );
+
+        // The Dev page is the owner's too.
+        let put = |cookie: Option<&str>| {
+            let mut req = axum::http::Request::builder()
+                .method("PUT")
+                .uri("/api/node/dev")
+                .header(axum::http::header::CONTENT_TYPE, "application/json");
+            if let Some(c) = cookie {
+                req = req.header(axum::http::header::COOKIE, format!("{OWNER_COOKIE}={c}"));
+            }
+            app.clone().oneshot(
+                req.body(axum::body::Body::from(r#"{"test_builds":true}"#))
+                    .unwrap(),
+            )
+        };
+        assert_eq!(put(None).await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert!(!node.takes_test_builds().await);
+        assert_eq!(put(Some(&owner)).await.unwrap().status(), StatusCode::OK);
+        assert!(node.takes_test_builds().await);
     }
 
     #[tokio::test]
