@@ -77,11 +77,11 @@
 
 <main class="narrow">
   <div class="card">
-    <h1>{t('nd.title')}</h1>
-    <p class="muted">{t('nd.intro')}</p>
+    <h1>{t('ndv.title')}</h1>
+    <p class="muted">{t('ndv.intro')}</p>
     {#if locked}
       <form class="unlock" onsubmit={unlock}>
-        <p class="small muted">{t('nd.locked')}</p>
+        <p class="small muted">{t('ndv.locked')}</p>
         <label>
           {t('np2.owner_code')}
           <input bind:value={code} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20" required />
@@ -96,14 +96,14 @@
           disabled={busy || options.test_builds_in_config}
           onchange={(e) => setTestBuilds(e.currentTarget.checked)}
         />
-        {t('nd.test_builds')}
+        {t('ndv.test_builds')}
       </label>
       <p class="small muted">
-        {options.test_builds_in_config ? t('nd.test_builds_config') : t('nd.test_builds_note')}
+        {options.test_builds_in_config ? t('ndv.test_builds_config') : t('ndv.test_builds_note')}
       </p>
     {/if}
     {#if error}<p class="error">{error}</p>{/if}
-    <p><a href="/node">{t('nd.back')}</a></p>
+    <p><a href="/node">{t('ndv.back')}</a></p>
   </div>
 </main>
 

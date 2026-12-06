@@ -147,7 +147,16 @@ data class Lyrics(
 
 /** A song found by its words. */
 @Serializable
-data class LyricHit(val track: Track, val line: String)
+data class LyricHit(
+    val track: Track,
+    val line: String,
+    /** "phrase" (the words in order), "words" (every word) or "close" (most of them). */
+    val how: String = "words",
+)
+
+/** A search in lyrics only: songs by their words, and whether more match. */
+@Serializable
+data class LyricsFound(val hits: List<LyricHit> = emptyList(), val more: Boolean = false)
 
 /** The search read as a description, like "80's hair metal". */
 @Serializable

@@ -23,9 +23,24 @@ MusicBrainz (see [Your library](your-library.md)), and the AI tools below.
 
 ## Searching lyrics
 
-Type two or more words from a song's lyrics, and songs with those words show
-under **Songs with these words**. It searches every song DJINN has lyrics for
-(see [Lyrics](lyrics.md)).
+Type two or more words from a song's lyrics, and a few songs with those words
+show under **Songs with these words**, with the line they're in. It searches
+every song DJINN has lyrics for (see [Lyrics](lyrics.md)).
+
+To search only lyrics, tap **Lyrics** under the search box (or **Search in
+lyrics only** under the matches). Type a line you remember, even a single word
+or a line you're not sure of:
+
+- Songs with your words side by side, in that order, come first, even when the
+  line runs on into the next one.
+- Then songs with every word somewhere.
+- Then, for three words or more, **close matches**: songs with most of your
+  words, the ones with the most words in a row first. So "sweet dreams are
+  made of cheese" still finds the song.
+
+The words you typed are lit in each line, the last word can be half typed, and
+**Show more** lists more songs. DJINN GO and the Android app have the same
+**Everything** and **Lyrics** choice.
 
 ## Search history
 

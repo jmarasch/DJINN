@@ -1482,7 +1482,10 @@ export interface Lyrics {
 /** A song found by its words, with the line that matched. */
 export interface LyricHit {
   track: Track
+  /** The line that matched, or two joined by " / ". */
   line: string
+  /** "phrase" (the words in order), "words" (every word) or "close" (most). */
+  how?: 'phrase' | 'words' | 'close'
 }
 
 export interface LyricsStatus {

@@ -422,6 +422,7 @@ const ROUTES: &[(Method, &str, Access)] = &[
     (Method::DELETE, "/api/me/app-password", Access::Listener),
     (Method::GET, "/api/search", Access::Listener),
     (Method::GET, "/api/search/ask", Access::Listener),
+    (Method::GET, "/api/search/lyrics", Access::Listener),
     (Method::GET, "/api/tracks", Access::Listener),
     (Method::GET, "/api/tracks/jumps", Access::Listener),
     (Method::GET, "/api/tracks/*", Access::Listener),

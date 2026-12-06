@@ -260,6 +260,10 @@ class GoApi(private val account: Account) {
     suspend fun ask(query: String): Described? =
         get("/api/search/ask?q=${URLEncoder.encode(query, "UTF-8")}")
 
+    /** Songs by their words, forgiving a word or two remembered wrong. */
+    suspend fun searchLyrics(query: String, limit: Int): LyricsFound =
+        get("/api/search/lyrics?q=${URLEncoder.encode(query, "UTF-8")}&limit=$limit")
+
     /** A song's lyrics, null when there are none. */
     suspend fun lyrics(id: Long): Lyrics? = get("/api/tracks/$id/lyrics")
 

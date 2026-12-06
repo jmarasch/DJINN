@@ -99,6 +99,7 @@ import com.newterrastudios.djinn.go.data.GoPlaylistDetail
 import com.newterrastudios.djinn.go.data.largeDownloadWarning
 import com.newterrastudios.djinn.go.data.Page
 import com.newterrastudios.djinn.go.data.SearchResults
+import com.newterrastudios.djinn.go.data.LyricsFound
 import com.newterrastudios.djinn.go.data.Track
 import com.newterrastudios.djinn.go.data.GenreList
 import com.newterrastudios.djinn.go.data.GenreWeb
@@ -1816,6 +1817,9 @@ fun PlaylistScreen(id: Long, nav: Nav) {
     }
 }
 
+/** Songs a lyrics search asks for at first, and each Show more adds. */
+private const val LYRIC_PAGE = 50
+
 @UnstableApi
 @Composable
 fun SearchScreen(nav: Nav) {
@@ -1824,6 +1828,23 @@ fun SearchScreen(nav: Nav) {
     var failed by remember { mutableStateOf(false) }
     var thinking by remember { mutableStateOf(false) }
     var canWish by remember { mutableStateOf(false) }
+    /** Searching only songs' words. */
+    var lyricsMode by rememberSaveable { mutableStateOf(false) }
+    var lyricHits by remember { mutableStateOf<LyricsFound?>(null) }
+    var lyricLimit by remember(query) { mutableStateOf(LYRIC_PAGE) }
+    LaunchedEffect(query, lyricsMode, lyricLimit) {
+        if (!lyricsMode || query.isBlank()) {
+            lyricHits = null
+            return@LaunchedEffect
+        }
+        delay(250)
+        lyricHits = try {
+            nav.api.searchLyrics(query.trim(), lyricLimit)
+        } catch (_: IOException) {
+            failed = true
+            null
+        }
+    }
     LaunchedEffect(Unit) {
         canWish = try {
             nav.api.wishesEnabled()
@@ -1831,10 +1852,10 @@ fun SearchScreen(nav: Nav) {
             false
         }
     }
-    LaunchedEffect(query) {
+    LaunchedEffect(query, lyricsMode) {
         failed = false
         thinking = false
-        if (query.isBlank()) {
+        if (query.isBlank() || lyricsMode) {
             results = null
             return@LaunchedEffect
         }
@@ -1871,13 +1892,41 @@ fun SearchScreen(nav: Nav) {
             value = query,
             onValueChange = { query = it },
             singleLine = true,
-            placeholder = { Text(t("search.placeholder")) },
+            placeholder = { Text(t(if (lyricsMode) "search.lyrics_placeholder" else "search.placeholder")) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp),
         )
+        SearchModeChips(lyricsMode) { lyricsMode = it }
         if (failed) Note(t("common.no_server"))
+        if (lyricsMode) {
+            val words = query.trim()
+            val got = lyricHits
+            when {
+                words.isEmpty() -> Note(t("search.lyrics_hint"))
+                got == null -> Unit
+                got.hits.isEmpty() -> Note(t("search.no_lyric_matches", "query" to words))
+                else -> LazyColumn(Modifier.fillMaxSize()) {
+                    item { Heading(t("search.lyric_matches")) }
+                    val songs = got.hits.map { it.track }
+                    itemsIndexed(got.hits, key = { _, hit -> hit.track.id }) { index, hit ->
+                        Column {
+                            SongRow(hit.track, nav) { nav.player.play(songs, index) }
+                            LyricQuote(hit.line, words, hit.how)
+                        }
+                    }
+                    if (got.more) {
+                        item {
+                            TextButton(onClick = { lyricLimit += LYRIC_PAGE }, modifier = Modifier.fillMaxWidth()) {
+                                Text(t("search.show_more"))
+                            }
+                        }
+                    }
+                }
+            }
+            return@Column
+        }
         val found = results ?: run {
             LibraryScreen(nav)
             return@Column
@@ -1913,7 +1962,15 @@ fun SearchScreen(nav: Nav) {
                 item { Heading(t("search.lyric_matches")) }
                 val songs = found.lyrics.map { it.track }
                 itemsIndexed(found.lyrics) { index, hit ->
-                    SongRow(hit.track, nav, note = "\u201c${hit.line}\u201d") { nav.player.play(songs, index) }
+                    Column {
+                        SongRow(hit.track, nav) { nav.player.play(songs, index) }
+                        LyricQuote(hit.line, query.trim(), hit.how)
+                    }
+                }
+                item {
+                    TextButton(onClick = { lyricsMode = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Text(t("search.more_in_lyrics"))
+                    }
                 }
             }
             found.described?.let { songSection(it.summary.joinToString(", "), it.tracks, nav, saveAs = it.summary.joinToString(" ")) }

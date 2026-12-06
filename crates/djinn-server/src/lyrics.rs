@@ -46,6 +46,7 @@ static PHASE: std::sync::Mutex<&'static str> = std::sync::Mutex::new("");
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/tracks/{id}/lyrics", get(track_lyrics))
+        .route("/search/lyrics", get(search_lyrics))
         .route("/lyrics/status", get(status))
         .route("/lyrics/settings", get(get_settings).put(put_settings))
         .route("/lyrics/recheck", post(recheck))
@@ -294,47 +295,229 @@ async fn track_lyrics(
 #[derive(Serialize)]
 pub struct LyricHit {
     pub track: djinn_store::Track,
+    /// The line that matched best, or two lines joined by " / " when the
+    /// words run from one into the next.
     pub line: String,
+    /// How the song matched: "phrase" (the words in order), "words" (every
+    /// word somewhere) or "close" (most of the words, for lyrics remembered a
+    /// little wrong).
+    pub how: &'static str,
 }
 
-/// Songs whose lyrics have every word typed, for search; only for two or
-/// more words, since one word matches too much.
-pub async fn search(state: &AppState, query: &str, limit: i64) -> ApiResult<Vec<LyricHit>> {
-    let words: Vec<String> = query
+/// Songs looked at for a close match, at most: the best by the rarest words.
+const CLOSE_CANDIDATES: i64 = 400;
+
+/// The words typed, as the lyrics index splits them.
+fn query_words(query: &str) -> Vec<String> {
+    query
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
-        .collect();
-    if words.len() < 2 {
-        return Ok(Vec::new());
-    }
-    let hits = state.store.search_lyrics(query, limit).await?;
-    let ids: Vec<i64> = hits.iter().map(|h| h.0).collect();
-    let mut tracks = state.store.tracks_by_ids(&ids).await?.into_iter();
-    let mut out = Vec::new();
-    for (id, plain) in hits {
-        let Some(track) = tracks.find(|t| t.id == id) else {
-            continue;
-        };
-        out.push(LyricHit {
-            line: best_line(&plain, &words),
-            track,
-        });
-    }
-    Ok(out)
+        .collect()
 }
 
-/// The line with the most of the words, the earliest of equals.
-fn best_line(plain: &str, words: &[String]) -> String {
-    let mut best = ("", 0usize);
-    for line in plain.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let lower = line.to_lowercase();
-        let score = words.iter().filter(|w| lower.contains(w.as_str())).count();
-        if score > best.1 {
-            best = (line, score);
+/// Songs whose lyrics match what was typed, best first: the words in order,
+/// then every word anywhere, then (when `forgiving`, for three words or
+/// more) songs with most of the words. Without `forgiving` it takes two
+/// words at least, since one word matches too much among names.
+pub async fn search(
+    state: &AppState,
+    query: &str,
+    limit: i64,
+    forgiving: bool,
+) -> ApiResult<Vec<LyricHit>> {
+    use djinn_store::LyricsMatch;
+    let words = query_words(query);
+    if words.len() < if forgiving { 1 } else { 2 } {
+        return Ok(Vec::new());
+    }
+    let mut tiers = Vec::new();
+    if words.len() >= 2 {
+        tiers.push((LyricsMatch::Phrase, "phrase"));
+    }
+    tiers.push((LyricsMatch::AllWords, "words"));
+    if forgiving && words.len() >= 3 {
+        tiers.push((LyricsMatch::AnyWord, "close"));
+    }
+    let wanted = usize::try_from(limit).unwrap_or(0);
+    let mut seen = std::collections::HashSet::new();
+    let mut found: Vec<(i64, String, &'static str)> = Vec::new();
+    for (how, name) in tiers {
+        if found.len() >= wanted {
+            break;
+        }
+        if how == LyricsMatch::AnyWord {
+            let hits = state
+                .store
+                .search_lyrics_by(query, how, CLOSE_CANDIDATES)
+                .await?;
+            let least = close_enough(words.len());
+            let mut close: Vec<((usize, usize), i64, String)> = hits
+                .into_iter()
+                .filter(|(id, _)| !seen.contains(id))
+                .map(|(id, plain)| {
+                    let toks = tokens(&plain);
+                    (
+                        (longest_run(&toks, &words), words_found(&toks, &words)),
+                        id,
+                        plain,
+                    )
+                })
+                .filter(|((_, n), ..)| *n >= least)
+                .collect();
+            // Most words in a row first, then most words; equals keep the
+            // index's order (rarer words).
+            close.sort_by_key(|a| std::cmp::Reverse(a.0));
+            for (_, id, plain) in close.into_iter().take(wanted - found.len()) {
+                seen.insert(id);
+                found.push((id, plain, name));
+            }
+            continue;
+        }
+        for (id, plain) in state.store.search_lyrics_by(query, how, limit).await? {
+            if found.len() < wanted && seen.insert(id) {
+                found.push((id, plain, name));
+            }
         }
     }
-    best.0.to_owned()
+    let ids: Vec<i64> = found.iter().map(|h| h.0).collect();
+    let mut tracks: std::collections::HashMap<i64, djinn_store::Track> = state
+        .store
+        .tracks_by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|t| (t.id, t))
+        .collect();
+    Ok(found
+        .into_iter()
+        .filter_map(|(id, plain, how)| {
+            Some(LyricHit {
+                track: tracks.remove(&id)?,
+                line: best_line(&plain, &words),
+                how,
+            })
+        })
+        .collect())
+}
+
+/// How many of `n` words a close match must have: most of them, two at least.
+fn close_enough(n: usize) -> usize {
+    (n * 3).div_ceil(5).max(2)
+}
+
+/// A text's words, as `query_words` splits them.
+fn tokens(text: &str) -> Vec<String> {
+    query_words(text)
+}
+
+/// Whether a word typed matches a word of the lyrics; the last word typed
+/// may be the start of one.
+fn word_is(typed: &str, token: &str, last: bool) -> bool {
+    if last {
+        token.starts_with(typed)
+    } else {
+        token == typed
+    }
+}
+
+/// How many of the words typed are among `tokens`.
+fn words_found(tokens: &[String], words: &[String]) -> usize {
+    let last = words.len().saturating_sub(1);
+    words
+        .iter()
+        .enumerate()
+        .filter(|(i, w)| tokens.iter().any(|t| word_is(w, t, *i == last)))
+        .count()
+}
+
+/// The most words typed that are in `tokens` side by side, in the order typed.
+fn longest_run(tokens: &[String], words: &[String]) -> usize {
+    let last = words.len().saturating_sub(1);
+    let mut best = 0;
+    for start in 0..tokens.len() {
+        for first in 0..words.len() {
+            let run = tokens[start..]
+                .iter()
+                .zip(&words[first..])
+                .enumerate()
+                .take_while(|(i, (t, w))| word_is(w, t, first + i == last))
+                .count();
+            best = best.max(run);
+        }
+    }
+    best
+}
+
+/// Whether the words typed are in `tokens` side by side, in order.
+fn has_phrase(tokens: &[String], words: &[String]) -> bool {
+    if words.len() < 2 || tokens.len() < words.len() {
+        return false;
+    }
+    let last = words.len() - 1;
+    tokens.windows(words.len()).any(|run| {
+        run.iter()
+            .zip(words)
+            .enumerate()
+            .all(|(i, (t, w))| word_is(w, t, i == last))
+    })
+}
+
+/// The line with the words in order, else the most of them, the earliest of
+/// equals; two lines when the words run across them and one line has fewer.
+fn best_line(plain: &str, words: &[String]) -> String {
+    let lines: Vec<&str> = plain
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let mut best: Option<((bool, usize, bool), String)> = None;
+    for i in 0..lines.len() {
+        for span in 1..=2 {
+            let Some(window) = lines.get(i..i + span) else {
+                continue;
+            };
+            let toks = tokens(&window.join(" "));
+            let score = (
+                has_phrase(&toks, words),
+                words_found(&toks, words),
+                span == 1,
+            );
+            if best.as_ref().is_none_or(|(b, _)| score > *b) {
+                best = Some((score, window.join(" / ")));
+            }
+        }
+    }
+    best.map(|(_, line)| line).unwrap_or_default()
+}
+
+#[derive(Deserialize)]
+struct LyricsSearch {
+    #[serde(default)]
+    q: String,
+    limit: Option<i64>,
+}
+
+#[derive(Serialize)]
+struct LyricsFound {
+    hits: Vec<LyricHit>,
+    /// More songs match than were sent: ask again with a bigger `limit`.
+    more: bool,
+}
+
+/// Songs a lyrics search sends at most at once.
+const MAX_LYRIC_SEARCH: i64 = 200;
+
+/// Search in lyrics only, forgiving a word or two remembered wrong.
+async fn search_lyrics(
+    _: CurrentUser,
+    State(state): State<AppState>,
+    Query(query): Query<LyricsSearch>,
+) -> ApiResult<Json<LyricsFound>> {
+    let limit = query.limit.unwrap_or(50).clamp(1, MAX_LYRIC_SEARCH);
+    let mut hits = search(&state, &query.q, limit + 1, true).await?;
+    let more = hits.len() > usize::try_from(limit).unwrap_or(0);
+    hits.truncate(usize::try_from(limit).unwrap_or(0));
+    Ok(Json(LyricsFound { hits, more }))
 }
 
 // --- Admin ---
@@ -681,5 +864,43 @@ mod tests {
         let plain = "Is this the real life\nIs this just fantasy\nCaught in a landslide";
         let words = vec!["just".to_owned(), "fantasy".to_owned()];
         assert_eq!(best_line(plain, &words), "Is this just fantasy");
+    }
+
+    #[test]
+    fn words_in_order_win_and_may_run_across_two_lines() {
+        let plain = "Down by the river\nthe river runs\ncold and slow by the sea";
+        let words = query_words("river runs cold");
+        assert_eq!(
+            best_line(plain, &words),
+            "the river runs / cold and slow by the sea"
+        );
+        // The last word may be half typed; the others must be whole.
+        let words = query_words("by the riv");
+        assert_eq!(best_line(plain, &words), "Down by the river");
+        assert!(!has_phrase(
+            &tokens("by the river"),
+            &query_words("b the river")
+        ));
+    }
+
+    #[test]
+    fn a_close_match_has_most_of_the_words() {
+        assert_eq!(close_enough(3), 2);
+        assert_eq!(close_enough(5), 3);
+        assert_eq!(close_enough(8), 5);
+        let song = tokens("Walking down the empty street tonight");
+        assert_eq!(
+            words_found(&song, &query_words("walking down an empty road")),
+            3
+        );
+        let typed = query_words("sweet dreams are made of cheese");
+        assert_eq!(
+            longest_run(&tokens("Sweet dreams are made of this"), &typed),
+            5
+        );
+        assert_eq!(
+            longest_run(&tokens("love me sweet, are you made"), &typed),
+            1
+        );
     }
 }

@@ -18,6 +18,9 @@
   import NotInLibrary from '../../lib/NotInLibrary.svelte'
   import { toast } from '../../lib/state.svelte'
   import { playlistName } from '../../lib/format'
+  import SearchMode from '../../lib/SearchMode.svelte'
+  import LyricQuote from '../../lib/LyricQuote.svelte'
+  import { LyricSearch, rememberedMode, rememberMode } from '../../lib/lyricSearch.svelte'
 
   let searchBar = $state<HTMLElement>()
 
@@ -36,6 +39,18 @@
     }
   }
 
+  /** Everything, or only songs' words. */
+  let mode = $state(rememberedMode('go-search-mode'))
+  const lyricSearch = new LyricSearch()
+
+  $effect(() => {
+    rememberMode('go-search-mode', mode)
+    if (mode !== 'lyrics') return
+    const q = query.trim()
+    const timer = setTimeout(() => lyricSearch.find(q), 250)
+    return () => clearTimeout(timer)
+  })
+
   $effect(() => {
     const q = query.trim()
     try {
@@ -43,7 +58,7 @@
     } catch {
       // Private browsing: the search just isn't remembered.
     }
-    if (!q) {
+    if (!q || mode === 'lyrics') {
       results = null
       return
     }
@@ -132,17 +147,41 @@
   <input
     class="search"
     type="search"
-    placeholder={t('search.placeholder')}
+    placeholder={mode === 'lyrics' ? t('search.lyrics_placeholder') : t('search.placeholder')}
     bind:value={query}
     aria-label={t('gsr.search')}
     autocomplete="off"
     autocapitalize="none"
     enterkeyhint="search"
   />
+  <SearchMode bind:mode />
 </div>
 {#if error}<p class="error">{error}</p>{/if}
 
-{#if !query.trim()}
+{#if mode === 'lyrics'}
+  {#if !query.trim()}
+    <p class="muted small">{t('search.lyrics_hint')}</p>
+  {:else if lyricSearch.hits.length}
+    <h2>{t('search.lyric_matches')}</h2>
+    <div class="actions">
+      <button onclick={() => playList(lyricSearch.hits.map((h) => h.track))}>{t('go.play_all')}</button>
+    </div>
+    {#each lyricSearch.hits as hit, i (hit.track.id)}
+      <SongRow
+        track={hit.track}
+        onplay={() => tapSong(hit.track, () => playList(lyricSearch.hits.map((h) => h.track), i))}
+      />
+      <LyricQuote line={hit.line} query={lyricSearch.query} how={hit.how} />
+    {/each}
+    {#if lyricSearch.more}
+      <button class="more" disabled={lyricSearch.loading} onclick={() => lyricSearch.showMore()}>{t('search.show_more')}</button>
+    {/if}
+  {:else if lyricSearch.error}
+    <p class="error">{lyricSearch.error}</p>
+  {:else if !lyricSearch.loading && lyricSearch.query === query.trim()}
+    <p class="muted">{t('search.no_lyric_matches', { query: query.trim() })}</p>
+  {/if}
+{:else if !query.trim()}
   <Browse progress={false} stuckBelow={searchBar}>
     {#snippet song(track)}
       <SongRow {track} onplay={() => play(track)} />
@@ -203,20 +242,25 @@
         track={hit.track}
         onplay={() => tapSong(hit.track, () => playList(results?.lyrics?.map((h) => h.track) ?? [hit.track], results?.lyrics?.indexOf(hit) ?? 0))}
       />
-      <p class="quote">“{hit.line}”</p>
+      <LyricQuote line={hit.line} query={query.trim()} how={hit.how} />
     {/each}
+    <button class="link" onclick={() => (mode = 'lyrics')}>{t('search.more_in_lyrics')}</button>
   {/if}
   {#if !describedFirst}{@render describedSection()}{/if}
   <NotInLibrary {query} />
 {/if}
 
 <style>
-  /* The lyric line a search matched, under its song. */
-  .quote {
-    margin: -6px 0 10px 56px;
-    color: var(--muted);
+  .more {
+    display: block;
+    margin: 12px auto;
+  }
+
+  .link {
+    padding: 0;
+    background: none;
+    color: var(--accent);
     font-size: 0.875rem;
-    font-style: italic;
   }
 
   .search-bar {

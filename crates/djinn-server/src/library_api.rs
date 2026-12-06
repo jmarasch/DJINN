@@ -110,7 +110,7 @@ async fn search(
     let ask =
         allowed && read.is_none() && crate::smart::worth_asking(&state, &query.q, plain_found);
     let described = crate::smart::describe(&state, &query.q, plain_found, read.as_ref()).await?;
-    let lyrics = crate::lyrics::search(&state, &query.q, LYRIC_HITS).await?;
+    let lyrics = crate::lyrics::search(&state, &query.q, LYRIC_HITS, false).await?;
     let found = results.tracks.len()
         + results.albums.len()
         + results.artists.len()
