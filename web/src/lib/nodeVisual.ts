@@ -35,7 +35,7 @@ export interface SoundFrame {
   r: number[]
   v: number[]
   /** Every sample (1024 left then 1024 right, base64), when asked for with
-   * `full=1`: what MilkDrop presets read. */
+   * `full=true`: what MilkDrop presets read. */
   p?: string
 }
 

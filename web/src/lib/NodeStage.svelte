@@ -132,7 +132,7 @@
 
   // The measurements, with every sample while presets may show.
   $effect(() => {
-    const source = wantMilk ? `${levels}${levels.includes('?') ? '&' : '?'}full=1` : levels
+    const source = wantMilk ? `${levels}${levels.includes('?') ? '&' : '?'}full=true` : levels
     const events = new EventSource(source)
     events.onmessage = (e) => {
       latest = JSON.parse(e.data)
