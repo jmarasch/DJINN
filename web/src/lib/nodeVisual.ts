@@ -17,10 +17,13 @@ export type ShapeStyle =
   | 'terrain'
   | 'flyover'
 export type GlStyle = 'warp' | 'tunnel' | 'plasma' | 'kaleidoscope' | 'nebula' | 'stars'
-export type VisualStyle = ShapeStyle | GlStyle
+/** A MilkDrop preset (`milk:<name>`), drawn in the MilkDrop frame. */
+export type MilkStyle = `milk:${string}`
+export type VisualStyle = ShapeStyle | GlStyle | MilkStyle
 
 export const GL_STYLES: GlStyle[] = ['warp', 'tunnel', 'plasma', 'kaleidoscope', 'nebula', 'stars']
 export const isGlStyle = (style: string): style is GlStyle => (GL_STYLES as string[]).includes(style)
+export const isMilkStyle = (style: string): style is MilkStyle => style.startsWith('milk:')
 
 /** One measurement from the node, every number 0 to 255: `b` 24 bands, `f`
  * 96 finer rows, `l` and `r` the wave (128 is silence), `v` each side's
@@ -31,6 +34,9 @@ export interface SoundFrame {
   l: number[]
   r: number[]
   v: number[]
+  /** Every sample (1024 left then 1024 right, base64), when asked for with
+   * `full=1`: what MilkDrop presets read. */
+  p?: string
 }
 
 /** Bands below this are bass, below `MID_TOP` mid, the rest treble (24

@@ -41,6 +41,18 @@ pub const STYLES: &[&str] = &[
     "stars",
 ];
 
+/// Whether a style is a MilkDrop preset, `milk:<name>`: DJINN's own or one
+/// an admin added. A screen that can't show it skips it.
+pub fn is_milk(style: &str) -> bool {
+    style.strip_prefix("milk:").is_some_and(|name| {
+        (1..=80).contains(&name.len())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
+            && !name.starts_with('.')
+    })
+}
+
 /// How the styles in the rotation take turns.
 const CHANGES: &[&str] = &["song", "time", "never"];
 const COLORS: &[&str] = &["default", "rainbow"];
@@ -82,7 +94,7 @@ impl Default for Visuals {
 impl Visuals {
     /// Refuses what a node couldn't draw.
     pub fn check(&self) -> ApiResult<()> {
-        let known = |style: &String| STYLES.contains(&style.as_str());
+        let known = |style: &String| STYLES.contains(&style.as_str()) || is_milk(style);
         if self.styles.is_empty() || !self.styles.iter().all(known) {
             return Err(ApiError::bad_request(
                 "pick at least one visualizer DJINN knows",
@@ -151,6 +163,16 @@ mod tests {
     use crate::test_util::{call, session};
     use axum::http::{Method, StatusCode};
     use djinn_store::Role;
+
+    #[test]
+    fn milkdrop_presets_are_styles_with_plain_names() {
+        assert!(is_milk("milk:pulse"));
+        assert!(is_milk("milk:Neon Rain 2.0"));
+        assert!(!is_milk("milk:"));
+        assert!(!is_milk("milk:../secret"));
+        assert!(!is_milk("milk:a/b"));
+        assert!(!is_milk("pulse"));
+    }
 
     #[test]
     fn only_drawable_visuals_pass() {

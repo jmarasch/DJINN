@@ -706,7 +706,8 @@ async fn party_headers(State(state): State<AppState>, request: Request, next: Ne
         request.headers(),
         &state.go.proxies(),
     );
-    let screen = security::SCREEN_PAGES.contains(&request.uri().path());
+    let path = request.uri().path().to_owned();
+    let screen = security::SCREEN_PAGES.contains(&path.as_str());
     let mut response = next.run(request).await;
     if screen {
         // Nodes' pages may frame it from their own addresses too.
@@ -720,7 +721,12 @@ async fn party_headers(State(state): State<AppState>, request: Request, next: Ne
             .headers_mut()
             .remove(axum::http::header::X_FRAME_OPTIONS);
     } else {
-        security::set_headers(response.headers_mut(), security::PARTY_CSP, origin.https);
+        security::set_page_headers(
+            response.headers_mut(),
+            &path,
+            security::PARTY_CSP,
+            origin.https,
+        );
     }
     response
 }

@@ -13,6 +13,8 @@ export default defineConfig({
       input: {
         index: 'index.html',
         go: 'go.html',
+        // MilkDrop presets, in a sealed-off frame of the visualizer screens.
+        milkdrop: 'milkdrop.html',
       },
     },
   },

@@ -170,6 +170,36 @@ pub const NODE_CSP: HeaderValue = HeaderValue::from_static(
      frame-ancestors 'none'",
 );
 
+/// The MilkDrop frame, which a visualizer screen shows its presets in.
+pub const MILKDROP_PAGE: &str = "/milkdrop.html";
+/// MilkDrop presets carry formulas Butterchurn turns into code, and its
+/// converter uses WebAssembly, so the frame may run both; in exchange it is
+/// sandboxed (no cookies, no storage, an origin of its own), may fetch
+/// nothing but its own built-in `data:` parts, and may only be framed by
+/// DJINN's own pages. Everything it needs comes from the screen in messages.
+pub const MILKDROP_CSP: HeaderValue = HeaderValue::from_static(
+    "default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; \
+     style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src data:; \
+     object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; \
+     sandbox allow-scripts",
+);
+
+/// The headers for a page: the MilkDrop frame's own, else `csp`.
+pub fn set_page_headers(
+    headers: &mut HeaderMap,
+    path: &str,
+    csp: HeaderValue,
+    proxied_https: bool,
+) {
+    if path == MILKDROP_PAGE {
+        set_headers(headers, MILKDROP_CSP, proxied_https);
+        // Framed by DJINN's own pages only, which its CSP says.
+        headers.remove(header::X_FRAME_OPTIONS);
+    } else {
+        set_headers(headers, csp, proxied_https);
+    }
+}
+
 /// Bytes as lowercase hex.
 pub fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;

@@ -34,6 +34,9 @@ pub fn router() -> Router<AppState> {
 #[derive(Deserialize)]
 struct RoomQuery {
     room: Option<i64>,
+    /// Every sample of the sound too, for MilkDrop presets.
+    #[serde(default)]
+    full: bool,
 }
 
 /// The sound as a room's speakers play it here, for the visualizer page
@@ -44,7 +47,10 @@ async fn levels(
 ) -> ApiResult<impl IntoResponse> {
     check_enabled(&state).await?;
     let hub = state.hub_for(query.room.unwrap_or(djinn_store::MAIN_ROOM));
-    Ok(crate::node_audio::levels_events(hub.levels().clone()))
+    Ok(crate::node_audio::levels_events(
+        hub.levels().clone(),
+        query.full,
+    ))
 }
 
 /// The house's visualizers, for the visualizer page.

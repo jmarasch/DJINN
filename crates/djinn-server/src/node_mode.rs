@@ -1960,8 +1960,14 @@ async fn node_headers(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    let path = request.uri().path().to_owned();
     let mut response = next.run(request).await;
-    crate::security::set_headers(response.headers_mut(), crate::security::NODE_CSP, false);
+    crate::security::set_page_headers(
+        response.headers_mut(),
+        &path,
+        crate::security::NODE_CSP,
+        false,
+    );
     response
 }
 
@@ -1969,10 +1975,18 @@ async fn node_headers(
 /// (`node_audio::levels_events`). Nothing private, so no sign-in.
 async fn levels(
     State(node): State<Node>,
+    axum::extract::Query(query): axum::extract::Query<LevelsQuery>,
 ) -> axum::response::sse::Sse<
     impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
 > {
-    crate::node_audio::levels_events(node.levels)
+    crate::node_audio::levels_events(node.levels, query.full)
+}
+
+#[derive(Deserialize)]
+struct LevelsQuery {
+    /// Every sample of the sound too, for MilkDrop presets.
+    #[serde(default)]
+    full: bool,
 }
 
 #[derive(Serialize)]

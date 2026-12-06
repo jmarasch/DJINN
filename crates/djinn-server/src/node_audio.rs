@@ -355,9 +355,11 @@ const LEVELS_EVERY: std::time::Duration = std::time::Duration::from_millis(33);
 /// event is `null` while nothing is measuring, otherwise what's heard now,
 /// every number 0 to 255: `b` the 24 bands (deep to high), `f` 96 finer rows
 /// for a spectrogram, `l` and `r` the wave (128 points each, 128 is silence)
-/// and `v` each side's loudness.
+/// and `v` each side's loudness. With `full`, `p` is every sample as well
+/// (1024 left then 1024 right, base64), for MilkDrop presets.
 pub fn levels_events(
     levels: djinn_engine::Levels,
+    full: bool,
 ) -> axum::response::sse::Sse<
     impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
 > {
@@ -366,7 +368,7 @@ pub fn levels_events(
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let stream = tokio_stream::wrappers::IntervalStream::new(ticks).map(move |_| {
         let data = if levels.live() {
-            levels_json(&levels.at(djinn_engine::clock::now_micros()))
+            levels_json(&levels.at(djinn_engine::clock::now_micros()), full)
         } else {
             "null".to_owned()
         };
@@ -376,12 +378,17 @@ pub fn levels_events(
 }
 
 /// One measurement as a screen reads it (see `levels_events`).
-fn levels_json(frame: &djinn_engine::LevelFrame) -> String {
+fn levels_json(frame: &djinn_engine::LevelFrame, full: bool) -> String {
     let level = |v: &f32| ((v * 255.0).round().clamp(0.0, 255.0) as u8).to_string();
     let wave = |v: &f32| (((v * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8).to_string();
     let list = |parts: Vec<String>| format!("[{}]", parts.join(","));
+    let pcm = if full {
+        format!(r#","p":"{}""#, base64(frame.pcm.as_flattened()))
+    } else {
+        String::new()
+    };
     format!(
-        r#"{{"b":{},"f":{},"l":{},"r":{},"v":{}}}"#,
+        r#"{{"b":{},"f":{},"l":{},"r":{},"v":{}{pcm}}}"#,
         list(frame.bands.iter().map(level).collect()),
         list(frame.fine.iter().map(level).collect()),
         list(frame.left.iter().map(wave).collect()),
@@ -390,9 +397,38 @@ fn levels_json(frame: &djinn_engine::LevelFrame) -> String {
     )
 }
 
+/// Standard base64 with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ABC[(n >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn base64_matches_the_standard() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(&[0, 255, 128, 7]), "AP+ABw==");
+    }
 
     #[test]
     fn frames_round_trip() {
