@@ -172,30 +172,31 @@ a = 1;""", spectrum=True))
 
 write("wave", "Wave", warp=fading(0.75), comp=GLOW_COMP,
       extra=wave(0, """x = sample;
-y = 0.5 + value1*0.35;
+y = 0.5 + max(min(value1*1.5, 1), -1)*0.3;
 h = sample*0.3 + time*0.03;
 """ + HUE + """
-a = 1;""", smoothing=0.5) + "\n" + wave(1, """x = sample;
-y = 0.5 + value2*0.35;
+a = 1;""", samples=256, smoothing=0.8) + "\n" + wave(1, """x = sample;
+y = 0.5 + max(min(value2*1.5, 1), -1)*0.3;
 h = sample*0.3 + time*0.03 + 0.4;
 """ + HUE + """
-a = 0.6;""", smoothing=0.5))
+a = 0.6;""", samples=256, smoothing=0.8))
 
 write("scope", "Scope", warp=fading(0.8), comp=GLOW_COMP,
-      extra=wave(0, """x = 0.5 + value1*0.4;
-y = 0.5 + value2*0.4;
+      extra=wave(0, """x = 0.5 + max(min(value1*2.5, 1), -1)*0.35;
+y = 0.5 + max(min(value2*2.5, 1), -1)*0.35;
 h = 0.35 + time*0.01;
 """ + HUE + """
-a = 1;""", smoothing=0.3))
+a = 1;""", samples=256, smoothing=0.5))
 
-write("circle", "Circle", warp=fading(0.78), comp=GLOW_COMP,
+write("circle", "Circle", warp=fading(0.7), comp=GLOW_COMP,
       extra=wave(0, """ang = sample*6.283;
-rr = 0.24 + value1*0.12 + bass*0.02;
+ends = min(sample*8, 1)*min((1 - sample)*8, 1);
+rr = 0.24 + max(min(value1*1.6, 1), -1)*0.1*ends + min(bass*0.02, 0.05);
 x = 0.5 + cos(ang)*rr;
 y = 0.5 + sin(ang)*rr;
 h = sample + time*0.04;
 """ + HUE + """
-a = 1;""", smoothing=0.6))
+a = 1;""", samples=192, smoothing=0.75))
 
 write("particles", "Particles", warp=fading(0.86), comp=GLOW_COMP,
       extra=wave(0, """seed = sample*977.3;

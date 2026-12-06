@@ -72,40 +72,40 @@ shapecode_2_enabled=0
 wavecode_3_enabled=0
 shapecode_3_enabled=0
 wavecode_0_enabled=1
-wavecode_0_samples=512
+wavecode_0_samples=256
 wavecode_0_sep=0
 wavecode_0_bSpectrum=0
 wavecode_0_bUseDots=0
 wavecode_0_bDrawThick=1
 wavecode_0_bAdditive=1
 wavecode_0_scaling=1.000000
-wavecode_0_smoothing=0.500000
+wavecode_0_smoothing=0.800000
 wavecode_0_r=1.000000
 wavecode_0_g=1.000000
 wavecode_0_b=1.000000
 wavecode_0_a=1.000000
 wave_0_per_point1=x = sample;
-wave_0_per_point2=y = 0.5 + value1*0.35;
+wave_0_per_point2=y = 0.5 + max(min(value1*1.5, 1), -1)*0.3;
 wave_0_per_point3=h = sample*0.3 + time*0.03;
 wave_0_per_point4=r = 0.5 + 0.5*cos(6.283*(h + 0.72));
 wave_0_per_point5=g = 0.5 + 0.5*cos(6.283*(h + 0.52));
 wave_0_per_point6=b = 0.5 + 0.5*cos(6.283*(h + 0.20));
 wave_0_per_point7=a = 1;
 wavecode_1_enabled=1
-wavecode_1_samples=512
+wavecode_1_samples=256
 wavecode_1_sep=0
 wavecode_1_bSpectrum=0
 wavecode_1_bUseDots=0
 wavecode_1_bDrawThick=1
 wavecode_1_bAdditive=1
 wavecode_1_scaling=1.000000
-wavecode_1_smoothing=0.500000
+wavecode_1_smoothing=0.800000
 wavecode_1_r=1.000000
 wavecode_1_g=1.000000
 wavecode_1_b=1.000000
 wavecode_1_a=1.000000
 wave_1_per_point1=x = sample;
-wave_1_per_point2=y = 0.5 + value2*0.35;
+wave_1_per_point2=y = 0.5 + max(min(value2*1.5, 1), -1)*0.3;
 wave_1_per_point3=h = sample*0.3 + time*0.03 + 0.4;
 wave_1_per_point4=r = 0.5 + 0.5*cos(6.283*(h + 0.72));
 wave_1_per_point5=g = 0.5 + 0.5*cos(6.283*(h + 0.52));

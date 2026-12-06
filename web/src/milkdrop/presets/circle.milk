@@ -73,27 +73,28 @@ shapecode_2_enabled=0
 wavecode_3_enabled=0
 shapecode_3_enabled=0
 wavecode_0_enabled=1
-wavecode_0_samples=512
+wavecode_0_samples=192
 wavecode_0_sep=0
 wavecode_0_bSpectrum=0
 wavecode_0_bUseDots=0
 wavecode_0_bDrawThick=1
 wavecode_0_bAdditive=1
 wavecode_0_scaling=1.000000
-wavecode_0_smoothing=0.600000
+wavecode_0_smoothing=0.750000
 wavecode_0_r=1.000000
 wavecode_0_g=1.000000
 wavecode_0_b=1.000000
 wavecode_0_a=1.000000
 wave_0_per_point1=ang = sample*6.283;
-wave_0_per_point2=rr = 0.24 + value1*0.12 + bass*0.02;
-wave_0_per_point3=x = 0.5 + cos(ang)*rr;
-wave_0_per_point4=y = 0.5 + sin(ang)*rr;
-wave_0_per_point5=h = sample + time*0.04;
-wave_0_per_point6=r = 0.5 + 0.5*cos(6.283*(h + 0.72));
-wave_0_per_point7=g = 0.5 + 0.5*cos(6.283*(h + 0.52));
-wave_0_per_point8=b = 0.5 + 0.5*cos(6.283*(h + 0.20));
-wave_0_per_point9=a = 1;
+wave_0_per_point2=ends = min(sample*8, 1)*min((1 - sample)*8, 1);
+wave_0_per_point3=rr = 0.24 + max(min(value1*1.6, 1), -1)*0.1*ends + min(bass*0.02, 0.05);
+wave_0_per_point4=x = 0.5 + cos(ang)*rr;
+wave_0_per_point5=y = 0.5 + sin(ang)*rr;
+wave_0_per_point6=h = sample + time*0.04;
+wave_0_per_point7=r = 0.5 + 0.5*cos(6.283*(h + 0.72));
+wave_0_per_point8=g = 0.5 + 0.5*cos(6.283*(h + 0.52));
+wave_0_per_point9=b = 0.5 + 0.5*cos(6.283*(h + 0.20));
+wave_0_per_point10=a = 1;
 per_frame_1=b = min(max((bass - 0.5)*0.7, 0), 1);
 per_frame_2=m = min(max((mid - 0.5)*0.7, 0), 1);
 per_frame_3=t = min(max((treb - 0.5)*0.7, 0), 1);
@@ -118,7 +119,7 @@ warp_8=`    return lerp(lerp(hash(i), hash(i + float2(1.0, 0.0)), f.x), lerp(has
 warp_9=`}
 warp_10=`shader_body
 warp_11=`{
-warp_12=`    ret = tex2D(sampler_main, uv).xyz*0.78;
+warp_12=`    ret = tex2D(sampler_main, uv).xyz*0.7;
 warp_13=`}
 comp_1=`#define TAU 6.2831853
 comp_2=`float3 pal(float x) { return 0.5 + 0.5*cos(TAU*(x + float3(0.72, 0.52, 0.20))); }
