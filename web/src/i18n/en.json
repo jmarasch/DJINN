@@ -2195,6 +2195,34 @@
   "ve.colors": "Colors",
   "ve.own": "Its own",
   "ve.rainbow": "Rainbow, turning slowly",
+  "ve.shuffle": "In a random order",
+  "ve.milk_title": "MilkDrop versions of DJINN's styles",
+  "ve.milk_intro": "DJINN's own styles redrawn as MilkDrop presets: richer, with trails and glow, drawn on the graphics chip.",
+  "ve.milk_own_about": "One of DJINN's styles as a MilkDrop preset, drawn on the graphics chip. Its colors are its own.",
+  "ve.milk_added_about": "A MilkDrop preset added to this DJINN, drawn on the graphics chip. A screen that can't draw it skips it.",
+  "ve.milk_added": "Added MilkDrop presets ({n})",
+  "ve.milk_add_note": "Add .milk files, or a zip of a whole pack. They can also be copied into the milkdrop folder beside DJINN's database.",
+  "ve.milk_upload": "Add presets...",
+  "ve.milk_uploading": "Adding {name}...",
+  "ve.milk_uploaded": {
+    "one": "{n} preset added.",
+    "other": "{n} presets added."
+  },
+  "ve.milk_skipped": {
+    "one": "{n} file wasn't a preset DJINN can read.",
+    "other": "{n} files weren't presets DJINN can read."
+  },
+  "ve.milk_list_failed": "The added presets couldn't be listed.",
+  "ve.milk_filter": "Find a preset",
+  "ve.milk_all_in": "Put these {n} in the rotation",
+  "ve.milk_all_out": "Take these out",
+  "ve.milk_in_rotation": {
+    "one": "{n} MilkDrop preset is in the rotation.",
+    "other": "{n} MilkDrop presets are in the rotation."
+  },
+  "ve.milk_more": "Show more ({n} left)",
+  "ve.milk_remove": "Remove this preset",
+  "ve.milk_remove_q": "Remove the preset {name} from this DJINN?",
   "up.can_sign_in_again": "{name} can sign in again",
   "up.can_sign_in_now": "{name} can sign in now",
   "up.deny_q": "Turn down {name}? Their account is deleted.",

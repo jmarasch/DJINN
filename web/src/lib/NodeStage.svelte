@@ -19,19 +19,23 @@
     type SoundFrame,
     type VisualStyle,
   } from './nodeVisual'
-  import { decodePcm, MilkVisual } from './milkVisual'
+  import { addedName, decodePcm, milkId, MilkVisual, presetText } from './milkVisual'
   import { DEFAULT_VISUALS, lookOf, type Visuals } from './visuals'
 
   let {
     url,
     visuals,
     levels = '/api/node/levels',
+    milkdrop = '/api/node/milkdrop',
   }: {
     url: string
     visuals: Visuals | null
     /** Where the measurements come from: this node's speaker, or Main's
      * own (the visualizer page). */
     levels?: string
+    /** Where added MilkDrop presets' texts come from (this node, which asks
+     * Main, or Main's TV feed). */
+    milkdrop?: string
   } = $props()
 
   let frame = $state<HTMLIFrameElement | null>(null)
@@ -79,17 +83,30 @@
     frame?.contentWindow?.postMessage({ djinn: 'visual-ready', ready: ready() }, origin)
   }
 
-  // Taking turns: with each song, or on a timer.
+  // Taking turns: with each song, or on a timer; in the list's order or,
+  // shuffled, any other one (starting anywhere).
+  const shuffle = $derived(settings.shuffle ?? false)
+  function next() {
+    const count = rotation.length
+    if (shuffle && count > 1) turn = ((turn % count) + 1 + Math.floor(Math.random() * (count - 1))) % count
+    else turn++
+  }
+  let shuffled = false
+  $effect(() => {
+    if (!shuffle || shuffled || !rotation.length) return
+    shuffled = true
+    turn = Math.floor(Math.random() * rotation.length)
+  })
   let lastSong: number | null = null
   $effect(() => {
     const now = song
     if (now === null || now === lastSong) return
-    if (lastSong !== null && change === 'song') turn++
+    if (lastSong !== null && change === 'song') next()
     lastSong = now
   })
   $effect(() => {
     if (change !== 'time') return
-    const timer = setInterval(() => turn++, every * 1000)
+    const timer = setInterval(next, every * 1000)
     return () => clearInterval(timer)
   })
   $effect(() => {
@@ -137,8 +154,18 @@
     onChip = false
     onMilk = false
     if (isMilkStyle(wanted)) {
-      if (!milk) return
-      milk.show(wanted.slice('milk:'.length))
+      const visual = milk
+      if (!visual) return
+      const added = addedName(wanted)
+      if (added === null) visual.show(milkId(wanted))
+      else
+        presetText(milkdrop, added).then(
+          (text) => style === wanted && visual.show(milkId(wanted), text),
+          (e) => {
+            console.warn(e)
+            tooMuch = [...tooMuch, wanted]
+          },
+        )
       onMilk = true
       return
     }

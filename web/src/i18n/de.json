@@ -2195,6 +2195,34 @@
   "ve.colors": "Farben",
   "ve.own": "Eigene",
   "ve.rainbow": "Regenbogen, langsam drehend",
+  "ve.shuffle": "In zufälliger Reihenfolge",
+  "ve.milk_title": "MilkDrop-Fassungen der DJINN-Stile",
+  "ve.milk_intro": "DJINNs eigene Stile als MilkDrop-Presets neu gezeichnet: reicher, mit Spuren und Leuchten, auf dem Grafikchip gezeichnet.",
+  "ve.milk_own_about": "Einer der DJINN-Stile als MilkDrop-Preset, auf dem Grafikchip gezeichnet. Die Farben sind seine eigenen.",
+  "ve.milk_added_about": "Ein zu diesem DJINN hinzugefügtes MilkDrop-Preset, auf dem Grafikchip gezeichnet. Ein Bildschirm, der es nicht zeichnen kann, überspringt es.",
+  "ve.milk_added": "Hinzugefügte MilkDrop-Presets ({n})",
+  "ve.milk_add_note": "Füge .milk-Dateien oder ein Zip mit einem ganzen Paket hinzu. Sie können auch in den Ordner milkdrop neben der DJINN-Datenbank kopiert werden.",
+  "ve.milk_upload": "Presets hinzufügen...",
+  "ve.milk_uploading": "{name} wird hinzugefügt...",
+  "ve.milk_uploaded": {
+    "one": "{n} Preset hinzugefügt.",
+    "other": "{n} Presets hinzugefügt."
+  },
+  "ve.milk_skipped": {
+    "one": "{n} Datei war kein Preset, das DJINN lesen kann.",
+    "other": "{n} Dateien waren keine Presets, die DJINN lesen kann."
+  },
+  "ve.milk_list_failed": "Die hinzugefügten Presets konnten nicht aufgelistet werden.",
+  "ve.milk_filter": "Preset suchen",
+  "ve.milk_all_in": "Diese {n} in die Rotation",
+  "ve.milk_all_out": "Diese herausnehmen",
+  "ve.milk_in_rotation": {
+    "one": "{n} MilkDrop-Preset ist in der Rotation.",
+    "other": "{n} MilkDrop-Presets sind in der Rotation."
+  },
+  "ve.milk_more": "Mehr zeigen (noch {n})",
+  "ve.milk_remove": "Dieses Preset entfernen",
+  "ve.milk_remove_q": "Das Preset {name} aus diesem DJINN entfernen?",
   "up.can_sign_in_again": "{name} kann sich wieder anmelden",
   "up.can_sign_in_now": "{name} kann sich jetzt anmelden",
   "up.deny_q": "{name} ablehnen? Das Konto wird gelöscht.",

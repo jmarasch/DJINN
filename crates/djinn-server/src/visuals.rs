@@ -41,16 +41,17 @@ pub const STYLES: &[&str] = &[
     "stars",
 ];
 
-/// Whether a style is a MilkDrop preset, `milk:<name>`: DJINN's own or one
-/// an admin added. A screen that can't show it skips it.
+/// Whether a style is a MilkDrop preset: DJINN's own, `milk:<name>` (the
+/// web app carries them), or one an admin added, `milk:added:<name>`
+/// (`milkdrop.rs`). A screen that can't show it skips it.
 pub fn is_milk(style: &str) -> bool {
-    style.strip_prefix("milk:").is_some_and(|name| {
-        (1..=80).contains(&name.len())
-            && name
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
-            && !name.starts_with('.')
-    })
+    crate::milkdrop::is_added(style)
+        || style.strip_prefix("milk:").is_some_and(|name| {
+            (1..=40).contains(&name.len())
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        })
 }
 
 /// How the styles in the rotation take turns.
@@ -65,6 +66,9 @@ pub struct Visuals {
     /// "never" (only the first).
     pub change: String,
     pub every_secs: u32,
+    /// Take turns in a random order instead of the list's.
+    #[serde(default)]
+    pub shuffle: bool,
     /// How each style looks, where it isn't the default.
     #[serde(default)]
     pub looks: BTreeMap<String, Look>,
@@ -86,6 +90,7 @@ impl Default for Visuals {
                 .to_vec(),
             change: "song".to_owned(),
             every_secs: 60,
+            shuffle: false,
             looks: BTreeMap::new(),
         }
     }
@@ -166,9 +171,11 @@ mod tests {
 
     #[test]
     fn milkdrop_presets_are_styles_with_plain_names() {
-        assert!(is_milk("milk:pulse"));
-        assert!(is_milk("milk:Neon Rain 2.0"));
+        assert!(is_milk("milk:warp"));
+        assert!(is_milk("milk:added:Neon Rain 2.0"));
+        assert!(!is_milk("milk:Neon Rain"));
         assert!(!is_milk("milk:"));
+        assert!(!is_milk("milk:added:"));
         assert!(!is_milk("milk:../secret"));
         assert!(!is_milk("milk:a/b"));
         assert!(!is_milk("pulse"));

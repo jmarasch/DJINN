@@ -212,6 +212,15 @@ function ownBlurs(source: string): string {
   return `${tools}\n${source.replace(/\bGetBlur([123])\b/g, 'djinnBlur$1')}`
 }
 
+/** HLSL's `round`, which the converter doesn't know, as functions of DJINN's. */
+function ownRound(source: string): string {
+  if (!/\bround\s*\(/.test(source)) return source
+  const tools = ['float', 'float2', 'float3', 'float4']
+    .map((type) => `${type} djinnRound(${type} x) { return floor(x + 0.5); }`)
+    .join('\n')
+  return `${tools}\n${source.replace(/\bround(\s*\()/g, 'djinnRound$1')}`
+}
+
 /** A shader with every operation bracketed. */
 export function bracketShader(source: string): string {
   return new Bracketer(tokenize(source)).run()
@@ -230,7 +239,7 @@ export function bracketPreset(text: string): string {
   }
   for (const kind of ['warp', 'comp'] as const) {
     if (!shaders[kind].length) continue
-    const source = ownBlurs(shaders[kind].join('\n'))
+    const source = ownRound(ownBlurs(shaders[kind].join('\n')))
     // The part before `shader_body` (tools) and the body are both code.
     const bracketed = bracketShader(source)
     bracketed
@@ -239,4 +248,28 @@ export function bracketPreset(text: string): string {
       .forEach((l, i) => kept.push(`${kind}_${i + 1}=\`${l.trim()}`))
   }
   return kept.join('\n')
+}
+
+/** Textures Butterchurn declares itself. */
+const OWN_SAMPLERS =
+  /^\s*sampler[23]D\s+sampler_(?:main|fw_main|fc_main|pw_main|pc_main|blur[123]|noise_lq|noise_lq_lite|noise_mq|noise_hq|pw_noise_lq|noisevol_lq|noisevol_hq)\s*;\s*$/gm
+
+/** Fixes what the converter writes that Butterchurn can't compile:
+ * - The shader's code goes into a function (`main_shader_sentinel`) that
+ *   can't see what MilkDrop gives every shader (`rad`, `ang`, and in the
+ *   comp shader `uv_orig` and `hue_shader`, all locals of Butterchurn's
+ *   main), so they're handed in.
+ * - A texture a preset names (`sampler sampler_clouds`) comes out without
+ *   `uniform`; it's declared as one (it reads as empty), and the ones
+ *   Butterchurn already declares are left out. */
+export function fixConverted(shader: string, kind: 'warp' | 'comp'): string {
+  if (!shader) return shader
+  const given =
+    kind === 'warp' ? ['float rad', 'float ang'] : ['float rad', 'float ang', 'vec2 uv_orig', 'vec3 hue_shader']
+  const names = given.map((g) => g.split(' ')[1])
+  return shader
+    .replace(OWN_SAMPLERS, '')
+    .replace(/^(\s*)(sampler[23]D\s+\w+\s*;)/gm, '$1uniform $2')
+    .replace(/\bmain_shader_sentinel\s*\(\s*vec2\s+uv\s*\)/, `main_shader_sentinel(vec2 uv, ${given.join(', ')})`)
+    .replace(/\bmain_shader_sentinel\s*\(\s*uv\s*\)/, `main_shader_sentinel(uv, ${names.join(', ')})`)
 }

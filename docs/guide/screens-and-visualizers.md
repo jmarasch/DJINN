@@ -81,12 +81,37 @@ on the end, for example `http://<server>:8066/visualizer?lyrics=side`.
 Tick the ones you want **In the rotation**; they take turns in the numbered
 order. **Take
 turns** chooses when the screen moves to the next: **With each song**,
-**Every few seconds**, or **Never (only the first)**. Open a style for its
+**Every few seconds**, or **Never (only the first)**. **In a random order**
+takes them in any order instead, starting anywhere. Open a style for its
 settings and a preview with a made-up song: its **Colors** (the app's,
 your own, a rainbow, or an RGB rotation), how strongly it reacts, and for bar
 styles the number of bars, line thickness and rounded bars. **Back to the
 defaults** undoes your changes. **Earlier** and **Later** move a style up or
 down in the rotation.
+
+### MilkDrop presets
+
+MilkDrop is the visualizer from the old Winamp days, and thousands of its
+presets (`.milk` files) are shared online. DJINN draws them on node screens
+and on the **Visualizer** page.
+
+- **MilkDrop versions of DJINN's styles:** Bars, Ring, Mirror, Wave, Scope,
+  Circle, Particles, Warp, Tunnel, Plasma, Kaleidoscope, Nebula and Stars
+  redrawn as presets, with trails and glow. They come with DJINN.
+- **Added MilkDrop presets:** **Add presets...** takes `.milk` files, or a zip
+  of a whole pack (every preset in it is added, folders and all). You can
+  also copy `.milk` files into the `milkdrop` folder beside DJINN's database.
+  **Find a preset** narrows the list by name; **Put these in the rotation**
+  and **Take these out** do all the ones found at once. Open one for a
+  preview, and **Remove this preset** takes it off this DJINN.
+
+Presets are small programs, so they run sealed off from the rest of DJINN:
+they can't sign in, reach the network or see anything but the sound. Most
+draw as they did in MilkDrop; a few use tricks DJINN can't translate yet and
+draw a plainer picture. A screen that can't draw one at all skips it. Like
+the other styles drawn on the graphics chip, they need a box with a decent
+graphics chip; if one can't keep up, give that node visualizers of its own
+without them.
 
 ## Screens on nodes
 

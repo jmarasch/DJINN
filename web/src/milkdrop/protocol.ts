@@ -10,6 +10,14 @@ export type ToMilk =
   /** What's heard now: 1024 samples left then 1024 right, 0 to 255 (128 is
    * silence), or null for silence. `gain` scales it, for the look's intensity. */
   | { milk: 'sound'; pcm: Uint8Array | null; gain: number }
+  /** A small picture of a preset (in a frame opened with `?thumbs`): drawn
+   * frame by frame from `frames` (sound as above, a thirtieth of a second
+   * each) and answered with `thumb`. */
+  | { milk: 'thumb'; id: string; text?: string; frames: Uint8Array[]; width: number; height: number }
 
 /** Frame to screen. */
-export type FromMilk = { milk: 'ready' } | { milk: 'shown'; id: string } | { milk: 'failed'; id: string; error: string }
+export type FromMilk =
+  | { milk: 'ready' }
+  | { milk: 'shown'; id: string }
+  | { milk: 'failed'; id: string; error: string }
+  | { milk: 'thumb'; id: string; url: string }

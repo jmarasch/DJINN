@@ -1917,6 +1917,8 @@ pub fn router(node: Node) -> Router {
         .route("/api/node/restart", post(restart))
         .route("/api/node/reboot", post(reboot))
         .route("/api/node/levels", get(levels))
+        .route("/api/node/milkdrop", get(milkdrop_list))
+        .route("/api/node/milkdrop/{name}", get(milkdrop_text))
         // The AI lyrics helper's worker, passed on to Main.
         .route("/api/ai-work/next", post(crate::node_ai::next))
         .route("/api/ai-work/song/{id}", get(crate::node_ai::song))
@@ -1980,6 +1982,65 @@ async fn levels(
     impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
 > {
     crate::node_audio::levels_events(node.levels, query.full)
+}
+
+/// The MilkDrop presets added on Main, for the screen settings here.
+async fn milkdrop_list(State(node): State<Node>) -> axum::response::Response {
+    from_main(&node, "/api/nodes/milkdrop".to_owned()).await
+}
+
+/// An added MilkDrop preset's text from Main, for this node's screen.
+async fn milkdrop_text(
+    State(node): State<Node>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> axum::response::Response {
+    if !crate::milkdrop::name_ok(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let name: String = name
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    from_main(&node, format!("/api/nodes/milkdrop/{name}")).await
+}
+
+/// Passes a small read on to Main over the pinned connection.
+async fn from_main(node: &Node, path: String) -> axum::response::Response {
+    let Some((main, client, auth)) = node.main_client(Duration::from_secs(10)).await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let answer = client
+        .get(format!("{main}{path}"))
+        .header("authorization", auth)
+        .send()
+        .await;
+    let Ok(answer) = answer else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let status = StatusCode::from_u16(answer.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let kind = answer
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("text/plain; charset=utf-8")
+        .to_owned();
+    match answer.bytes().await {
+        Ok(body) if body.len() as u64 <= crate::milkdrop::MAX_PRESET_BYTES * 8 => (
+            status,
+            [
+                (axum::http::header::CONTENT_TYPE, kind),
+                (axum::http::header::CACHE_CONTROL, "no-cache".to_owned()),
+            ],
+            body,
+        )
+            .into_response(),
+        _ => StatusCode::BAD_GATEWAY.into_response(),
+    }
 }
 
 #[derive(Deserialize)]

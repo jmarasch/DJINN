@@ -42,6 +42,8 @@ pub fn router() -> Router<AppState> {
         .route("/nodes/me/screen", put(put_my_screen))
         .route("/rooms/{id}/screen", get(room_screen).put(put_room_screen))
         .route("/nodes/song/{id}", get(song))
+        .route("/nodes/milkdrop", get(milkdrop_list))
+        .route("/nodes/milkdrop/{name}", get(milkdrop_text))
         .route("/nodes/{id}/audio", put(put_audio))
         .route("/nodes/{id}/screen", get(screen_of))
         .route("/nodes/{id}/manage", post(manage_link))
@@ -1294,6 +1296,29 @@ async fn song(
         .await
         .map_err(anyhow::Error::from)?;
     Ok(axum::response::IntoResponse::into_response(response))
+}
+
+/// The MilkDrop presets an admin added, for a node's screen settings.
+async fn milkdrop_list(
+    State(state): State<AppState>,
+    NodeAuth(node): NodeAuth,
+) -> ApiResult<Json<Vec<crate::milkdrop::Added>>> {
+    if node.status != "approved" {
+        return Err(ApiError::forbidden());
+    }
+    Ok(Json(crate::milkdrop::screen_list(&state).await?))
+}
+
+/// An added MilkDrop preset's text, for a node's screen.
+async fn milkdrop_text(
+    State(state): State<AppState>,
+    NodeAuth(node): NodeAuth,
+    Path(name): Path<String>,
+) -> ApiResult<axum::response::Response> {
+    if node.status != "approved" {
+        return Err(ApiError::forbidden());
+    }
+    crate::milkdrop::text_response(&state, name).await
 }
 
 /// Declines a request or kicks a node.

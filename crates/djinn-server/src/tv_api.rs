@@ -29,6 +29,7 @@ pub fn router() -> Router<AppState> {
         .route("/tv/pictures", get(pictures))
         .route("/tv/levels", get(levels))
         .route("/tv/visuals", get(visuals))
+        .route("/tv/milkdrop/{name}", get(milkdrop))
 }
 
 #[derive(Deserialize)]
@@ -57,6 +58,15 @@ async fn levels(
 async fn visuals(State(state): State<AppState>) -> ApiResult<Json<crate::visuals::Visuals>> {
     check_enabled(&state).await?;
     Ok(Json(crate::visuals::house(&state).await?))
+}
+
+/// An added MilkDrop preset's text, for the visualizer page.
+async fn milkdrop(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<axum::response::Response> {
+    check_enabled(&state).await?;
+    crate::milkdrop::text_response(&state, name).await
 }
 
 pub async fn enabled(state: &AppState) -> ApiResult<bool> {

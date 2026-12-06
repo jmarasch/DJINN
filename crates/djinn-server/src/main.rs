@@ -53,6 +53,7 @@ mod likes_api;
 mod logs;
 mod lyrics;
 mod lyrics_import;
+mod milkdrop;
 mod mood_api;
 mod mp3_check;
 mod network;

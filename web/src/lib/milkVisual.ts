@@ -61,3 +61,79 @@ export class MilkVisual {
     window.removeEventListener('message', this.listener)
   }
 }
+
+/** Style prefix of a preset an admin added (`milkdrop.rs`). */
+export const ADDED = 'milk:added:'
+
+/** The id the frame knows a style by: `warp`, or `added:<name>`. */
+export const milkId = (style: string) => style.slice('milk:'.length)
+
+/** An added preset's name, or null for DJINN's own. */
+export const addedName = (style: string) => (style.startsWith(ADDED) ? style.slice(ADDED.length) : null)
+
+const texts = new Map<string, Promise<string>>()
+
+/** An added preset's text from `base` (Main's Admin, the TV feed, or the
+ * node's page), fetched once per page. */
+export function presetText(base: string, name: string): Promise<string> {
+  const key = `${base}/${name}`
+  let text = texts.get(key)
+  if (!text) {
+    text = fetch(`${base}/${encodeURIComponent(name)}`).then((res) => {
+      if (!res.ok) throw new Error(`the preset ${name} couldn't be fetched (${res.status})`)
+      return res.text()
+    })
+    text.catch(() => texts.delete(key))
+    texts.set(key, text)
+  }
+  return text
+}
+
+type Waiting = { resolve: (url: string) => void }
+
+/** Makes thumbnails of presets in a hidden frame of its own, one at a time. */
+class MilkThumbs {
+  private frame: HTMLIFrameElement | null = null
+  private ready: Promise<void> | null = null
+  private waiting = new Map<string, Waiting>()
+
+  private open(): Promise<void> {
+    if (this.ready) return this.ready
+    const frame = document.createElement('iframe')
+    frame.src = '/milkdrop.html?thumbs=1'
+    frame.sandbox.add('allow-scripts')
+    frame.setAttribute('aria-hidden', 'true')
+    frame.tabIndex = -1
+    frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:320px;height:180px;border:0'
+    this.frame = frame
+    this.ready = new Promise((resolve) => {
+      window.addEventListener('message', (e: MessageEvent<FromMilk>) => {
+        if (e.source !== frame.contentWindow) return
+        const m = e.data
+        if (m?.milk === 'ready') resolve()
+        else if (m?.milk === 'thumb') this.done(m.id, m.url)
+        else if (m?.milk === 'failed') this.done(m.id, '')
+      })
+    })
+    document.body.appendChild(frame)
+    return this.ready
+  }
+
+  private done(id: string, url: string) {
+    this.waiting.get(id)?.resolve(url)
+    this.waiting.delete(id)
+  }
+
+  /** A picture of the preset after `frames` of sound ('' if it won't draw). */
+  async make(id: string, text: string | undefined, frames: Uint8Array[]): Promise<string> {
+    await this.open()
+    return new Promise((resolve) => {
+      this.waiting.get(id)?.resolve('')
+      this.waiting.set(id, { resolve })
+      const message: ToMilk = { milk: 'thumb', id, text, frames, width: 320, height: 180 }
+      this.frame?.contentWindow?.postMessage(message, '*')
+    })
+  }
+}
+
+export const milkThumbs = new MilkThumbs()
