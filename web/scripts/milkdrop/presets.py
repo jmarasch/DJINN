@@ -131,3 +131,81 @@ write("warp", "Warp", warp="""shader_body
 {
     ret = tex2D(sampler_main, uv).xyz;
 }""")
+
+# ---- The line styles: drawn with custom waves, leaving short trails. ----
+
+# A color for a hue h (0 to 1), as the shader's pal().
+HUE = """r = 0.5 + 0.5*cos(6.283*(h + 0.72));
+g = 0.5 + 0.5*cos(6.283*(h + 0.52));
+b = 0.5 + 0.5*cos(6.283*(h + 0.20));"""
+
+# One bar per 16 points: the line goes up and down across the bar's width,
+# filling it. lv is the bar's level, taken at its first point.
+BAR = """n = 32;
+k = int(sample*n*0.9999);
+f = sample*n - k;
+j = int(f*16);
+lv = if(equal(j, 0), min(value1*0.3, 0.9), lv);
+top = j - 2*int(j/2);
+h = k/n*0.8 + time*0.02;
+""" + HUE
+
+write("bars", "Bars", warp=fading(0.6), comp=GLOW_COMP,
+      extra=wave(0, BAR + """
+x = (k + 0.12 + 0.76*f)/n;
+y = 0.04 + top*lv;
+a = 1;""", spectrum=True))
+
+write("mirror", "Mirror", warp=fading(0.6), comp=GLOW_COMP,
+      extra=wave(0, BAR + """
+x = (k + 0.12 + 0.76*f)/n;
+y = 0.5 + (top - 0.5)*lv*0.9;
+a = 1;""", spectrum=True))
+
+write("ring", "Ring", warp=fading(0.7), comp=GLOW_COMP,
+      extra=wave(0, BAR + """
+ang = (k + 0.1 + 0.8*f)/n*6.283 + time*0.1;
+rr = 0.2 + top*lv*0.3;
+x = 0.5 + cos(ang)*rr;
+y = 0.5 + sin(ang)*rr;
+a = 1;""", spectrum=True))
+
+write("wave", "Wave", warp=fading(0.75), comp=GLOW_COMP,
+      extra=wave(0, """x = sample;
+y = 0.5 + value1*0.35;
+h = sample*0.3 + time*0.03;
+""" + HUE + """
+a = 1;""", smoothing=0.5) + "\n" + wave(1, """x = sample;
+y = 0.5 + value2*0.35;
+h = sample*0.3 + time*0.03 + 0.4;
+""" + HUE + """
+a = 0.6;""", smoothing=0.5))
+
+write("scope", "Scope", warp=fading(0.8), comp=GLOW_COMP,
+      extra=wave(0, """x = 0.5 + value1*0.4;
+y = 0.5 + value2*0.4;
+h = 0.35 + time*0.01;
+""" + HUE + """
+a = 1;""", smoothing=0.3))
+
+write("circle", "Circle", warp=fading(0.78), comp=GLOW_COMP,
+      extra=wave(0, """ang = sample*6.283;
+rr = 0.24 + value1*0.12 + bass*0.02;
+x = 0.5 + cos(ang)*rr;
+y = 0.5 + sin(ang)*rr;
+h = sample + time*0.04;
+""" + HUE + """
+a = 1;""", smoothing=0.6))
+
+write("particles", "Particles", warp=fading(0.86), comp=GLOW_COMP,
+      extra=wave(0, """seed = sample*977.3;
+ang = seed*6.283;
+speed = 0.15 + 0.35*(seed*13.71 - int(seed*13.71));
+life = time*speed + (seed*71.3 - int(seed*71.3));
+life = life - int(life);
+dist = life*0.75*(1 + bass_att*0.15);
+x = 0.5 + cos(ang)*dist;
+y = 0.5 + sin(ang)*dist;
+h = seed*0.01 + time*0.02;
+""" + HUE + """
+a = (1 - life)*min(0.35 + bass*0.3, 1);""", dots=True))

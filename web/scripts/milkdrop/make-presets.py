@@ -52,6 +52,37 @@ float noise(float2 p) {
 
 PLAIN_WARP = "shader_body\n{\n    ret = tex2D(sampler_main, uv).xyz;\n}"
 
+# The last frame, dimmed: what custom waves leave behind as trails.
+def fading(keep):
+    return "shader_body\n{\n    ret = tex2D(sampler_main, uv).xyz*%s;\n}" % keep
+
+# A soft glow around what was drawn, for the line styles.
+GLOW_COMP = """shader_body
+{
+    float3 c = tex2D(sampler_main, uv).xyz;
+    float3 blur = GetBlur1(uv);
+    ret = c + blur*0.9;
+}"""
+
+def wave(i, per_point, per_frame="", samples=512, spectrum=False, dots=False, thick=True,
+         additive=True, scaling=1.0, smoothing=0.0):
+    """A custom wave: `per_point` places each of its points (x, y, r, g, b,
+    a from sample 0 to 1, value1 and value2 the left and right sound, or the
+    spectrum with `spectrum`)."""
+    lines = [
+        f"wavecode_{i}_enabled=1", f"wavecode_{i}_samples={samples}", f"wavecode_{i}_sep=0",
+        f"wavecode_{i}_bSpectrum={int(spectrum)}", f"wavecode_{i}_bUseDots={int(dots)}",
+        f"wavecode_{i}_bDrawThick={int(thick)}", f"wavecode_{i}_bAdditive={int(additive)}",
+        f"wavecode_{i}_scaling={scaling:.6f}", f"wavecode_{i}_smoothing={smoothing:.6f}",
+        f"wavecode_{i}_r=1.000000", f"wavecode_{i}_g=1.000000", f"wavecode_{i}_b=1.000000",
+        f"wavecode_{i}_a=1.000000",
+    ]
+    for n, l in enumerate(x for x in per_frame.strip().split("\n") if x.strip()):
+        lines.append(f"wave_{i}_per_frame{n+1}={l.strip()}")
+    for n, l in enumerate(x for x in per_point.strip().split("\n") if x.strip()):
+        lines.append(f"wave_{i}_per_point{n+1}={l.strip()}")
+    return "\n".join(lines)
+
 def shader(kind, text):
     lines = text.strip("\n").split("\n")
     return "\n".join(f"{kind}_{i+1}=`{l}" for i, l in enumerate(lines))
