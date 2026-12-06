@@ -8,7 +8,7 @@
   // see-through over it) and which song plays, and is told whether there's
   // sound to draw.
   import { t } from './i18n.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { GlVisual } from './nodeGlVisual'
   import {
     isGlStyle,
@@ -19,7 +19,7 @@
     type SoundFrame,
     type VisualStyle,
   } from './nodeVisual'
-  import { addedName, decodePcm, milkId, MilkVisual, presetText } from './milkVisual'
+  import { addedName, decodePcm, DEFAULT_BLEND, milkId, MilkVisual, presetText } from './milkVisual'
   import { DEFAULT_VISUALS, lookOf, type Visuals } from './visuals'
 
   let {
@@ -157,10 +157,11 @@
       const visual = milk
       if (!visual) return
       const added = addedName(wanted)
-      if (added === null) visual.show(milkId(wanted))
+      const blend = untrack(() => settings.blend_secs ?? DEFAULT_BLEND)
+      if (added === null) visual.show(milkId(wanted), undefined, blend)
       else
         presetText(milkdrop, added).then(
-          (text) => style === wanted && visual.show(milkId(wanted), text),
+          (text) => style === wanted && visual.show(milkId(wanted), text, blend),
           (e) => {
             console.warn(e)
             tooMuch = [...tooMuch, wanted]

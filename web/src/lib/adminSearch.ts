@@ -159,7 +159,7 @@ export const adminEntries: AdminEntry[] = [
   { label: 'Rooms', text: 'admin.menu.rooms', tab: 'rooms', keywords: 'room area zone link speakers party patio kitchen sync timing earlier later delay test sound' },
   { label: 'Settings shown', text: 'admin.level', tab: 'system', keywords: 'basic advanced simple expert hide more less level' },
   { label: 'Default language', text: 'hl.default', tab: 'system', keywords: 'language translation spanish french german english idioma' },
-  { label: 'Visualizers', text: 'admin.menu.visuals', tab: 'visuals', keywords: 'visualizer visuals spectrogram node screen rotation cycle' },
+  { label: 'Visualizers', text: 'admin.menu.visuals', tab: 'visuals', keywords: 'visualizer visuals spectrogram node screen rotation cycle milkdrop preset fade blend' },
   { label: 'Allow nodes to ask to join', text: 'np.allow', tab: 'nodes', keywords: 'node pi raspberry room speaker box join pair', key: 'nodes_join' },
   { label: 'Look up missing lyrics on LRCLIB', text: 'lyrp.lookup', tab: 'library', keywords: 'lyrics words lrclib online synced', key: 'lyrics_lookup' },
   { label: 'Lyrics page', text: 'lyrp.page', tab: 'library', keywords: 'lyrics tv screen /lyrics karaoke', key: 'lyrics_page' },

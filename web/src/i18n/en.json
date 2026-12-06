@@ -2196,6 +2196,8 @@
   "ve.own": "Its own",
   "ve.rainbow": "Rainbow, turning slowly",
   "ve.shuffle": "In a random order",
+  "ve.blend": "Presets fade into each other over {n} seconds",
+  "ve.blend_cut": "Presets change at once, with no fade",
   "ve.milk_title": "MilkDrop versions of DJINN's styles",
   "ve.milk_intro": "DJINN's own styles redrawn as MilkDrop presets: richer, with trails and glow, drawn on the graphics chip.",
   "ve.milk_own_about": "One of DJINN's styles as a MilkDrop preset, drawn on the graphics chip. Its colors are its own.",

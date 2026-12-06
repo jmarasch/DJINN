@@ -21,6 +21,8 @@ export interface Visuals {
   every_secs: number
   /** Take turns in a random order instead of the list's. */
   shuffle?: boolean
+  /** Seconds a MilkDrop preset fades into the next, 0 (a cut) to 10. */
+  blend_secs?: number
   looks: Partial<Record<VisualStyle, Look>>
 }
 
@@ -30,6 +32,7 @@ export const DEFAULT_VISUALS: Visuals = {
   styles: ['spectrogram', 'bars', 'wave', 'ring', 'plasma', 'tunnel'],
   change: 'song',
   every_secs: 60,
+  blend_secs: 2.5,
   looks: {},
 }
 

@@ -104,6 +104,8 @@ and on the **Visualizer** page.
   **Find a preset** narrows the list by name; **Put these in the rotation**
   and **Take these out** do all the ones found at once. Open one for a
   preview, and **Remove this preset** takes it off this DJINN.
+- **The fade:** the slider under the MilkDrop heading sets how long one preset
+  takes to fade into the next, from a quick cut to ten seconds.
 
 Presets are small programs, so they run sealed off from the rest of DJINN:
 they can't sign in, reach the network or see anything but the sound. Most

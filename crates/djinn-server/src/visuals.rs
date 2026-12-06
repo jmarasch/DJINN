@@ -54,6 +54,13 @@ pub fn is_milk(style: &str) -> bool {
         })
 }
 
+/// Seconds presets fade into each other until an admin says otherwise.
+const DEFAULT_BLEND: f32 = 2.5;
+
+fn default_blend() -> f32 {
+    DEFAULT_BLEND
+}
+
 /// How the styles in the rotation take turns.
 const CHANGES: &[&str] = &["song", "time", "never"];
 const COLORS: &[&str] = &["default", "rainbow"];
@@ -69,6 +76,9 @@ pub struct Visuals {
     /// Take turns in a random order instead of the list's.
     #[serde(default)]
     pub shuffle: bool,
+    /// Seconds a MilkDrop preset fades into the next, 0 (a cut) to 10.
+    #[serde(default = "default_blend")]
+    pub blend_secs: f32,
     /// How each style looks, where it isn't the default.
     #[serde(default)]
     pub looks: BTreeMap<String, Look>,
@@ -91,6 +101,7 @@ impl Default for Visuals {
             change: "song".to_owned(),
             every_secs: 60,
             shuffle: false,
+            blend_secs: DEFAULT_BLEND,
             looks: BTreeMap::new(),
         }
     }
@@ -117,6 +128,9 @@ impl Visuals {
             return Err(ApiError::bad_request(
                 "visualizers change with each song, every 5 seconds to an hour, or never",
             ));
+        }
+        if !(0.0..=10.0).contains(&self.blend_secs) {
+            return Err(ApiError::bad_request("a fade lasts from 0 to 10 seconds"));
         }
         for (style, look) in &self.looks {
             if !known(style)
@@ -194,6 +208,13 @@ mod tests {
         assert!(!with(|v| v.styles.push("bars".into())));
         assert!(!with(|v| v.change = "sometimes".into()));
         assert!(!with(|v| v.every_secs = 1));
+        assert!(!with(|v| v.blend_secs = 11.0));
+        assert!(!with(|v| v.blend_secs = -1.0));
+        assert!(with(|v| v.blend_secs = 0.0));
+        // Saved before the fade could be set: the old length.
+        let old: Visuals =
+            serde_json::from_str(r#"{"styles":["bars"],"change":"song","every_secs":60}"#).unwrap();
+        assert_eq!(old.blend_secs, DEFAULT_BLEND);
         assert!(!with(|v| {
             v.looks.insert(
                 "bars".into(),

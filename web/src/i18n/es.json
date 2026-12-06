@@ -2196,6 +2196,8 @@
   "ve.own": "Los suyos",
   "ve.rainbow": "Arcoíris, girando despacio",
   "ve.shuffle": "En orden aleatorio",
+  "ve.blend": "Los presets se funden uno en otro durante {n} segundos",
+  "ve.blend_cut": "Los presets cambian de golpe, sin fundido",
   "ve.milk_title": "Versiones MilkDrop de los estilos de DJINN",
   "ve.milk_intro": "Los estilos propios de DJINN redibujados como presets de MilkDrop: más ricos, con estelas y brillo, dibujados en el chip gráfico.",
   "ve.milk_own_about": "Uno de los estilos de DJINN como preset de MilkDrop, dibujado en el chip gráfico. Sus colores son los suyos.",

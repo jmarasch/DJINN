@@ -279,6 +279,17 @@
 
   <h3 class="part">{t('ve.milk_title')}</h3>
   <p class="small muted">{t('ve.milk_intro')}</p>
+  <label class="blend">
+    {(value.blend_secs ?? 2.5) === 0 ? t('ve.blend_cut') : t('ve.blend', { n: value.blend_secs ?? 2.5 })}
+    <input
+      type="range"
+      min="0"
+      max="10"
+      step="0.5"
+      value={value.blend_secs ?? 2.5}
+      onchange={(e) => save({ blend_secs: Number(e.currentTarget.value) })}
+    />
+  </label>
   <div class="gallery">
     {#each MILK_STYLES as info (info.style)}
       {@render tile(info.style, info.name, true)}
@@ -482,6 +493,10 @@
     color: #fff;
     font-size: 0.6875rem;
     font-weight: 600;
+  }
+
+  .blend {
+    max-width: 360px;
   }
 
   .part {

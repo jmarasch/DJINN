@@ -9,8 +9,8 @@ export const OWN_PRESETS: string[] = Object.keys(import.meta.glob('../milkdrop/p
   .map((path) => path.replace(/^.*\/(.+)\.milk$/, '$1'))
   .sort()
 
-/** Seconds a preset fades into the next. */
-const BLEND = 2.5
+/** Seconds a preset fades into the next, unless the settings say. */
+export const DEFAULT_BLEND = 2.5
 
 /** Every sample from a levels event's `p`. */
 export function decodePcm(p: string): Uint8Array {
@@ -46,10 +46,11 @@ export class MilkVisual {
     this.frame.contentWindow?.postMessage(message, '*')
   }
 
-  /** Shows a preset: DJINN's own by name, or an added one by its text. */
-  show(id: string, text?: string) {
+  /** Shows a preset: DJINN's own by name, or an added one by its text,
+   * fading from the last one over `blend` seconds. */
+  show(id: string, text?: string, blend = DEFAULT_BLEND) {
     this.wanted = { id, text }
-    if (this.ready) this.send({ milk: 'preset', id, text, blend: BLEND })
+    if (this.ready) this.send({ milk: 'preset', id, text, blend })
   }
 
   /** What's heard now (null for silence), scaled by the look's intensity. */

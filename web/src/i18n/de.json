@@ -2196,6 +2196,8 @@
   "ve.own": "Eigene",
   "ve.rainbow": "Regenbogen, langsam drehend",
   "ve.shuffle": "In zufälliger Reihenfolge",
+  "ve.blend": "Presets blenden über {n} Sekunden ineinander über",
+  "ve.blend_cut": "Presets wechseln sofort, ohne Überblendung",
   "ve.milk_title": "MilkDrop-Fassungen der DJINN-Stile",
   "ve.milk_intro": "DJINNs eigene Stile als MilkDrop-Presets neu gezeichnet: reicher, mit Spuren und Leuchten, auf dem Grafikchip gezeichnet.",
   "ve.milk_own_about": "Einer der DJINN-Stile als MilkDrop-Preset, auf dem Grafikchip gezeichnet. Die Farben sind seine eigenen.",
