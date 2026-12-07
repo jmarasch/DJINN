@@ -153,39 +153,48 @@ def fill_comp(taps):
 }""" % lines
 
 # Sideways, for upright bars: wide enough to close the gap between two
-# stroke tips (0.003).
-SIDEWAYS = fill_comp([(s*0.0005, 0.0) for s in (-4, -3, -2, -1, 1, 2, 3, 4)])
+# strokes (0.0036).
+SIDEWAYS = fill_comp([(s*0.0005, 0.0) for s in (-5, -4, -3, -2, -1, 1, 2, 3, 4, 5)])
 # Every way, for the Ring's bars that point out from the middle.
 import math
 AROUND = fill_comp([(round(r*math.cos(a*math.pi/4), 4), round(r*math.sin(a*math.pi/4), 4))
-                    for r in (0.0015, 0.003) for a in range(8)])
+                    for r in (0.002, 0.004, 0.006) for a in range(8)])
 
-# One bar per 16 points: the line goes up and down across the bar's width,
-# filling it. lv is the bar's level, taken at its first point.
+# One bar per 16 points: upright strokes with flat tops (bottom, top, top,
+# bottom, ... at seven places across the bar), starting and ending at the
+# bar's base, so bars are joined along their base line. xs (0 to 1) is the
+# place across the bar, top whether the point is at its top, e whether it's
+# one of the two base points. lv is the bar's level, worked out at its first
+# point: lifted for quiet sounds and the higher bands, which are much weaker.
 BAR = """n = 32;
 k = int(sample*n*0.9999);
 f = sample*n - k;
-j = int(f*16);
-lv = if(equal(j, 0), min(value1*0.3, 0.9), lv);
-top = j - 2*int(j/2);
+j = min(int(f*16), 15);
+lv = if(equal(k, lastk), lv, min(pow(max(value1, 0)*0.3*(1 + sample*3), 0.7), 0.9));
+lastk = k;
+m = max(min(j - 1, 13), 0);
+xs = int(m/2)/6;
+qq = m - 4*int(m/4);
+e = equal(j, 0) + equal(j, 15);
+top = above(qq, 0.5)*below(qq, 2.5)*(1 - e);
 h = k/n*0.8 + time*0.02;
 """ + HUE
 
 write("bars", "Bars", warp=fading(0.6), comp=SIDEWAYS,
       extra=wave(0, BAR + """
-x = (k + 0.12 + 0.76*f)/n;
-y = 0.04 + top*lv;
+x = (k + 0.15 + 0.7*xs)/n;
+y = 0.03 + top*lv;
 a = 1;""", spectrum=True))
 
 write("mirror", "Mirror", warp=fading(0.6), comp=SIDEWAYS,
       extra=wave(0, BAR + """
-x = (k + 0.12 + 0.76*f)/n;
-y = 0.5 + (top - 0.5)*lv*0.9;
+x = (k + 0.15 + 0.7*xs)/n;
+y = if(e, 0.5, 0.5 + (top - 0.5)*lv*0.9);
 a = 1;""", spectrum=True))
 
-write("ring", "Ring", warp=fading(0.7), comp=AROUND,
+write("ring", "Ring", warp=fading(0.55), comp=AROUND,
       extra=wave(0, BAR + """
-ang = (k + 0.1 + 0.8*f)/n*6.283 + time*0.1;
+ang = (k + 0.15 + 0.7*xs)/n*6.283 + time*0.05;
 rr = 0.2 + top*lv*0.3;
 x = 0.5 + cos(ang)*rr;
 y = 0.5 + sin(ang)*rr;

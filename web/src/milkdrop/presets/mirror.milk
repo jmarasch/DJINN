@@ -88,16 +88,21 @@ wavecode_0_a=1.000000
 wave_0_per_point1=n = 32;
 wave_0_per_point2=k = int(sample*n*0.9999);
 wave_0_per_point3=f = sample*n - k;
-wave_0_per_point4=j = int(f*16);
-wave_0_per_point5=lv = if(equal(j, 0), min(value1*0.3, 0.9), lv);
-wave_0_per_point6=top = j - 2*int(j/2);
-wave_0_per_point7=h = k/n*0.8 + time*0.02;
-wave_0_per_point8=r = 0.5 + 0.5*cos(6.283*(h + 0.72));
-wave_0_per_point9=g = 0.5 + 0.5*cos(6.283*(h + 0.52));
-wave_0_per_point10=b = 0.5 + 0.5*cos(6.283*(h + 0.20));
-wave_0_per_point11=x = (k + 0.12 + 0.76*f)/n;
-wave_0_per_point12=y = 0.5 + (top - 0.5)*lv*0.9;
-wave_0_per_point13=a = 1;
+wave_0_per_point4=j = min(int(f*16), 15);
+wave_0_per_point5=lv = if(equal(k, lastk), lv, min(pow(max(value1, 0)*0.3*(1 + sample*3), 0.7), 0.9));
+wave_0_per_point6=lastk = k;
+wave_0_per_point7=m = max(min(j - 1, 13), 0);
+wave_0_per_point8=xs = int(m/2)/6;
+wave_0_per_point9=qq = m - 4*int(m/4);
+wave_0_per_point10=e = equal(j, 0) + equal(j, 15);
+wave_0_per_point11=top = above(qq, 0.5)*below(qq, 2.5)*(1 - e);
+wave_0_per_point12=h = k/n*0.8 + time*0.02;
+wave_0_per_point13=r = 0.5 + 0.5*cos(6.283*(h + 0.72));
+wave_0_per_point14=g = 0.5 + 0.5*cos(6.283*(h + 0.52));
+wave_0_per_point15=b = 0.5 + 0.5*cos(6.283*(h + 0.20));
+wave_0_per_point16=x = (k + 0.15 + 0.7*xs)/n;
+wave_0_per_point17=y = if(e, 0.5, 0.5 + (top - 0.5)*lv*0.9);
+wave_0_per_point18=a = 1;
 per_frame_1=b = min(max((bass - 0.5)*0.7, 0), 1);
 per_frame_2=m = min(max((mid - 0.5)*0.7, 0), 1);
 per_frame_3=t = min(max((treb - 0.5)*0.7, 0), 1);
@@ -136,14 +141,16 @@ comp_9=`}
 comp_10=`shader_body
 comp_11=`{
 comp_12=`    float3 c = tex2D(sampler_main, uv).xyz;
-comp_13=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0020, 0.0000)).xyz);
-comp_14=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0015, 0.0000)).xyz);
-comp_15=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0010, 0.0000)).xyz);
-comp_16=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0005, 0.0000)).xyz);
-comp_17=`    c = max(c, tex2D(sampler_main, uv + float2(0.0005, 0.0000)).xyz);
-comp_18=`    c = max(c, tex2D(sampler_main, uv + float2(0.0010, 0.0000)).xyz);
-comp_19=`    c = max(c, tex2D(sampler_main, uv + float2(0.0015, 0.0000)).xyz);
-comp_20=`    c = max(c, tex2D(sampler_main, uv + float2(0.0020, 0.0000)).xyz);
-comp_21=`    float3 blur = GetBlur1(uv);
-comp_22=`    ret = c + blur*0.9;
-comp_23=`}
+comp_13=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0025, 0.0000)).xyz);
+comp_14=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0020, 0.0000)).xyz);
+comp_15=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0015, 0.0000)).xyz);
+comp_16=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0010, 0.0000)).xyz);
+comp_17=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0005, 0.0000)).xyz);
+comp_18=`    c = max(c, tex2D(sampler_main, uv + float2(0.0005, 0.0000)).xyz);
+comp_19=`    c = max(c, tex2D(sampler_main, uv + float2(0.0010, 0.0000)).xyz);
+comp_20=`    c = max(c, tex2D(sampler_main, uv + float2(0.0015, 0.0000)).xyz);
+comp_21=`    c = max(c, tex2D(sampler_main, uv + float2(0.0020, 0.0000)).xyz);
+comp_22=`    c = max(c, tex2D(sampler_main, uv + float2(0.0025, 0.0000)).xyz);
+comp_23=`    float3 blur = GetBlur1(uv);
+comp_24=`    ret = c + blur*0.9;
+comp_25=`}
