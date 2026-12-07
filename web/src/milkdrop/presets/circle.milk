@@ -96,7 +96,7 @@ warp_7=`    float2 i = floor(p); float2 f = frac(p); f = (f * f) * (3.0 - 2.0 * 
 warp_8=`    return lerp(lerp(hash(i), hash(i + float2(1.0, 0.0)), f.x), lerp(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
 warp_9=`}
 warp_10=`sampler sampler_djinn;
-warp_11=`float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/4.0)).x; }
+warp_11=`float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/5.0)).x; }
 warp_12=`float3 tint(float h) { return saturate(abs(frac(h + float3(0.0, 0.6667, 0.3333))*6.0 - 3.0) - 1.0); }
 warp_13=`float3 paint(float lv, float pos) {
 warp_14=`    float3 low = 0.275 + 0.725*tint(time/30.0 + pos*0.35);
@@ -106,7 +106,7 @@ warp_17=`float roundBox(float2 p, float2 extent, float r) {
 warp_18=`    float2 q = abs(p) - extent + r;
 warp_19=`    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 warp_20=`}
-warp_21=`float2 lr(float i) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, 2.5/4.0)).xy*2.0 - 1.0; }
+warp_21=`float2 lr(float i) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, 2.5/5.0)).xy*2.0 - 1.0; }
 warp_22=`float mono(float i) { float2 s = lr(clamp(i, 0.0, 127.0)); return (s.x + s.y)*0.5; }
 warp_23=`float seg(float2 p, float2 a, float2 b) {
 warp_24=`    float2 pa = p - a;
@@ -156,7 +156,7 @@ comp_7=`    float2 i = floor(p); float2 f = frac(p); f = (f * f) * (3.0 - 2.0 * 
 comp_8=`    return lerp(lerp(hash(i), hash(i + float2(1.0, 0.0)), f.x), lerp(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
 comp_9=`}
 comp_10=`sampler sampler_djinn;
-comp_11=`float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/4.0)).x; }
+comp_11=`float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/5.0)).x; }
 comp_12=`float3 tint(float h) { return saturate(abs(frac(h + float3(0.0, 0.6667, 0.3333))*6.0 - 3.0) - 1.0); }
 comp_13=`float3 paint(float lv, float pos) {
 comp_14=`    float3 low = 0.275 + 0.725*tint(time/30.0 + pos*0.35);
@@ -166,7 +166,7 @@ comp_17=`float roundBox(float2 p, float2 extent, float r) {
 comp_18=`    float2 q = abs(p) - extent + r;
 comp_19=`    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 comp_20=`}
-comp_21=`float2 lr(float i) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, 2.5/4.0)).xy*2.0 - 1.0; }
+comp_21=`float2 lr(float i) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, 2.5/5.0)).xy*2.0 - 1.0; }
 comp_22=`float mono(float i) { float2 s = lr(clamp(i, 0.0, 127.0)); return (s.x + s.y)*0.5; }
 comp_23=`float seg(float2 p, float2 a, float2 b) {
 comp_24=`    float2 pa = p - a;

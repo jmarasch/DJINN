@@ -44,14 +44,18 @@ const visualizer = THUMBS
  * across and 4 down, each level 0 to 255 in red: row 0 the 24 bands, row 1
  * the 96 finer rows, row 2 the wave (left in red, right in green, 128 points,
  * 128 is silence), row 3 the left and right needles, bass, mid, treble, the
- * beat, and slow bass and mid. They move as DJINN's own styles see them (`Smoother`). */
+ * beat, slow bass and mid, how far into the newest moment it is and that
+ * moment's number (0 to 255, turning over), row 4 the bass (red) and whether a
+ * beat came (green) in each of the last 128 moments, newest first. They move as DJINN's own styles see them (`Smoother`). */
 interface Renderer {
   gl: WebGL2RenderingContext
   image: { samplers: Record<string, WebGLTexture | null> }
 }
 
 const LEVELS_WIDE = 128
-const LEVELS_ROWS = 4
+const LEVELS_ROWS = 5
+/** Row 4's moments: a thirtieth of a second each, the newest first. */
+const MOMENT_MS = 1000 / 30
 /** Levels older than this count as silence. */
 const LEVELS_STALE_MS = 1000
 
@@ -60,6 +64,12 @@ class DjinnLevels {
   private texture: WebGLTexture | null
   private data = new Uint8Array(LEVELS_WIDE * LEVELS_ROWS * 4)
   readonly sound = new Smoother()
+  private bassBefore: number[] = []
+  private beatBefore: number[] = []
+  private momentAt = 0
+  private moment = 0
+  /** A beat came during the moment under way. */
+  private beatNow = 0
 
   constructor(drawer: unknown) {
     // Butterchurn's own drawer: its graphics context and the textures it
@@ -94,6 +104,17 @@ class DjinnLevels {
     const s = this.sound
     s.gain = gain
     s.step(levels, now)
+    this.beatNow = Math.max(this.beatNow, s.beat > 0.95 ? 1 : 0)
+    if (!this.momentAt || now - this.momentAt > MOMENT_MS * LEVELS_WIDE) this.momentAt = now
+    while (now - this.momentAt >= MOMENT_MS) {
+      this.bassBefore.unshift(s.bass)
+      this.beatBefore.unshift(this.beatNow)
+      this.bassBefore.length = Math.min(this.bassBefore.length, LEVELS_WIDE)
+      this.beatBefore.length = Math.min(this.beatBefore.length, LEVELS_WIDE)
+      this.beatNow = 0
+      this.moment = (this.moment + 1) % 256
+      this.momentAt += MOMENT_MS
+    }
     const d = this.data
     d.fill(0)
     const put = (row: number, i: number, value: number, channel = 0) => {
@@ -104,6 +125,10 @@ class DjinnLevels {
     s.left.forEach((v, i) => put(2, i, v * 0.5 + 0.5, 0))
     s.right.forEach((v, i) => put(2, i, v * 0.5 + 0.5, 1))
     ;[s.needles[0], s.needles[1], s.bass, s.mid, s.treble, s.beat, s.slowBass, s.slowMid].forEach((v, i) => put(3, i, v))
+    put(3, 8, (now - this.momentAt) / MOMENT_MS)
+    put(3, 9, this.moment / 255)
+    this.bassBefore.forEach((v, i) => put(4, i, v, 0))
+    this.beatBefore.forEach((v, i) => put(4, i, v, 1))
     const gl = this.gl
     const was = gl.getParameter(gl.TEXTURE_BINDING_2D)
     gl.bindTexture(gl.TEXTURE_2D, this.texture)

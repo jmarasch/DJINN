@@ -132,21 +132,15 @@ write("warp", "Warp", warp="""shader_body
     ret = tex2D(sampler_main, uv).xyz;
 }""")
 
-# ---- The line styles: drawn with custom waves, leaving short trails. ----
-
-# A color for a hue h (0 to 1), as the shader's pal().
-HUE = """r = 0.5 + 0.5*cos(6.283*(h + 0.72));
-g = 0.5 + 0.5*cos(6.283*(h + 0.52));
-b = 0.5 + 0.5*cos(6.283*(h + 0.20));"""
-
 # ---- The bar styles: painted pixel by pixel from DJINN's own levels. ----
 
 # DJINN's frame hands its presets a texture of its own measurements
 # (`sampler_djinn`, see `DjinnLevels` in src/milkdrop/main.ts): row 0 the 24
-# bands, row 3 the needles, bass, mid, treble and beat, moving as DJINN's
+# bands, row 2 the wave, row 3 the needles, bass, mid, treble and beat,
+# row 4 the bass and beats of the last moments, moving as DJINN's
 # own styles see them, so these draw what the originals draw.
 LEVELS = """sampler sampler_djinn;
-float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/4.0)).x; }
+float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/5.0)).x; }
 float3 tint(float h) { return saturate(abs(frac(h + float3(0.0, 0.6667, 0.3333))*6.0 - 3.0) - 1.0); }
 float3 paint(float lv, float pos) {
     float3 low = 0.275 + 0.725*tint(time/30.0 + pos*0.35);
@@ -229,7 +223,7 @@ painted("ring", "Ring", RING)
 # ---- The line styles: painted from DJINN's wave (row 2). ----
 
 LINES = LEVELS + """
-float2 lr(float i) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, 2.5/4.0)).xy*2.0 - 1.0; }
+float2 lr(float i) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, 2.5/5.0)).xy*2.0 - 1.0; }
 float mono(float i) { float2 s = lr(clamp(i, 0.0, 127.0)); return (s.x + s.y)*0.5; }
 float seg(float2 p, float2 a, float2 b) {
     float2 pa = p - a;
@@ -323,15 +317,54 @@ painted("wave", "Wave", WAVE)
 painted("circle", "Circle", CIRCLE)
 write("scope", "Scope", warp=SCOPE + SCOPE_WARP, comp=SCOPE_COMP)
 
-write("particles", "Particles", warp=fading(0.86), comp=GLOW_COMP,
-      extra=wave(0, """seed = sample*977.3;
-ang = seed*6.283;
-speed = 0.15 + 0.35*(seed*13.71 - int(seed*13.71));
-life = time*speed + (seed*71.3 - int(seed*71.3));
-life = life - int(life);
-dist = life*0.75*(1 + bass_att*0.15);
-x = 0.5 + cos(ang)*dist;
-y = 0.5 + sin(ang)*dist;
-h = seed*0.01 + time*0.02;
-""" + HUE + """
-a = (1 - life)*min(0.35 + bass*0.3, 1);""", dots=True))
+# Sparks fired from the middle: a few with the bass, a burst on each beat,
+# slowing as they fly and fading out, leaving trails. Each thirtieth of a
+# second (a moment, row 4) fires its sparks; a spark's direction falls in
+# one of 256 slices, so a pixel only looks at its own slice and two either
+# side for each moment still in the air (sparks start small and grow as
+# they fly, so none is wider than that).
+PARTICLES = LINES + """
+float4 shape(float2 uv) {
+    float2 size = texsize.xy;
+    float2 p = (uv - 0.5)*size;
+    float m = min(size.x, size.y);
+    float into = level(8.0, 3.0);
+    float newest = floor(level(9.0, 3.0)*255.0 + 0.5);
+    float slice = floor(frac(atan2(p.y, p.x)/TAU)*256.0);
+    float grow = 1.0 + level(4.0, 3.0);
+    float3 c = float3(0.0, 0.0, 0.0);
+    float a = 0.0;
+    for (float age = 0.0; age < 50.0; age += 1.0) {
+        float t = (age + into)/30.0;
+        float life = 1.0 - 0.6*t;
+        float2 then = tex2D(sampler_djinn, float2((age + 0.5)/128.0, 4.5/5.0)).xy;
+        float chance = (then.x*8.0 + then.y*60.0)/256.0;
+        float id = newest - age;
+        id = id - 256.0*floor(id/256.0);
+        float reach = (1.0 - exp(-0.6*t))/0.6;
+        for (float side = -2.0; side < 2.5; side += 1.0) {
+            float s = slice + side;
+            s = s - 256.0*floor(s/256.0);
+            float2 seed = float2(id, s);
+            if (hash(seed) < chance) {
+                float ang = (s + hash(seed + 7.1))/256.0*TAU;
+                float speed = m*(0.15 + hash(seed + 3.3)*0.5)*(0.5 + then.x);
+                float2 at = float2(cos(ang), sin(ang))*speed*reach;
+                float radius = min(m*(0.003 + hash(seed + 5.7)*0.006)*grow, length(at)*0.035);
+                float cover = saturate(radius + 0.5 - length(p - at))*saturate(life);
+                float3 tone = hsl(hash(seed + 9.9)*0.8 + 0.55, 0.65);
+                c = lerp(c, tone, cover);
+                a = max(a, cover);
+            }
+        }
+    }
+    return float4(c, a);
+}"""
+PARTICLES_WARP = """
+shader_body
+{
+    float4 s = shape(uv);
+    ret = lerp(tex2D(sampler_main, uv).xyz*0.78, s.xyz, s.w);
+}"""
+
+write("particles", "Particles", warp=PARTICLES + PARTICLES_WARP, comp=SCOPE_COMP)
