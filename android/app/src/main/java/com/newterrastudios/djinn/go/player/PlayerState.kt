@@ -55,7 +55,8 @@ fun Track.toMediaItem(api: GoApi): MediaItem = MediaItem.Builder()
             .setArtist(artist)
             .setAlbumTitle(album)
             .setDurationMs(durationMs)
-            .setArtworkUri(api.artUrl(artHash, 512)?.toUri())
+            // A content:// address where it can, since the car's screens load no other.
+            .setArtworkUri(ArtProvider.uri(artHash, 512) ?: api.artUrl(artHash, 512)?.toUri())
             .setExtras(
                 Bundle().apply {
                     artistId?.let { putLong(ARTIST_ID, it) }

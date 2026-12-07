@@ -77,6 +77,12 @@
                 android:resource="@xml/update_paths" />
         </provider>
 
+        <!-- Song pictures for Android Auto's own screens (player/ArtProvider.kt). -->
+        <provider
+            android:name=".player.ArtProvider"
+            android:authorities="${applicationId}.art"
+            android:exported="true" />
+
         <!-- Android Auto. -->
         <meta-data
             android:name="com.google.android.gms.car.application"

@@ -174,7 +174,10 @@ class PlaybackService : MediaLibraryService() {
             .setSessionActivity(open)
             .setBitmapLoader(
                 CacheBitmapLoader(
-                    DataSourceBitmapLoader.Builder(this).setDataSourceFactory(network).build(),
+                    // Song pictures are content:// addresses (ArtProvider); others the web.
+                    DataSourceBitmapLoader.Builder(this)
+                        .setDataSourceFactory(DefaultDataSource.Factory(this, network))
+                        .build(),
                 ),
             )
             .build()
