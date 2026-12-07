@@ -139,6 +139,27 @@ HUE = """r = 0.5 + 0.5*cos(6.283*(h + 0.72));
 g = 0.5 + 0.5*cos(6.283*(h + 0.52));
 b = 0.5 + 0.5*cos(6.283*(h + 0.20));"""
 
+# The bars' strokes (16 to a bar) spread apart on a big screen, so the last
+# pass fills each bar: every pixel takes the brightest of its neighbors a
+# little way either side (in screen fractions, so the same at any size).
+def fill_comp(taps):
+    lines = "\n".join(f"    c = max(c, tex2D(sampler_main, uv + float2({x:.4f}, {y:.4f})).xyz);" for x, y in taps)
+    return """shader_body
+{
+    float3 c = tex2D(sampler_main, uv).xyz;
+%s
+    float3 blur = GetBlur1(uv);
+    ret = c + blur*0.9;
+}""" % lines
+
+# Sideways, for upright bars: wide enough to close the gap between two
+# stroke tips (0.003).
+SIDEWAYS = fill_comp([(s*0.0005, 0.0) for s in (-4, -3, -2, -1, 1, 2, 3, 4)])
+# Every way, for the Ring's bars that point out from the middle.
+import math
+AROUND = fill_comp([(round(r*math.cos(a*math.pi/4), 4), round(r*math.sin(a*math.pi/4), 4))
+                    for r in (0.0015, 0.003) for a in range(8)])
+
 # One bar per 16 points: the line goes up and down across the bar's width,
 # filling it. lv is the bar's level, taken at its first point.
 BAR = """n = 32;
@@ -150,19 +171,19 @@ top = j - 2*int(j/2);
 h = k/n*0.8 + time*0.02;
 """ + HUE
 
-write("bars", "Bars", warp=fading(0.6), comp=GLOW_COMP,
+write("bars", "Bars", warp=fading(0.6), comp=SIDEWAYS,
       extra=wave(0, BAR + """
 x = (k + 0.12 + 0.76*f)/n;
 y = 0.04 + top*lv;
 a = 1;""", spectrum=True))
 
-write("mirror", "Mirror", warp=fading(0.6), comp=GLOW_COMP,
+write("mirror", "Mirror", warp=fading(0.6), comp=SIDEWAYS,
       extra=wave(0, BAR + """
 x = (k + 0.12 + 0.76*f)/n;
 y = 0.5 + (top - 0.5)*lv*0.9;
 a = 1;""", spectrum=True))
 
-write("ring", "Ring", warp=fading(0.7), comp=GLOW_COMP,
+write("ring", "Ring", warp=fading(0.7), comp=AROUND,
       extra=wave(0, BAR + """
 ang = (k + 0.1 + 0.8*f)/n*6.283 + time*0.1;
 rr = 0.2 + top*lv*0.3;

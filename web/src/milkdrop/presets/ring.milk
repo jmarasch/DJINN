@@ -138,6 +138,22 @@ comp_9=`}
 comp_10=`shader_body
 comp_11=`{
 comp_12=`    float3 c = tex2D(sampler_main, uv).xyz;
-comp_13=`    float3 blur = GetBlur1(uv);
-comp_14=`    ret = c + blur*0.9;
-comp_15=`}
+comp_13=`    c = max(c, tex2D(sampler_main, uv + float2(0.0015, 0.0000)).xyz);
+comp_14=`    c = max(c, tex2D(sampler_main, uv + float2(0.0011, 0.0011)).xyz);
+comp_15=`    c = max(c, tex2D(sampler_main, uv + float2(0.0000, 0.0015)).xyz);
+comp_16=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0011, 0.0011)).xyz);
+comp_17=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0015, 0.0000)).xyz);
+comp_18=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0011, -0.0011)).xyz);
+comp_19=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0000, -0.0015)).xyz);
+comp_20=`    c = max(c, tex2D(sampler_main, uv + float2(0.0011, -0.0011)).xyz);
+comp_21=`    c = max(c, tex2D(sampler_main, uv + float2(0.0030, 0.0000)).xyz);
+comp_22=`    c = max(c, tex2D(sampler_main, uv + float2(0.0021, 0.0021)).xyz);
+comp_23=`    c = max(c, tex2D(sampler_main, uv + float2(0.0000, 0.0030)).xyz);
+comp_24=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0021, 0.0021)).xyz);
+comp_25=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0030, 0.0000)).xyz);
+comp_26=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0021, -0.0021)).xyz);
+comp_27=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0000, -0.0030)).xyz);
+comp_28=`    c = max(c, tex2D(sampler_main, uv + float2(0.0021, -0.0021)).xyz);
+comp_29=`    float3 blur = GetBlur1(uv);
+comp_30=`    ret = c + blur*0.9;
+comp_31=`}
