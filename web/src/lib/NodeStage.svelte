@@ -19,7 +19,7 @@
     type SoundFrame,
     type VisualStyle,
   } from './nodeVisual'
-  import { addedName, decodePcm, DEFAULT_BLEND, milkId, MilkVisual, presetText } from './milkVisual'
+  import { addedName, decodePcm, DEFAULT_BLEND, levelsOf, milkId, MilkVisual, presetText } from './milkVisual'
   import { DEFAULT_VISUALS, lookOf, type Visuals } from './visuals'
 
   let {
@@ -137,7 +137,7 @@
     events.onmessage = (e) => {
       latest = JSON.parse(e.data)
       heardAt = performance.now()
-      if (onMilk && milk) milk.hear(latest?.p ? decodePcm(latest.p) : null, sound.gain)
+      if (onMilk && milk) milk.hear(latest?.p ? decodePcm(latest.p) : null, sound.gain, levelsOf(latest))
     }
     return () => events.close()
   })

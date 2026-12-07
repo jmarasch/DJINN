@@ -3,8 +3,9 @@
 // bundled here; added ones arrive as text and are converted on the spot.
 import butterchurnModule from 'butterchurn'
 import converterModule from 'milkdrop-preset-converter'
-import type { FromMilk, ToMilk } from './protocol'
+import type { FromMilk, Levels, ToMilk } from './protocol'
 import { bracketPreset, fixConverted } from './bracket'
+import { Smoother } from '../lib/nodeVisual'
 
 // Both are older bundles whose exports may sit one level down.
 const unwrap = <T>(module: T): T => ((module as { default?: T }).default ?? module) as T
@@ -39,9 +40,86 @@ const visualizer = THUMBS
       textureRatio: 1,
     })
 
+/** DJINN's own levels as a texture presets can read (`sampler_djinn`), 128
+ * across and 4 down, each level 0 to 255 in red: row 0 the 24 bands, row 1
+ * the 96 finer rows, row 2 the wave (left in red, right in green, 128 points,
+ * 128 is silence), row 3 the left and right needles, bass, mid, treble and
+ * the beat. They move as DJINN's own styles see them (`Smoother`). */
+interface Renderer {
+  gl: WebGL2RenderingContext
+  image: { samplers: Record<string, WebGLTexture | null> }
+}
+
+const LEVELS_WIDE = 128
+const LEVELS_ROWS = 4
+/** Levels older than this count as silence. */
+const LEVELS_STALE_MS = 1000
+
+class DjinnLevels {
+  private gl: WebGL2RenderingContext
+  private texture: WebGLTexture | null
+  private data = new Uint8Array(LEVELS_WIDE * LEVELS_ROWS * 4)
+  readonly sound = new Smoother()
+
+  constructor(drawer: unknown) {
+    // Butterchurn's own drawer: its graphics context and the textures it
+    // hands shaders by sampler name.
+    const renderer = (drawer as { renderer: Renderer }).renderer
+    const gl = renderer.gl
+    this.gl = gl
+    this.texture = gl.createTexture()
+    const was = gl.getParameter(gl.TEXTURE_BINDING_2D)
+    gl.bindTexture(gl.TEXTURE_2D, this.texture)
+    for (const [name, value] of [
+      [gl.TEXTURE_MIN_FILTER, gl.NEAREST],
+      [gl.TEXTURE_MAG_FILTER, gl.NEAREST],
+      [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+      [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+    ])
+      gl.texParameteri(gl.TEXTURE_2D, name, value)
+    this.upload()
+    gl.bindTexture(gl.TEXTURE_2D, was)
+    renderer.image.samplers.djinn = this.texture
+  }
+
+  private upload() {
+    const gl = this.gl
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LEVELS_WIDE, LEVELS_ROWS, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.data)
+  }
+
+  /** Moves the levels on to `now` with `levels` (null for silence) and
+   * hands them to the graphics chip. */
+  step(levels: Levels | null, gain: number, now: number) {
+    const s = this.sound
+    s.gain = gain
+    s.step(levels, now)
+    const d = this.data
+    d.fill(0)
+    const put = (row: number, i: number, value: number, channel = 0) => {
+      if (i < LEVELS_WIDE) d[(row * LEVELS_WIDE + i) * 4 + channel] = Math.round(Math.max(0, Math.min(1, value)) * 255)
+    }
+    s.bands.forEach((v, i) => put(0, i, v))
+    s.fine.forEach((v, i) => put(1, i, v))
+    s.left.forEach((v, i) => put(2, i, v * 0.5 + 0.5, 0))
+    s.right.forEach((v, i) => put(2, i, v * 0.5 + 0.5, 1))
+    ;[s.needles[0], s.needles[1], s.bass, s.mid, s.treble, s.beat].forEach((v, i) => put(3, i, v))
+    const gl = this.gl
+    const was = gl.getParameter(gl.TEXTURE_BINDING_2D)
+    gl.bindTexture(gl.TEXTURE_2D, this.texture)
+    this.upload()
+    gl.bindTexture(gl.TEXTURE_2D, was)
+  }
+}
+
 const mono = new Uint8Array(SAMPLES)
 const left = new Uint8Array(SAMPLES).fill(128)
 const right = new Uint8Array(SAMPLES).fill(128)
+/** DJINN's levels now, when they came and the look's intensity. */
+let heard: Levels | null = null
+let heardAt = 0
+let heardGain = 1
+const levels = visualizer ? new DjinnLevels(visualizer) : null
 
 function hear(pcm: Uint8Array | null, gain: number) {
   for (let i = 0; i < SAMPLES; i++) {
@@ -109,8 +187,10 @@ function thumb(m: Extract<ToMilk, { milk: 'thumb' }>) {
         textureRatio: 1,
       })
       drawer.loadPreset(preset, 0)
-      for (const pcm of m.frames) {
-        hear(pcm, 1)
+      const own = new DjinnLevels(drawer)
+      for (const [i, moment] of m.frames.entries()) {
+        hear(moment.pcm, 1)
+        own.step(moment.levels, 1, (i * 1000) / 30)
         drawer.render({
           audioLevels: { timeByteArray: mono, timeByteArrayL: left, timeByteArrayR: right },
           elapsedTime: 1 / 30,
@@ -131,7 +211,12 @@ window.addEventListener('message', (e: MessageEvent<ToMilk>) => {
   if (e.source !== window.parent) return
   const m = e.data
   if (m?.milk === 'preset') void show(m.id, m.text, m.blend)
-  else if (m?.milk === 'sound') hear(m.pcm, m.gain)
+  else if (m?.milk === 'sound') {
+    hear(m.pcm, m.gain)
+    heard = m.levels ?? null
+    heardAt = performance.now()
+    heardGain = m.gain
+  }
   else if (m?.milk === 'thumb' && THUMBS) thumb(m)
 })
 
@@ -143,6 +228,8 @@ if (visualizer) {
   window.addEventListener('resize', fit)
   const loop = () => {
     requestAnimationFrame(loop)
+    const now = performance.now()
+    levels?.step(now - heardAt < LEVELS_STALE_MS ? heard : null, heardGain, now)
     visualizer.render({
       audioLevels: {
         timeByteArray: mono,

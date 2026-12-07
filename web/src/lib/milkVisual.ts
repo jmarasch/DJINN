@@ -2,7 +2,8 @@
 // presets sealed off from everything): tells it which preset to show and
 // passes it the sound. See `src/milkdrop/protocol.ts`.
 
-import type { FromMilk, ToMilk } from '../milkdrop/protocol'
+import type { FromMilk, Levels, Moment, ToMilk } from '../milkdrop/protocol'
+import type { SoundFrame } from './nodeVisual'
 
 /** DJINN's own presets, by name (the files are bundled in the frame). */
 export const OWN_PRESETS: string[] = Object.keys(import.meta.glob('../milkdrop/presets/*.milk'))
@@ -11,6 +12,10 @@ export const OWN_PRESETS: string[] = Object.keys(import.meta.glob('../milkdrop/p
 
 /** Seconds a preset fades into the next, unless the settings say. */
 export const DEFAULT_BLEND = 2.5
+
+/** A levels event without its samples, as the frame takes it. */
+export const levelsOf = (frame: SoundFrame | null): Levels | null =>
+  frame ? { b: frame.b, f: frame.f, l: frame.l, r: frame.r, v: frame.v } : null
 
 /** Every sample from a levels event's `p`. */
 export function decodePcm(p: string): Uint8Array {
@@ -53,9 +58,10 @@ export class MilkVisual {
     if (this.ready) this.send({ milk: 'preset', id, text, blend })
   }
 
-  /** What's heard now (null for silence), scaled by the look's intensity. */
-  hear(pcm: Uint8Array | null, gain: number) {
-    if (this.ready) this.send({ milk: 'sound', pcm, gain })
+  /** What's heard now (null for silence), scaled by the look's intensity,
+   * with DJINN's own measurement of it. */
+  hear(pcm: Uint8Array | null, gain: number, levels: Levels | null = null) {
+    if (this.ready) this.send({ milk: 'sound', pcm, gain, levels })
   }
 
   close() {
@@ -126,7 +132,7 @@ class MilkThumbs {
   }
 
   /** A picture of the preset after `frames` of sound ('' if it won't draw). */
-  async make(id: string, text: string | undefined, frames: Uint8Array[]): Promise<string> {
+  async make(id: string, text: string | undefined, frames: Moment[]): Promise<string> {
     await this.open()
     return new Promise((resolve) => {
       this.waiting.get(id)?.resolve('')

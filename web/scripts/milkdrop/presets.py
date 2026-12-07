@@ -139,66 +139,92 @@ HUE = """r = 0.5 + 0.5*cos(6.283*(h + 0.72));
 g = 0.5 + 0.5*cos(6.283*(h + 0.52));
 b = 0.5 + 0.5*cos(6.283*(h + 0.20));"""
 
-# The bars' strokes (16 to a bar) spread apart on a big screen, so the last
-# pass fills each bar: every pixel takes the brightest of its neighbors a
-# little way either side (in screen fractions, so the same at any size).
-def fill_comp(taps):
-    lines = "\n".join(f"    c = max(c, tex2D(sampler_main, uv + float2({x:.4f}, {y:.4f})).xyz);" for x, y in taps)
-    return """shader_body
+# ---- The bar styles: painted pixel by pixel from DJINN's own levels. ----
+
+# DJINN's frame hands its presets a texture of its own measurements
+# (`sampler_djinn`, see `DjinnLevels` in src/milkdrop/main.ts): row 0 the 24
+# bands, row 3 the needles, bass, mid, treble and beat, moving as DJINN's
+# own styles see them, so these draw what the originals draw.
+LEVELS = """sampler sampler_djinn;
+float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/4.0)).x; }
+float3 tint(float h) { return saturate(abs(frac(h + float3(0.0, 0.6667, 0.3333))*6.0 - 3.0) - 1.0); }
+float3 paint(float lv, float pos) {
+    float3 low = 0.275 + 0.725*tint(time/30.0 + pos*0.35);
+    return lerp(low, float3(1.0, 1.0, 1.0), saturate(lv*lv)*0.6);
+}
+float roundBox(float2 p, float2 extent, float r) {
+    float2 q = abs(p) - extent + r;
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}"""
+
+# 24 rounded bars (a fifth of each slot a gap) from the bottom, or from the
+# middle both ways for Mirror: the color and how much of the pixel is
+# covered (edges smoothed over a pixel).
+BARS = LEVELS + """
+float4 shape(float2 uv) {
+    float2 size = texsize.xy;
+    float2 px = float2(uv.x, 1.0 - uv.y)*size;
+    float slot = size.x/24.0;
+    float i = min(floor(px.x/slot), 23.0);
+    float w = slot*0.8;
+    float lv = level(i, 0.0);
+    lv = lv*lv;
+    float cx = (i + 0.5)*slot;
+    float h = MIRROR > 0.5 ? max(w*0.5, size.y*0.5*lv) : max(w, size.y*0.85*lv)*0.5;
+    float cy = MIRROR > 0.5 ? size.y*0.5 : h;
+    float d = roundBox(px - float2(cx, cy), float2(w*0.5, h), w*0.5);
+    return float4(paint(lv, i/24.0), saturate(0.5 - d));
+}"""
+
+# 48 spokes round a ring that swells on the beat, the bands mirrored so
+# the two sides meet: each a line with round ends from the ring outwards.
+RING = LEVELS + """
+float4 shape(float2 uv) {
+    float2 size = texsize.xy;
+    float2 p = uv*size - size*0.5;
+    float m = min(size.x, size.y);
+    float inner = m*(0.22 + 0.04*level(5.0, 3.0));
+    float longest = m*0.26;
+    float turn = frac((atan2(p.y, p.x) + 1.5708)/TAU);
+    float k = floor(turn*48.0 + 0.5);
+    k = k - 48.0*step(47.5, k);
+    float ang = k/48.0*TAU - 1.5708;
+    float band = k < 24.0 ? k : 47.0 - k;
+    float lv = level(band, 0.0);
+    lv = lv*lv;
+    float2 dir = float2(cos(ang), sin(ang));
+    float along = dot(p, dir);
+    float across = abs(dot(p, float2(-dir.y, dir.x)));
+    float reach = inner + 2.0 + longest*lv;
+    float t = clamp(along, inner, reach);
+    float width = TAU*inner/48.0*0.8;
+    float d = length(float2(along - t, across)) - width*0.5;
+    return float4(paint(lv, band/24.0), saturate(0.5 - d));
+}"""
+
+# What was drawn stays a moment as a dim afterglow; on top, the shape sharp
+# with MilkDrop's soft glow around it.
+SHAPE_WARP = """
+shader_body
 {
-    float3 c = tex2D(sampler_main, uv).xyz;
-%s
-    float3 blur = GetBlur1(uv);
-    ret = c + blur*0.9;
-}""" % lines
+    float4 s = shape(uv);
+    ret = tex2D(sampler_main, uv).xyz*0.8 + s.xyz*s.w*0.15;
+}"""
+SHAPE_COMP = """
+shader_body
+{
+    float4 s = shape(uv);
+    float3 glow = GetBlur1(uv);
+    float3 c = tex2D(sampler_main, uv).xyz*0.5 + glow*0.9;
+    ret = lerp(c, s.xyz, s.w);
+}"""
 
-# Sideways, for upright bars: wide enough to close the gap between two
-# strokes (0.0036).
-SIDEWAYS = fill_comp([(s*0.0005, 0.0) for s in (-5, -4, -3, -2, -1, 1, 2, 3, 4, 5)])
-# Every way, for the Ring's bars that point out from the middle.
-import math
-AROUND = fill_comp([(round(r*math.cos(a*math.pi/4), 4), round(r*math.sin(a*math.pi/4), 4))
-                    for r in (0.002, 0.004, 0.006) for a in range(8)])
+def painted(name, title, tools):
+    write(name, title, warp=tools + SHAPE_WARP, comp=tools + SHAPE_COMP)
 
-# One bar per 16 points: upright strokes with flat tops (bottom, top, top,
-# bottom, ... at seven places across the bar), starting and ending at the
-# bar's base, so bars are joined along their base line. xs (0 to 1) is the
-# place across the bar, top whether the point is at its top, e whether it's
-# one of the two base points. lv is the bar's level, worked out at its first
-# point: lifted for quiet sounds and the higher bands, which are much weaker.
-BAR = """n = 32;
-k = int(sample*n*0.9999);
-f = sample*n - k;
-j = min(int(f*16), 15);
-lv = if(equal(k, lastk), lv, min(pow(max(value1, 0)*0.3*(1 + sample*3), 0.7), 0.9));
-lastk = k;
-m = max(min(j - 1, 13), 0);
-xs = int(m/2)/6;
-qq = m - 4*int(m/4);
-e = equal(j, 0) + equal(j, 15);
-top = above(qq, 0.5)*below(qq, 2.5)*(1 - e);
-h = k/n*0.8 + time*0.02;
-""" + HUE
-
-write("bars", "Bars", warp=fading(0.6), comp=SIDEWAYS,
-      extra=wave(0, BAR + """
-x = (k + 0.15 + 0.7*xs)/n;
-y = 0.03 + top*lv;
-a = 1;""", spectrum=True))
-
-write("mirror", "Mirror", warp=fading(0.6), comp=SIDEWAYS,
-      extra=wave(0, BAR + """
-x = (k + 0.15 + 0.7*xs)/n;
-y = if(e, 0.5, 0.5 + (top - 0.5)*lv*0.9);
-a = 1;""", spectrum=True))
-
-write("ring", "Ring", warp=fading(0.55), comp=AROUND,
-      extra=wave(0, BAR + """
-ang = (k + 0.15 + 0.7*xs)/n*6.283 + time*0.05;
-rr = 0.2 + top*lv*0.3;
-x = 0.5 + cos(ang)*rr;
-y = 0.5 + sin(ang)*rr;
-a = 1;""", spectrum=True))
+painted("bars", "Bars", BARS.replace("MIRROR", "0.0"))
+painted("mirror", "Mirror", BARS.replace("MIRROR", "1.0"))
+painted("ring", "Ring", RING)
 
 write("wave", "Wave", warp=fading(0.75), comp=GLOW_COMP,
       extra=wave(0, """x = sample;

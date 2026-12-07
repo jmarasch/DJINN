@@ -65,6 +65,7 @@ mv_r=1.000000
 mv_g=1.000000
 mv_b=1.000000
 mv_a=0.000000
+wavecode_0_enabled=0
 shapecode_0_enabled=0
 wavecode_1_enabled=0
 shapecode_1_enabled=0
@@ -72,39 +73,6 @@ wavecode_2_enabled=0
 shapecode_2_enabled=0
 wavecode_3_enabled=0
 shapecode_3_enabled=0
-wavecode_0_enabled=1
-wavecode_0_samples=512
-wavecode_0_sep=0
-wavecode_0_bSpectrum=1
-wavecode_0_bUseDots=0
-wavecode_0_bDrawThick=1
-wavecode_0_bAdditive=1
-wavecode_0_scaling=1.000000
-wavecode_0_smoothing=0.000000
-wavecode_0_r=1.000000
-wavecode_0_g=1.000000
-wavecode_0_b=1.000000
-wavecode_0_a=1.000000
-wave_0_per_point1=n = 32;
-wave_0_per_point2=k = int(sample*n*0.9999);
-wave_0_per_point3=f = sample*n - k;
-wave_0_per_point4=j = min(int(f*16), 15);
-wave_0_per_point5=lv = if(equal(k, lastk), lv, min(pow(max(value1, 0)*0.3*(1 + sample*3), 0.7), 0.9));
-wave_0_per_point6=lastk = k;
-wave_0_per_point7=m = max(min(j - 1, 13), 0);
-wave_0_per_point8=xs = int(m/2)/6;
-wave_0_per_point9=qq = m - 4*int(m/4);
-wave_0_per_point10=e = equal(j, 0) + equal(j, 15);
-wave_0_per_point11=top = above(qq, 0.5)*below(qq, 2.5)*(1 - e);
-wave_0_per_point12=h = k/n*0.8 + time*0.02;
-wave_0_per_point13=r = 0.5 + 0.5*cos(6.283*(h + 0.72));
-wave_0_per_point14=g = 0.5 + 0.5*cos(6.283*(h + 0.52));
-wave_0_per_point15=b = 0.5 + 0.5*cos(6.283*(h + 0.20));
-wave_0_per_point16=ang = (k + 0.15 + 0.7*xs)/n*6.283 + time*0.05;
-wave_0_per_point17=rr = 0.2 + top*lv*0.3;
-wave_0_per_point18=x = 0.5 + cos(ang)*rr;
-wave_0_per_point19=y = 0.5 + sin(ang)*rr;
-wave_0_per_point20=a = 1;
 per_frame_1=b = min(max((bass - 0.5)*0.7, 0), 1);
 per_frame_2=m = min(max((mid - 0.5)*0.7, 0), 1);
 per_frame_3=t = min(max((treb - 0.5)*0.7, 0), 1);
@@ -127,10 +95,44 @@ warp_6=`float noise(float2 p) {
 warp_7=`    float2 i = floor(p); float2 f = frac(p); f = (f * f) * (3.0 - 2.0 * f);
 warp_8=`    return lerp(lerp(hash(i), hash(i + float2(1.0, 0.0)), f.x), lerp(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
 warp_9=`}
-warp_10=`shader_body
-warp_11=`{
-warp_12=`    ret = tex2D(sampler_main, uv).xyz*0.55;
-warp_13=`}
+warp_10=`sampler sampler_djinn;
+warp_11=`float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/4.0)).x; }
+warp_12=`float3 tint(float h) { return saturate(abs(frac(h + float3(0.0, 0.6667, 0.3333))*6.0 - 3.0) - 1.0); }
+warp_13=`float3 paint(float lv, float pos) {
+warp_14=`    float3 low = 0.275 + 0.725*tint(time/30.0 + pos*0.35);
+warp_15=`    return lerp(low, float3(1.0, 1.0, 1.0), saturate(lv*lv)*0.6);
+warp_16=`}
+warp_17=`float roundBox(float2 p, float2 extent, float r) {
+warp_18=`    float2 q = abs(p) - extent + r;
+warp_19=`    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+warp_20=`}
+warp_21=`float4 shape(float2 uv) {
+warp_22=`    float2 size = texsize.xy;
+warp_23=`    float2 p = uv*size - size*0.5;
+warp_24=`    float m = min(size.x, size.y);
+warp_25=`    float inner = m*(0.22 + 0.04*level(5.0, 3.0));
+warp_26=`    float longest = m*0.26;
+warp_27=`    float turn = frac((atan2(p.y, p.x) + 1.5708)/TAU);
+warp_28=`    float k = floor(turn*48.0 + 0.5);
+warp_29=`    k = k - 48.0*step(47.5, k);
+warp_30=`    float ang = k/48.0*TAU - 1.5708;
+warp_31=`    float band = k < 24.0 ? k : 47.0 - k;
+warp_32=`    float lv = level(band, 0.0);
+warp_33=`    lv = lv*lv;
+warp_34=`    float2 dir = float2(cos(ang), sin(ang));
+warp_35=`    float along = dot(p, dir);
+warp_36=`    float across = abs(dot(p, float2(-dir.y, dir.x)));
+warp_37=`    float reach = inner + 2.0 + longest*lv;
+warp_38=`    float t = clamp(along, inner, reach);
+warp_39=`    float width = TAU*inner/48.0*0.8;
+warp_40=`    float d = length(float2(along - t, across)) - width*0.5;
+warp_41=`    return float4(paint(lv, band/24.0), saturate(0.5 - d));
+warp_42=`}
+warp_43=`shader_body
+warp_44=`{
+warp_45=`    float4 s = shape(uv);
+warp_46=`    ret = tex2D(sampler_main, uv).xyz*0.8 + s.xyz*s.w*0.15;
+warp_47=`}
 comp_1=`#define TAU 6.2831853
 comp_2=`float3 pal(float x) { return 0.5 + 0.5*cos(TAU*(x + float3(0.72, 0.52, 0.20))); }
 comp_3=`float2 centered(float2 p) { return (p - 0.5)*2.0*aspect.xy*aspect.w; }
@@ -140,33 +142,43 @@ comp_6=`float noise(float2 p) {
 comp_7=`    float2 i = floor(p); float2 f = frac(p); f = (f * f) * (3.0 - 2.0 * f);
 comp_8=`    return lerp(lerp(hash(i), hash(i + float2(1.0, 0.0)), f.x), lerp(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
 comp_9=`}
-comp_10=`shader_body
-comp_11=`{
-comp_12=`    float3 c = tex2D(sampler_main, uv).xyz;
-comp_13=`    c = max(c, tex2D(sampler_main, uv + float2(0.0020, 0.0000)).xyz);
-comp_14=`    c = max(c, tex2D(sampler_main, uv + float2(0.0014, 0.0014)).xyz);
-comp_15=`    c = max(c, tex2D(sampler_main, uv + float2(0.0000, 0.0020)).xyz);
-comp_16=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0014, 0.0014)).xyz);
-comp_17=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0020, 0.0000)).xyz);
-comp_18=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0014, -0.0014)).xyz);
-comp_19=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0000, -0.0020)).xyz);
-comp_20=`    c = max(c, tex2D(sampler_main, uv + float2(0.0014, -0.0014)).xyz);
-comp_21=`    c = max(c, tex2D(sampler_main, uv + float2(0.0040, 0.0000)).xyz);
-comp_22=`    c = max(c, tex2D(sampler_main, uv + float2(0.0028, 0.0028)).xyz);
-comp_23=`    c = max(c, tex2D(sampler_main, uv + float2(0.0000, 0.0040)).xyz);
-comp_24=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0028, 0.0028)).xyz);
-comp_25=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0040, 0.0000)).xyz);
-comp_26=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0028, -0.0028)).xyz);
-comp_27=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0000, -0.0040)).xyz);
-comp_28=`    c = max(c, tex2D(sampler_main, uv + float2(0.0028, -0.0028)).xyz);
-comp_29=`    c = max(c, tex2D(sampler_main, uv + float2(0.0060, 0.0000)).xyz);
-comp_30=`    c = max(c, tex2D(sampler_main, uv + float2(0.0042, 0.0042)).xyz);
-comp_31=`    c = max(c, tex2D(sampler_main, uv + float2(0.0000, 0.0060)).xyz);
-comp_32=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0042, 0.0042)).xyz);
-comp_33=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0060, 0.0000)).xyz);
-comp_34=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0042, -0.0042)).xyz);
-comp_35=`    c = max(c, tex2D(sampler_main, uv + float2(-0.0000, -0.0060)).xyz);
-comp_36=`    c = max(c, tex2D(sampler_main, uv + float2(0.0042, -0.0042)).xyz);
-comp_37=`    float3 blur = GetBlur1(uv);
-comp_38=`    ret = c + blur*0.9;
-comp_39=`}
+comp_10=`sampler sampler_djinn;
+comp_11=`float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/4.0)).x; }
+comp_12=`float3 tint(float h) { return saturate(abs(frac(h + float3(0.0, 0.6667, 0.3333))*6.0 - 3.0) - 1.0); }
+comp_13=`float3 paint(float lv, float pos) {
+comp_14=`    float3 low = 0.275 + 0.725*tint(time/30.0 + pos*0.35);
+comp_15=`    return lerp(low, float3(1.0, 1.0, 1.0), saturate(lv*lv)*0.6);
+comp_16=`}
+comp_17=`float roundBox(float2 p, float2 extent, float r) {
+comp_18=`    float2 q = abs(p) - extent + r;
+comp_19=`    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+comp_20=`}
+comp_21=`float4 shape(float2 uv) {
+comp_22=`    float2 size = texsize.xy;
+comp_23=`    float2 p = uv*size - size*0.5;
+comp_24=`    float m = min(size.x, size.y);
+comp_25=`    float inner = m*(0.22 + 0.04*level(5.0, 3.0));
+comp_26=`    float longest = m*0.26;
+comp_27=`    float turn = frac((atan2(p.y, p.x) + 1.5708)/TAU);
+comp_28=`    float k = floor(turn*48.0 + 0.5);
+comp_29=`    k = k - 48.0*step(47.5, k);
+comp_30=`    float ang = k/48.0*TAU - 1.5708;
+comp_31=`    float band = k < 24.0 ? k : 47.0 - k;
+comp_32=`    float lv = level(band, 0.0);
+comp_33=`    lv = lv*lv;
+comp_34=`    float2 dir = float2(cos(ang), sin(ang));
+comp_35=`    float along = dot(p, dir);
+comp_36=`    float across = abs(dot(p, float2(-dir.y, dir.x)));
+comp_37=`    float reach = inner + 2.0 + longest*lv;
+comp_38=`    float t = clamp(along, inner, reach);
+comp_39=`    float width = TAU*inner/48.0*0.8;
+comp_40=`    float d = length(float2(along - t, across)) - width*0.5;
+comp_41=`    return float4(paint(lv, band/24.0), saturate(0.5 - d));
+comp_42=`}
+comp_43=`shader_body
+comp_44=`{
+comp_45=`    float4 s = shape(uv);
+comp_46=`    float3 glow = GetBlur1(uv);
+comp_47=`    float3 c = tex2D(sampler_main, uv).xyz*0.5 + glow*0.9;
+comp_48=`    ret = lerp(c, s.xyz, s.w);
+comp_49=`}

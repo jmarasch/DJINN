@@ -12,6 +12,7 @@
   import {
     DEFAULT_LOOK,
     fakePcm,
+    fakeSound,
     lookOf,
     MILK_STYLES,
     Preview,
@@ -188,7 +189,10 @@
     if (name === null) visual.show(milkId(style))
     else presetText(milkBase, name).then((text) => visual.show(milkId(style), text), () => {})
     const start = performance.now()
-    const timer = setInterval(() => visual.hear(fakePcm((performance.now() - start) / 1000), gain), 33)
+    const timer = setInterval(() => {
+      const at = (performance.now() - start) / 1000
+      visual.hear(fakePcm(at), gain, fakeSound(at))
+    }, 33)
     return () => {
       clearInterval(timer)
       visual.close()

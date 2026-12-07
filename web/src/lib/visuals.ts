@@ -198,7 +198,7 @@ const thumbs = new Map<string, Promise<string>>()
 export function thumbnail(style: VisualStyle, text?: string): Promise<string> {
   let made = thumbs.get(style)
   if (!made && style.startsWith('milk:')) {
-    const frames = Array.from({ length: 120 }, (_, i) => fakePcm(i / 30))
+    const frames = Array.from({ length: 120 }, (_, i) => ({ pcm: fakePcm(i / 30), levels: fakeSound(i / 30) }))
     made = milkThumbs.make(milkId(style), text, frames)
     thumbs.set(style, made)
   }
