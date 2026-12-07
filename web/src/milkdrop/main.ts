@@ -43,8 +43,8 @@ const visualizer = THUMBS
 /** DJINN's own levels as a texture presets can read (`sampler_djinn`), 128
  * across and 4 down, each level 0 to 255 in red: row 0 the 24 bands, row 1
  * the 96 finer rows, row 2 the wave (left in red, right in green, 128 points,
- * 128 is silence), row 3 the left and right needles, bass, mid, treble and
- * the beat. They move as DJINN's own styles see them (`Smoother`). */
+ * 128 is silence), row 3 the left and right needles, bass, mid, treble, the
+ * beat, and slow bass and mid. They move as DJINN's own styles see them (`Smoother`). */
 interface Renderer {
   gl: WebGL2RenderingContext
   image: { samplers: Record<string, WebGLTexture | null> }
@@ -103,7 +103,7 @@ class DjinnLevels {
     s.fine.forEach((v, i) => put(1, i, v))
     s.left.forEach((v, i) => put(2, i, v * 0.5 + 0.5, 0))
     s.right.forEach((v, i) => put(2, i, v * 0.5 + 0.5, 1))
-    ;[s.needles[0], s.needles[1], s.bass, s.mid, s.treble, s.beat].forEach((v, i) => put(3, i, v))
+    ;[s.needles[0], s.needles[1], s.bass, s.mid, s.treble, s.beat, s.slowBass, s.slowMid].forEach((v, i) => put(3, i, v))
     const gl = this.gl
     const was = gl.getParameter(gl.TEXTURE_BINDING_2D)
     gl.bindTexture(gl.TEXTURE_2D, this.texture)

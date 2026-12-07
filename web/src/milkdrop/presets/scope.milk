@@ -65,6 +65,7 @@ mv_r=1.000000
 mv_g=1.000000
 mv_b=1.000000
 mv_a=0.000000
+wavecode_0_enabled=0
 shapecode_0_enabled=0
 wavecode_1_enabled=0
 shapecode_1_enabled=0
@@ -72,26 +73,6 @@ wavecode_2_enabled=0
 shapecode_2_enabled=0
 wavecode_3_enabled=0
 shapecode_3_enabled=0
-wavecode_0_enabled=1
-wavecode_0_samples=256
-wavecode_0_sep=0
-wavecode_0_bSpectrum=0
-wavecode_0_bUseDots=0
-wavecode_0_bDrawThick=1
-wavecode_0_bAdditive=1
-wavecode_0_scaling=1.000000
-wavecode_0_smoothing=0.500000
-wavecode_0_r=1.000000
-wavecode_0_g=1.000000
-wavecode_0_b=1.000000
-wavecode_0_a=1.000000
-wave_0_per_point1=x = 0.5 + max(min(value1*2.5, 1), -1)*0.35;
-wave_0_per_point2=y = 0.5 + max(min(value2*2.5, 1), -1)*0.35;
-wave_0_per_point3=h = 0.35 + time*0.01;
-wave_0_per_point4=r = 0.5 + 0.5*cos(6.283*(h + 0.72));
-wave_0_per_point5=g = 0.5 + 0.5*cos(6.283*(h + 0.52));
-wave_0_per_point6=b = 0.5 + 0.5*cos(6.283*(h + 0.20));
-wave_0_per_point7=a = 1;
 per_frame_1=b = min(max((bass - 0.5)*0.7, 0), 1);
 per_frame_2=m = min(max((mid - 0.5)*0.7, 0), 1);
 per_frame_3=t = min(max((treb - 0.5)*0.7, 0), 1);
@@ -114,10 +95,50 @@ warp_6=`float noise(float2 p) {
 warp_7=`    float2 i = floor(p); float2 f = frac(p); f = (f * f) * (3.0 - 2.0 * f);
 warp_8=`    return lerp(lerp(hash(i), hash(i + float2(1.0, 0.0)), f.x), lerp(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
 warp_9=`}
-warp_10=`shader_body
-warp_11=`{
-warp_12=`    ret = tex2D(sampler_main, uv).xyz*0.8;
-warp_13=`}
+warp_10=`sampler sampler_djinn;
+warp_11=`float level(float i, float row) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, (row + 0.5)/4.0)).x; }
+warp_12=`float3 tint(float h) { return saturate(abs(frac(h + float3(0.0, 0.6667, 0.3333))*6.0 - 3.0) - 1.0); }
+warp_13=`float3 paint(float lv, float pos) {
+warp_14=`    float3 low = 0.275 + 0.725*tint(time/30.0 + pos*0.35);
+warp_15=`    return lerp(low, float3(1.0, 1.0, 1.0), saturate(lv*lv)*0.6);
+warp_16=`}
+warp_17=`float roundBox(float2 p, float2 extent, float r) {
+warp_18=`    float2 q = abs(p) - extent + r;
+warp_19=`    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+warp_20=`}
+warp_21=`float2 lr(float i) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, 2.5/4.0)).xy*2.0 - 1.0; }
+warp_22=`float mono(float i) { float2 s = lr(clamp(i, 0.0, 127.0)); return (s.x + s.y)*0.5; }
+warp_23=`float seg(float2 p, float2 a, float2 b) {
+warp_24=`    float2 pa = p - a;
+warp_25=`    float2 ba = b - a;
+warp_26=`    float h = saturate(dot(pa, ba)/max(dot(ba, ba), 0.000001));
+warp_27=`    return length(pa - ba*h);
+warp_28=`}
+warp_29=`float3 hsl(float h, float l) { return l + 0.9*min(l, 1.0 - l)*(tint(h)*2.0 - 1.0); }
+warp_30=`float2 scopePoint(float k, float2 size) {
+warp_31=`    float2 s = lr(k);
+warp_32=`    float m = min(size.x, size.y)*0.42*1.6;
+warp_33=`    return size*0.5 + float2(s.x - s.y, -(s.x + s.y))*0.7071*m;
+warp_34=`}
+warp_35=`float4 shape(float2 uv) {
+warp_36=`    float2 size = texsize.xy;
+warp_37=`    float2 px = float2(uv.x, 1.0 - uv.y)*size;
+warp_38=`    float d = 100000.0;
+warp_39=`    float2 a = scopePoint(0.0, size);
+warp_40=`    for (float k = 1.0; k < 128.0; k += 1.0) {
+warp_41=`        float2 b = scopePoint(k, size);
+warp_42=`        d = min(d, seg(px, a, b));
+warp_43=`        a = b;
+warp_44=`    }
+warp_45=`    float width = max(1.5, size.y/300.0);
+warp_46=`    float3 c = hsl(0.75 + level(7.0, 3.0)*0.3, 0.65 + level(5.0, 3.0)*0.25);
+warp_47=`    return float4(c, saturate(width*0.5 + 0.5 - d));
+warp_48=`}
+warp_49=`shader_body
+warp_50=`{
+warp_51=`    float4 s = shape(uv);
+warp_52=`    ret = lerp(tex2D(sampler_main, uv).xyz*0.82, s.xyz, s.w);
+warp_53=`}
 comp_1=`#define TAU 6.2831853
 comp_2=`float3 pal(float x) { return 0.5 + 0.5*cos(TAU*(x + float3(0.72, 0.52, 0.20))); }
 comp_3=`float2 centered(float2 p) { return (p - 0.5)*2.0*aspect.xy*aspect.w; }
@@ -127,9 +148,9 @@ comp_6=`float noise(float2 p) {
 comp_7=`    float2 i = floor(p); float2 f = frac(p); f = (f * f) * (3.0 - 2.0 * f);
 comp_8=`    return lerp(lerp(hash(i), hash(i + float2(1.0, 0.0)), f.x), lerp(hash(i + float2(0.0, 1.0)), hash(i + float2(1.0, 1.0)), f.x), f.y);
 comp_9=`}
-comp_10=`shader_body
-comp_11=`{
-comp_12=`    float3 c = tex2D(sampler_main, uv).xyz;
-comp_13=`    float3 blur = GetBlur1(uv);
-comp_14=`    ret = c + blur*0.9;
+comp_10=`
+comp_11=`shader_body
+comp_12=`{
+comp_13=`    float3 glow = GetBlur1(uv);
+comp_14=`    ret = tex2D(sampler_main, uv).xyz + glow*0.9;
 comp_15=`}

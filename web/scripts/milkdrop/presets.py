@@ -226,33 +226,102 @@ painted("bars", "Bars", BARS.replace("MIRROR", "0.0"))
 painted("mirror", "Mirror", BARS.replace("MIRROR", "1.0"))
 painted("ring", "Ring", RING)
 
-write("wave", "Wave", warp=fading(0.75), comp=GLOW_COMP,
-      extra=wave(0, """x = sample;
-y = 0.5 + max(min(value1*1.5, 1), -1)*0.3;
-h = sample*0.3 + time*0.03;
-""" + HUE + """
-a = 1;""", samples=256, smoothing=0.8) + "\n" + wave(1, """x = sample;
-y = 0.5 + max(min(value2*1.5, 1), -1)*0.3;
-h = sample*0.3 + time*0.03 + 0.4;
-""" + HUE + """
-a = 0.6;""", samples=256, smoothing=0.8))
+# ---- The line styles: painted from DJINN's wave (row 2). ----
 
-write("scope", "Scope", warp=fading(0.8), comp=GLOW_COMP,
-      extra=wave(0, """x = 0.5 + max(min(value1*2.5, 1), -1)*0.35;
-y = 0.5 + max(min(value2*2.5, 1), -1)*0.35;
-h = 0.35 + time*0.01;
-""" + HUE + """
-a = 1;""", samples=256, smoothing=0.5))
+LINES = LEVELS + """
+float2 lr(float i) { return tex2D(sampler_djinn, float2((i + 0.5)/128.0, 2.5/4.0)).xy*2.0 - 1.0; }
+float mono(float i) { float2 s = lr(clamp(i, 0.0, 127.0)); return (s.x + s.y)*0.5; }
+float seg(float2 p, float2 a, float2 b) {
+    float2 pa = p - a;
+    float2 ba = b - a;
+    float h = saturate(dot(pa, ba)/max(dot(ba, ba), 0.000001));
+    return length(pa - ba*h);
+}
+float3 hsl(float h, float l) { return l + 0.9*min(l, 1.0 - l)*(tint(h)*2.0 - 1.0); }"""
 
-write("circle", "Circle", warp=fading(0.7), comp=GLOW_COMP,
-      extra=wave(0, """ang = sample*6.283;
-ends = min(sample*8, 1)*min((1 - sample)*8, 1);
-rr = 0.24 + max(min(value1*1.6, 1), -1)*0.1*ends + min(bass*0.02, 0.05);
-x = 0.5 + cos(ang)*rr;
-y = 0.5 + sin(ang)*rr;
-h = sample + time*0.04;
-""" + HUE + """
-a = 1;""", samples=192, smoothing=0.75))
+# The wave across the screen, thicker with the bass, brighter on the beat
+# (each pixel measures to the three nearest pieces of the line).
+WAVE = LINES + """
+float2 wavePoint(float k, float2 size) { return float2(k/127.0*size.x, size.y*0.5 - mono(k)*size.y*0.45); }
+float4 shape(float2 uv) {
+    float2 size = texsize.xy;
+    float2 px = float2(uv.x, 1.0 - uv.y)*size;
+    float j = clamp(floor(px.x/size.x*127.0), 0.0, 126.0);
+    float d = seg(px, wavePoint(j, size), wavePoint(j + 1.0, size));
+    d = min(d, seg(px, wavePoint(max(j - 1.0, 0.0), size), wavePoint(j, size)));
+    d = min(d, seg(px, wavePoint(j + 1.0, size), wavePoint(min(j + 2.0, 127.0), size)));
+    float width = max(2.0, size.y/180.0)*(1.0 + 1.5*level(2.0, 3.0));
+    return float4(paint(0.5 + level(5.0, 3.0)*0.5, 0.0), saturate(width*0.5 + 0.5 - d));
+}"""
+
+# The wave wrapped round a ring that swells with the bass (around once and
+# back, so the ends meet), with a fainter one inside, turning slowly.
+CIRCLE = LINES + """
+float2 ringPoint(float i, float radius, float reach, float turn) {
+    float w = i - 256.0*floor(i/256.0);
+    float k = w < 128.0 ? w : 255.0 - w;
+    float ang = w/256.0*TAU + turn;
+    return float2(cos(ang), sin(ang))*(radius + mono(k)*reach);
+}
+float ringNear(float2 p, float j, float radius, float reach, float turn) {
+    float d = seg(p, ringPoint(j, radius, reach, turn), ringPoint(j + 1.0, radius, reach, turn));
+    d = min(d, seg(p, ringPoint(j - 1.0 + 256.0, radius, reach, turn), ringPoint(j, radius, reach, turn)));
+    return min(d, seg(p, ringPoint(j + 1.0, radius, reach, turn), ringPoint(j + 2.0, radius, reach, turn)));
+}
+float4 shape(float2 uv) {
+    float2 size = texsize.xy;
+    float2 p = float2(uv.x, 1.0 - uv.y)*size - size*0.5;
+    float m = min(size.x, size.y);
+    float radius = m*(0.25 + 0.06*level(6.0, 3.0) + 0.03*level(5.0, 3.0));
+    float reach = m*0.14;
+    float turn = time/8.0;
+    float j = floor(frac((atan2(p.y, p.x) - turn)/TAU)*256.0);
+    float width = max(2.0, size.y/220.0)*(1.0 + level(2.0, 3.0));
+    float outer = saturate(width*0.5 + 0.5 - ringNear(p, j, radius, reach, turn));
+    float inner = saturate(width*0.5 + 0.5 - ringNear(p, j, radius*0.82, reach*0.82, turn))*0.45;
+    float3 c = hsl(turn*0.2/TAU + 0.3, 0.65)*outer + hsl(turn*0.2/TAU + 0.246, 0.65)*inner*(1.0 - outer);
+    float a = saturate(outer + inner);
+    return float4(c/max(a, 0.001), a);
+}"""
+
+# Left against right, turned so mono stands upright: drawn into the picture
+# that fades, so it leaves trails as the original does.
+SCOPE = LINES + """
+float2 scopePoint(float k, float2 size) {
+    float2 s = lr(k);
+    float m = min(size.x, size.y)*0.42*1.6;
+    return size*0.5 + float2(s.x - s.y, -(s.x + s.y))*0.7071*m;
+}
+float4 shape(float2 uv) {
+    float2 size = texsize.xy;
+    float2 px = float2(uv.x, 1.0 - uv.y)*size;
+    float d = 100000.0;
+    float2 a = scopePoint(0.0, size);
+    for (float k = 1.0; k < 128.0; k += 1.0) {
+        float2 b = scopePoint(k, size);
+        d = min(d, seg(px, a, b));
+        a = b;
+    }
+    float width = max(1.5, size.y/300.0);
+    float3 c = hsl(0.75 + level(7.0, 3.0)*0.3, 0.65 + level(5.0, 3.0)*0.25);
+    return float4(c, saturate(width*0.5 + 0.5 - d));
+}"""
+SCOPE_WARP = """
+shader_body
+{
+    float4 s = shape(uv);
+    ret = lerp(tex2D(sampler_main, uv).xyz*0.82, s.xyz, s.w);
+}"""
+SCOPE_COMP = """
+shader_body
+{
+    float3 glow = GetBlur1(uv);
+    ret = tex2D(sampler_main, uv).xyz + glow*0.9;
+}"""
+
+painted("wave", "Wave", WAVE)
+painted("circle", "Circle", CIRCLE)
+write("scope", "Scope", warp=SCOPE + SCOPE_WARP, comp=SCOPE_COMP)
 
 write("particles", "Particles", warp=fading(0.86), comp=GLOW_COMP,
       extra=wave(0, """seed = sample*977.3;
