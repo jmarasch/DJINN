@@ -193,14 +193,26 @@ export class Preview {
 
 const thumbs = new Map<string, Promise<string>>()
 
+/** A short fingerprint of a preset's text (FNV-1a), to tell versions apart. */
+function textKey(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `${text.length}:${(hash >>> 0).toString(36)}`
+}
+
 /** A small picture of a style, a few seconds into the made-up song. A
  * MilkDrop preset is drawn in its sealed frame (`text` for an added one). */
 export function thumbnail(style: VisualStyle, text?: string): Promise<string> {
-  let made = thumbs.get(style)
+  // An added preset replaced by another of its name draws anew.
+  const key = text === undefined ? style : `${style}\n${textKey(text)}`
+  let made = thumbs.get(key)
   if (!made && style.startsWith('milk:')) {
     const frames = Array.from({ length: 120 }, (_, i) => ({ pcm: fakePcm(i / 30), levels: fakeSound(i / 30) }))
     made = milkThumbs.make(milkId(style), text, frames)
-    thumbs.set(style, made)
+    thumbs.set(key, made)
   }
   if (!made) {
     made = new Promise<string>((resolve) => {

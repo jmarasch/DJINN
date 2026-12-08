@@ -99,11 +99,26 @@ and on the **Visualizer** page.
   Circle, Particles, Warp, Tunnel, Plasma, Kaleidoscope, Nebula and Stars
   redrawn as presets, with trails and glow. They come with DJINN.
 - **Added MilkDrop presets:** **Add presets...** takes `.milk` files, or a zip
-  of a whole pack (every preset in it is added, folders and all). You can
-  also copy `.milk` files into the `milkdrop` folder beside DJINN's database.
-  **Find a preset** narrows the list by name; **Put these in the rotation**
-  and **Take these out** do all the ones found at once. Open one for a
+  of a whole pack. You can also copy `.milk` files into the `milkdrop` folder
+  beside DJINN's database. A zip of only pictures (a texture pack) holds no
+  presets, and DJINN says so.
+- **Groups:** a pack becomes a group named after its zip, and its folders
+  become groups inside it, up to three deep (copied by hand, folders inside
+  the `milkdrop` folder are groups too). Click a group to see what's in it and
+  the groups inside it; the row above leads back up. Presets added while a
+  group is open go into it. **Rename group...** renames it (a name already
+  used joins the two, and a `/` puts it inside another group), and
+  **Remove group** takes it and every preset in it off this DJINN. Type a
+  group's name under the search box to move all the presets shown into it,
+  or open one preset to move only that one. Moving a preset leaves it in the
+  rotation.
+- **Finding and choosing:** **Find a preset** narrows the list by name and
+  group; **Put these in the rotation** and **Take these out** do all the ones
+  shown at once, so a whole group goes in with one click. Open one for a
   preview, and **Remove this preset** takes it off this DJINN.
+- **Thumbnails:** the first time a preset is shown, the browser draws its
+  thumbnail and DJINN keeps it, so a big pack is only drawn once. A preset
+  replaced by a new file is drawn again.
 - **The fade:** the slider under the MilkDrop heading sets how long one preset
   takes to fade into the next, from a quick cut to ten seconds.
 

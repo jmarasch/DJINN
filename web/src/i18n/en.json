@@ -2203,7 +2203,7 @@
   "ve.milk_own_about": "One of DJINN's styles as a MilkDrop preset, drawn on the graphics chip. Its colors are its own.",
   "ve.milk_added_about": "A MilkDrop preset added to this DJINN, drawn on the graphics chip. A screen that can't draw it skips it.",
   "ve.milk_added": "Added MilkDrop presets ({n})",
-  "ve.milk_add_note": "Add .milk files, or a zip of a whole pack. They can also be copied into the milkdrop folder beside DJINN's database.",
+  "ve.milk_add_note": "Add .milk files, or a zip of a whole pack: the pack's folders become groups. They can also be copied into the milkdrop folder beside DJINN's database, in folders of their own for groups.",
   "ve.milk_upload": "Add presets...",
   "ve.milk_uploading": "Adding {name}...",
   "ve.milk_uploaded": {
@@ -2225,6 +2225,24 @@
   "ve.milk_more": "Show more ({n} left)",
   "ve.milk_remove": "Remove this preset",
   "ve.milk_remove_q": "Remove the preset {name} from this DJINN?",
+  "ve.milk_all": "All ({n})",
+  "ve.milk_loose": "Not in a group ({n})",
+  "ve.milk_into_group": "New presets go into {group}.",
+  "ve.milk_group_rename": "Rename group...",
+  "ve.milk_group_rename_q": "A new name for {group}. A name already used joins the two groups; a / puts it inside another group.",
+  "ve.milk_group_remove": "Remove group",
+  "ve.milk_group_remove_q": {
+    "one": "Remove the group {group} and its {n} preset from this DJINN?",
+    "other": "Remove the group {group} and its {n} presets from this DJINN?"
+  },
+  "ve.milk_group_name": "Group name",
+  "ve.milk_move_these": {
+    "one": "Move this {n} into the group",
+    "other": "Move these {n} into the group"
+  },
+  "ve.milk_move": "Move into the group",
+  "ve.milk_in_group": "In the group {group}.",
+  "ve.milk_no_group": "Not in a group.",
   "up.can_sign_in_again": "{name} can sign in again",
   "up.can_sign_in_now": "{name} can sign in now",
   "up.deny_q": "Turn down {name}? Their account is deleted.",

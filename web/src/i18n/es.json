@@ -2203,7 +2203,7 @@
   "ve.milk_own_about": "Uno de los estilos de DJINN como preset de MilkDrop, dibujado en el chip gráfico. Sus colores son los suyos.",
   "ve.milk_added_about": "Un preset de MilkDrop añadido a este DJINN, dibujado en el chip gráfico. Una pantalla que no puede dibujarlo lo salta.",
   "ve.milk_added": "Presets de MilkDrop añadidos ({n})",
-  "ve.milk_add_note": "Añade archivos .milk o un zip con un paquete entero. También se pueden copiar en la carpeta milkdrop junto a la base de datos de DJINN.",
+  "ve.milk_add_note": "Añade archivos .milk o un zip con un paquete entero: las carpetas del paquete se convierten en grupos. También se pueden copiar en la carpeta milkdrop junto a la base de datos de DJINN, en carpetas propias para los grupos.",
   "ve.milk_upload": "Añadir presets...",
   "ve.milk_uploading": "Añadiendo {name}...",
   "ve.milk_uploaded": {
@@ -2225,6 +2225,24 @@
   "ve.milk_more": "Mostrar más (quedan {n})",
   "ve.milk_remove": "Quitar este preset",
   "ve.milk_remove_q": "¿Quitar el preset {name} de este DJINN?",
+  "ve.milk_all": "Todos ({n})",
+  "ve.milk_loose": "Sin grupo ({n})",
+  "ve.milk_into_group": "Los presets nuevos van al grupo {group}.",
+  "ve.milk_group_rename": "Renombrar grupo...",
+  "ve.milk_group_rename_q": "Un nombre nuevo para {group}. Un nombre ya usado une los dos grupos; una / lo pone dentro de otro grupo.",
+  "ve.milk_group_remove": "Quitar grupo",
+  "ve.milk_group_remove_q": {
+    "one": "¿Quitar de este DJINN el grupo {group} y su {n} preset?",
+    "other": "¿Quitar de este DJINN el grupo {group} y sus {n} presets?"
+  },
+  "ve.milk_group_name": "Nombre del grupo",
+  "ve.milk_move_these": {
+    "one": "Mover este {n} al grupo",
+    "other": "Mover estos {n} al grupo"
+  },
+  "ve.milk_move": "Mover al grupo",
+  "ve.milk_in_group": "En el grupo {group}.",
+  "ve.milk_no_group": "Sin grupo.",
   "up.can_sign_in_again": "{name} puede volver a iniciar sesión",
   "up.can_sign_in_now": "{name} ya puede iniciar sesión",
   "up.deny_q": "¿Rechazar a {name}? Su cuenta se elimina.",

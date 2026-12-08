@@ -2203,7 +2203,7 @@
   "ve.milk_own_about": "Einer der DJINN-Stile als MilkDrop-Preset, auf dem Grafikchip gezeichnet. Die Farben sind seine eigenen.",
   "ve.milk_added_about": "Ein zu diesem DJINN hinzugefügtes MilkDrop-Preset, auf dem Grafikchip gezeichnet. Ein Bildschirm, der es nicht zeichnen kann, überspringt es.",
   "ve.milk_added": "Hinzugefügte MilkDrop-Presets ({n})",
-  "ve.milk_add_note": "Füge .milk-Dateien oder ein Zip mit einem ganzen Paket hinzu. Sie können auch in den Ordner milkdrop neben der DJINN-Datenbank kopiert werden.",
+  "ve.milk_add_note": "Füge .milk-Dateien oder ein Zip mit einem ganzen Paket hinzu: Die Ordner des Pakets werden zu Gruppen. Sie können auch in den Ordner milkdrop neben der DJINN-Datenbank kopiert werden, für Gruppen in eigene Ordner.",
   "ve.milk_upload": "Presets hinzufügen...",
   "ve.milk_uploading": "{name} wird hinzugefügt...",
   "ve.milk_uploaded": {
@@ -2225,6 +2225,24 @@
   "ve.milk_more": "Mehr zeigen (noch {n})",
   "ve.milk_remove": "Dieses Preset entfernen",
   "ve.milk_remove_q": "Das Preset {name} aus diesem DJINN entfernen?",
+  "ve.milk_all": "Alle ({n})",
+  "ve.milk_loose": "In keiner Gruppe ({n})",
+  "ve.milk_into_group": "Neue Presets kommen in die Gruppe {group}.",
+  "ve.milk_group_rename": "Gruppe umbenennen...",
+  "ve.milk_group_rename_q": "Ein neuer Name für {group}. Ein schon benutzter Name führt beide Gruppen zusammen; ein / legt sie in eine andere Gruppe.",
+  "ve.milk_group_remove": "Gruppe entfernen",
+  "ve.milk_group_remove_q": {
+    "one": "Die Gruppe {group} und ihr {n} Preset aus diesem DJINN entfernen?",
+    "other": "Die Gruppe {group} und ihre {n} Presets aus diesem DJINN entfernen?"
+  },
+  "ve.milk_group_name": "Gruppenname",
+  "ve.milk_move_these": {
+    "one": "Dieses {n} in die Gruppe verschieben",
+    "other": "Diese {n} in die Gruppe verschieben"
+  },
+  "ve.milk_move": "In die Gruppe verschieben",
+  "ve.milk_in_group": "In der Gruppe {group}.",
+  "ve.milk_no_group": "In keiner Gruppe.",
   "up.can_sign_in_again": "{name} kann sich wieder anmelden",
   "up.can_sign_in_now": "{name} kann sich jetzt anmelden",
   "up.deny_q": "{name} ablehnen? Das Konto wird gelöscht.",

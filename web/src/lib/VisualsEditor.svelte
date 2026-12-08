@@ -4,7 +4,8 @@
   // preview when one is opened. For the house (Admin > Visualizers) and for
   // a node of its own (its screen settings). MilkDrop presets are listed
   // apart: DJINN's own, then the ones an admin added (uploaded here on Main;
-  // a node's page lists Main's through the node).
+  // a node's page lists Main's through the node). Added presets are kept in
+  // groups (a pack and its folders), browsed one group at a time.
   import { t } from './i18n.svelte'
   import { onMount } from 'svelte'
   import { isMilkStyle, type VisualStyle } from './nodeVisual'
@@ -39,10 +40,16 @@
 
   /** Added presets shown at a time. */
   const PAGE = 60
-  /** Presets an admin added, by name. */
-  let added = $state<{ name: string; bytes: number }[]>([])
+  /** Presets an admin added, by name, with the group each is kept in. */
+  let added = $state<{ name: string; group: string; bytes: number; thumb?: number }[]>([])
   let addedFailed = $state(false)
   let filter = $state('')
+  /** The group being looked at: '' for all, `LOOSE` for presets in none. */
+  const LOOSE = '\n'
+  let group = $state('')
+  /** The group typed or picked to move presets into. */
+  let moveTo = $state('')
+  let groupError = $state('')
   /** How many of the added (and matching) presets are shown. */
   let showing = $state(PAGE)
   let uploading = $state('')
@@ -62,32 +69,98 @@
       if (!res.ok) throw new Error(String(res.status))
       added = await res.json()
       addedFailed = false
+      // A group emptied by a move or removal: up to the nearest one left.
+      if (group === LOOSE && !added.some((a) => a.group === '')) group = ''
+      while (group !== '' && group !== LOOSE && !added.some((a) => within(a.group, group))) {
+        group = group.split('/').slice(0, -1).join('/')
+      }
     } catch {
       addedFailed = true
     }
   }
 
   const addedStyle = (name: string) => `${ADDED}${name}` as VisualStyle
+  /** Whether a preset's group is `of` or inside it. */
+  const within = (kept: string, of: string) =>
+    of === '' ? true : of === LOOSE ? kept === '' : kept === of || kept.startsWith(`${of}/`)
+  /** Every group with how many presets it holds, its own groups' included. */
+  const groupCounts = $derived.by(() => {
+    const counts = new Map<string, number>()
+    for (const { group: kept } of added) {
+      const parts = kept ? kept.split('/') : []
+      for (let i = 1; i <= parts.length; i++) {
+        const path = parts.slice(0, i).join('/')
+        counts.set(path, (counts.get(path) ?? 0) + 1)
+      }
+    }
+    return counts
+  })
+  const loose = $derived(added.filter((a) => a.group === '').length)
+  /** The groups right inside the one looked at, by name. */
+  const childGroups = $derived.by(() => {
+    if (group === LOOSE) return []
+    const depth = group ? group.split('/').length + 1 : 1
+    return [...groupCounts.keys()]
+      .filter((path) => path.split('/').length === depth && within(path, group))
+      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))
+  })
+  /** The way down to the group looked at, for going back up. */
+  const trail = $derived(
+    group && group !== LOOSE ? group.split('/').map((part, i, all) => ({ part, path: all.slice(0, i + 1).join('/') })) : [],
+  )
+  const allGroups = $derived([...groupCounts.keys()].sort((a, b) => a.localeCompare(b)))
+  /** A real group (not all, not loose) is being looked at. */
+  const inGroup = $derived(group !== '' && group !== LOOSE)
   const matching = $derived.by(() => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean)
-    return added.filter((a) => words.every((w) => a.name.toLowerCase().includes(w)))
+    return added.filter(
+      (a) => within(a.group, group) && words.every((w) => `${a.name} ${a.group}`.toLowerCase().includes(w)),
+    )
   })
+  function showGroup(path: string) {
+    group = path
+    showing = PAGE
+    groupError = ''
+  }
+  const lastPart = (path: string) => path.split('/').pop() ?? path
   const shownAdded = $derived(matching.slice(0, showing))
 
-  // Thumbnails of the added presets on screen, one at a time.
+  // Thumbnails of the added presets on screen: the one Main keeps, else
+  // drawn here one at a time and handed to Main to keep (a node's page only
+  // draws them).
   $effect(() => {
-    for (const { name } of shownAdded) {
+    for (const { name, thumb } of shownAdded) {
       const style = addedStyle(name)
       if (style in thumbs) continue
+      const address = `${milkBase}/${encodeURIComponent(name)}`
+      if (thumb && !onNode) {
+        thumbs[style] = `${address}/thumb?t=${thumb}`
+        continue
+      }
       thumbs[style] = ''
       presetText(milkBase, name)
         .then((text) => thumbnail(style, text))
         .then(
-          (url) => (thumbs[style] = url),
+          (url) => {
+            thumbs[style] = url
+            if (url && !onNode) void keepThumb(address, url)
+          },
           () => {},
         )
     }
   })
+
+  /** Hands a drawn thumbnail to Main to keep. */
+  async function keepThumb(address: string, url: string) {
+    try {
+      // Decoded here: the page's rules don't let it fetch data: addresses.
+      const base64 = url.slice(url.indexOf(',') + 1)
+      const jpeg = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+      await fetch(`${address}/thumb`, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: jpeg })
+    } catch {
+      // Drawn again next time.
+    }
+  }
 
   /** A style's name and description, an added preset's included. */
   function infoFor(style: VisualStyle): StyleInfo | undefined {
@@ -105,7 +178,8 @@
     for (const file of Array.from(files)) {
       uploading = file.name
       try {
-        const res = await fetch(`${milkBase}?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file })
+        const into = inGroup ? `&group=${encodeURIComponent(group)}` : ''
+        const res = await fetch(`${milkBase}?name=${encodeURIComponent(file.name)}${into}`, { method: 'POST', body: file })
         const data = await res.json().catch(() => null)
         if (!res.ok) throw new Error(data?.error ?? t('api.failed', { status: res.status }))
         count += data.added + data.replaced
@@ -133,6 +207,55 @@
     delete thumbs[style]
     const styles = value.styles.filter((s) => s !== style)
     if (styles.length && styles.length !== value.styles.length) save({ styles })
+    await loadAdded()
+  }
+
+  /** Sends a group change; true when it went through. */
+  async function groupCall(path: string, init: RequestInit): Promise<unknown> {
+    groupError = ''
+    try {
+      const res = await fetch(`/api/visuals/milkdrop-groups${path}`, init)
+      const data = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(data?.error ?? t('api.failed', { status: res.status }))
+      return data ?? {}
+    } catch (e) {
+      groupError = e instanceof Error ? e.message : String(e)
+      return null
+    }
+  }
+
+  /** Moves presets into the group typed or picked. */
+  async function moveInto(names: string[]) {
+    const to = moveTo.trim()
+    if (!names.length || !to) return
+    const json = { 'content-type': 'application/json' }
+    const done = await groupCall('/move', { method: 'POST', headers: json, body: JSON.stringify({ names, group: to }) })
+    if (done) await loadAdded()
+  }
+
+  async function renameGroup() {
+    const to = prompt(t('ve.milk_group_rename_q', { group }), group)?.trim()
+    if (!to || to === group) return
+    const json = { 'content-type': 'application/json' }
+    const done = await groupCall('/rename', { method: 'POST', headers: json, body: JSON.stringify({ from: group, to }) })
+    if (!done) return
+    await loadAdded()
+    showGroup(to.split('/').map((p) => p.trim()).filter(Boolean).join('/'))
+  }
+
+  async function removeGroup() {
+    const n = groupCounts.get(group) ?? 0
+    if (!confirm(t('ve.milk_group_remove_q', { group, n }))) return
+    const done = (await groupCall(`?name=${encodeURIComponent(group)}`, { method: 'DELETE' })) as {
+      removed?: string[]
+    } | null
+    if (!done) return
+    const gone = new Set((done.removed ?? []).map(addedStyle))
+    for (const style of gone) delete thumbs[style]
+    if (open && gone.has(open)) open = null
+    const styles = value.styles.filter((s) => !gone.has(s as VisualStyle))
+    if (styles.length && styles.length !== value.styles.length) save({ styles })
+    showGroup(group.split('/').slice(0, -1).join('/'))
     await loadAdded()
   }
 
@@ -324,11 +447,59 @@
   {#if addedFailed}
     <p class="small error">{t('ve.milk_list_failed')}</p>
   {:else if added.length}
+    {#if groupCounts.size}
+      <nav class="groups" aria-label={t('ve.milk_group_name')}>
+        <div class="trail">
+          <button class="chip" class:on={group === ''} onclick={() => showGroup('')}>
+            {t('ve.milk_all', { n: added.length })}
+          </button>
+          {#each trail as step (step.path)}
+            <span class="muted">/</span>
+            <button class="chip" class:on={group === step.path} onclick={() => showGroup(step.path)}>
+              {step.part} ({groupCounts.get(step.path) ?? 0})
+            </button>
+          {/each}
+          {#if group === LOOSE}
+            <span class="muted">/</span>
+            <button class="chip on">{t('ve.milk_loose', { n: loose })}</button>
+          {/if}
+        </div>
+        {#if childGroups.length || (group === '' && loose)}
+          <div class="chips">
+            {#each childGroups as path (path)}
+              <button class="chip" onclick={() => showGroup(path)}>{lastPart(path)} ({groupCounts.get(path) ?? 0})</button>
+            {/each}
+            {#if group === '' && loose}
+              <button class="chip" onclick={() => showGroup(LOOSE)}>{t('ve.milk_loose', { n: loose })}</button>
+            {/if}
+          </div>
+        {/if}
+        {#if inGroup && !onNode}
+          <div class="row">
+            <button class="pill" onclick={renameGroup}>{t('ve.milk_group_rename')}</button>
+            <button class="pill danger" onclick={removeGroup}>{t('ve.milk_group_remove')}</button>
+          </div>
+          <p class="small muted">{t('ve.milk_into_group', { group })}</p>
+        {/if}
+      </nav>
+    {/if}
+    {#if groupError}<p class="small error">{groupError}</p>{/if}
     <div class="row">
       <input type="search" placeholder={t('ve.milk_filter')} bind:value={filter} oninput={() => (showing = PAGE)} />
       <button class="pill" onclick={() => allMatching(true)}>{t('ve.milk_all_in', { n: matching.length })}</button>
       <button class="pill" onclick={() => allMatching(false)}>{t('ve.milk_all_out')}</button>
     </div>
+    {#if !onNode && matching.length}
+      <div class="row move">
+        <input list="milk-groups" placeholder={t('ve.milk_group_name')} bind:value={moveTo} />
+        <button class="pill" disabled={!moveTo.trim()} onclick={() => moveInto(matching.map((a) => a.name))}>
+          {t('ve.milk_move_these', { n: matching.length })}
+        </button>
+      </div>
+      <datalist id="milk-groups">
+        {#each allGroups as path (path)}<option value={path}></option>{/each}
+      </datalist>
+    {/if}
     <p class="small muted">{t('ve.milk_in_rotation', { n: inRotation })}</p>
     <div class="gallery">
       {#each shownAdded as preset (preset.name)}
@@ -398,8 +569,18 @@
             </select>
           </label>
         {/if}
-        {#if open.startsWith(ADDED) && !onNode}
-          <button class="pill danger" onclick={() => removeAdded(open!)}>{t('ve.milk_remove')}</button>
+        {#if open.startsWith(ADDED)}
+          {@const kept = added.find((a) => a.name === addedName(open!))?.group ?? ''}
+          <p class="small muted">{kept ? t('ve.milk_in_group', { group: kept }) : t('ve.milk_no_group')}</p>
+          {#if !onNode}
+            <div class="row move">
+              <input list="milk-groups" placeholder={t('ve.milk_group_name')} bind:value={moveTo} />
+              <button class="pill" disabled={!moveTo.trim()} onclick={() => moveInto([addedName(open!) ?? ''])}>
+                {t('ve.milk_move')}
+              </button>
+            </div>
+            <button class="pill danger" onclick={() => removeAdded(open!)}>{t('ve.milk_remove')}</button>
+          {/if}
         {/if}
         <button onclick={() => (open = null)}>{t('common.close')}</button>
       </div>
@@ -517,6 +698,34 @@
 
   .more {
     align-self: flex-start;
+  }
+
+  .groups {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .trail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .groups .chip.on {
+    border-color: var(--accent);
+    box-shadow: var(--glow);
+  }
+
+  .move {
+    align-items: center;
+    gap: 8px;
+  }
+
+  .move input {
+    min-width: 0;
+    flex: 0 1 260px;
   }
 
   .detail iframe.preview {
