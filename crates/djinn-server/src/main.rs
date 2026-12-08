@@ -4,6 +4,13 @@
 // the interface); see `djinn_platform::console`.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+/// mimalloc rather than the system's allocator: glibc's keeps a pool per busy
+/// thread and seldom hands freed memory back, so after the startup jobs
+/// (tag reading, analysis, AI listening, all decoding on many threads) DJINN
+/// held several gigabytes it no longer used.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod accounts;
 mod address;
 mod ai;
