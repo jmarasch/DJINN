@@ -7,7 +7,7 @@
   // a node's page lists Main's through the node). Added presets are kept in
   // groups (a pack and its folders), browsed one group at a time.
   import { t } from './i18n.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
   import { isMilkStyle, type VisualStyle } from './nodeVisual'
   import { ADDED, addedName, milkId, MilkVisual, presetText } from './milkVisual'
   import {
@@ -96,18 +96,20 @@
     return counts
   })
   const loose = $derived(added.filter((a) => a.group === '').length)
-  /** The groups right inside the one looked at, by name. */
-  const childGroups = $derived.by(() => {
-    if (group === LOOSE) return []
-    const depth = group ? group.split('/').length + 1 : 1
-    return [...groupCounts.keys()]
-      .filter((path) => path.split('/').length === depth && within(path, group))
-      .sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true }))
+  /** Each group's groups, by name ('' for the top). */
+  const children = $derived.by(() => {
+    const byParent = new Map<string, string[]>()
+    for (const path of groupCounts.keys()) {
+      const parent = path.split('/').slice(0, -1).join('/')
+      byParent.set(parent, [...(byParent.get(parent) ?? []), path])
+    }
+    const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base', numeric: true })
+    for (const list of byParent.values()) list.sort(byName)
+    return byParent
   })
-  /** The way down to the group looked at, for going back up. */
-  const trail = $derived(
-    group && group !== LOOSE ? group.split('/').map((part, i, all) => ({ part, path: all.slice(0, i + 1).join('/') })) : [],
-  )
+  /** The tree's open groups. */
+  let expanded = $state<Record<string, boolean>>({})
+  let listEl = $state<HTMLElement | null>(null)
   const allGroups = $derived([...groupCounts.keys()].sort((a, b) => a.localeCompare(b)))
   /** A real group (not all, not loose) is being looked at. */
   const inGroup = $derived(group !== '' && group !== LOOSE)
@@ -121,6 +123,33 @@
     group = path
     showing = PAGE
     groupError = ''
+    // The tree opens down to it, and one level into it.
+    if (path !== LOOSE) {
+      const parts = path ? path.split('/') : []
+      for (let i = 1; i <= parts.length; i++) expanded[parts.slice(0, i).join('/')] = true
+    }
+  }
+
+  /** Up and down step through the list with the preview following; Enter
+   * adds to the rotation or takes out. */
+  async function stepList(e: KeyboardEvent) {
+    const at = shownAdded.findIndex((a) => addedStyle(a.name) === open)
+    if (e.key === 'Enter' && at >= 0) {
+      e.preventDefault()
+      const style = addedStyle(shownAdded[at].name)
+      toggle(style, !value.styles.includes(style))
+      return
+    }
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
+    e.preventDefault()
+    const down = e.key === 'ArrowDown'
+    if (down && at === shownAdded.length - 1 && matching.length > showing) showing += PAGE
+    const next = down ? Math.min(at + 1, matching.length - 1) : Math.max(at - 1, 0)
+    const preset = matching[next]
+    if (!preset) return
+    open = addedStyle(preset.name)
+    await tick()
+    listEl?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }
   const lastPart = (path: string) => path.split('/').pop() ?? path
   const shownAdded = $derived(matching.slice(0, showing))
@@ -447,92 +476,139 @@
   {#if addedFailed}
     <p class="small error">{t('ve.milk_list_failed')}</p>
   {:else if added.length}
-    {#if groupCounts.size}
-      <nav class="groups" aria-label={t('ve.milk_group_name')}>
-        <div class="trail">
-          <button class="chip" class:on={group === ''} onclick={() => showGroup('')}>
-            {t('ve.milk_all', { n: added.length })}
+    {#if groupError}<p class="small error">{groupError}</p>{/if}
+    <div class="browser">
+      <nav class="tree" aria-label={t('ve.milk_groups')}>
+        <button class="branch" class:on={group === ''} onclick={() => showGroup('')}>
+          {t('ve.milk_all', { n: added.length })}
+        </button>
+        {@render branches('', 1)}
+        {#if loose}
+          <button class="branch" class:on={group === LOOSE} onclick={() => showGroup(LOOSE)}>
+            {t('ve.milk_loose', { n: loose })}
           </button>
-          {#each trail as step (step.path)}
-            <span class="muted">/</span>
-            <button class="chip" class:on={group === step.path} onclick={() => showGroup(step.path)}>
-              {step.part} ({groupCounts.get(step.path) ?? 0})
-            </button>
-          {/each}
-          {#if group === LOOSE}
-            <span class="muted">/</span>
-            <button class="chip on">{t('ve.milk_loose', { n: loose })}</button>
-          {/if}
-        </div>
-        {#if childGroups.length || (group === '' && loose)}
-          <div class="chips">
-            {#each childGroups as path (path)}
-              <button class="chip" onclick={() => showGroup(path)}>{lastPart(path)} ({groupCounts.get(path) ?? 0})</button>
-            {/each}
-            {#if group === '' && loose}
-              <button class="chip" onclick={() => showGroup(LOOSE)}>{t('ve.milk_loose', { n: loose })}</button>
-            {/if}
-          </div>
         {/if}
+      </nav>
+
+      <div class="presets">
         {#if inGroup && !onNode}
-          <div class="row">
+          <div class="row group-head">
+            <strong>{lastPart(group)}</strong>
             <button class="pill" onclick={renameGroup}>{t('ve.milk_group_rename')}</button>
             <button class="pill danger" onclick={removeGroup}>{t('ve.milk_group_remove')}</button>
           </div>
           <p class="small muted">{t('ve.milk_into_group', { group })}</p>
         {/if}
-      </nav>
-    {/if}
-    {#if groupError}<p class="small error">{groupError}</p>{/if}
-    <div class="row">
-      <input type="search" placeholder={t('ve.milk_filter')} bind:value={filter} oninput={() => (showing = PAGE)} />
-      <button class="pill" onclick={() => allMatching(true)}>{t('ve.milk_all_in', { n: matching.length })}</button>
-      <button class="pill" onclick={() => allMatching(false)}>{t('ve.milk_all_out')}</button>
-    </div>
-    {#if !onNode && matching.length}
-      <div class="row move">
-        <input list="milk-groups" placeholder={t('ve.milk_group_name')} bind:value={moveTo} />
-        <button class="pill" disabled={!moveTo.trim()} onclick={() => moveInto(matching.map((a) => a.name))}>
-          {t('ve.milk_move_these', { n: matching.length })}
-        </button>
+        <input type="search" placeholder={t('ve.milk_filter')} bind:value={filter} oninput={() => (showing = PAGE)} />
+        <div class="row">
+          <button class="pill" onclick={() => allMatching(true)}>{t('ve.milk_all_in', { n: matching.length })}</button>
+          <button class="pill" onclick={() => allMatching(false)}>{t('ve.milk_all_out')}</button>
+        </div>
+        {#if !onNode && matching.length}
+          <div class="row move">
+            <input list="milk-groups" placeholder={t('ve.milk_group_name')} bind:value={moveTo} />
+            <button class="pill" disabled={!moveTo.trim()} onclick={() => moveInto(matching.map((a) => a.name))}>
+              {t('ve.milk_move_these', { n: matching.length })}
+            </button>
+          </div>
+        {/if}
+        <p class="small muted">{t('ve.milk_in_rotation', { n: inRotation })}</p>
+        <div class="list" role="listbox" tabindex="0" aria-label={t('ve.milk_added', { n: matching.length })} bind:this={listEl} onkeydown={stepList}>
+          {#each shownAdded as preset (preset.name)}
+            {@const style = addedStyle(preset.name)}
+            {@const at = value.styles.indexOf(style)}
+            <button
+              class="preset"
+              class:on={at >= 0}
+              role="option"
+              aria-selected={open === style}
+              tabindex="-1"
+              onclick={() => (open = style)}
+            >
+              {#if thumbs[style]}<img src={thumbs[style]} alt="" loading="lazy" />{:else}<span class="blank"></span>{/if}
+              <span class="label">
+                <span class="title">{preset.name}</span>
+                {#if group === '' && preset.group}<span class="small muted">{preset.group}</span>{/if}
+              </span>
+              {#if at >= 0}<span class="number">{at + 1}</span>{/if}
+            </button>
+          {/each}
+        </div>
+        {#if matching.length > showing}
+          <button class="pill more" onclick={() => (showing += PAGE)}>
+            {t('ve.milk_more', { n: matching.length - showing })}
+          </button>
+        {/if}
       </div>
-      <datalist id="milk-groups">
-        {#each allGroups as path (path)}<option value={path}></option>{/each}
-      </datalist>
-    {/if}
-    <p class="small muted">{t('ve.milk_in_rotation', { n: inRotation })}</p>
-    <div class="gallery">
-      {#each shownAdded as preset (preset.name)}
-        {@render tile(addedStyle(preset.name), preset.name, false)}
-      {/each}
+
+      <aside class="side">
+        {#if open && open.startsWith(ADDED)}
+          {@render details(open, true)}
+        {:else}
+          <div class="empty">
+            <p class="small muted">{t('ve.milk_pick')}</p>
+          </div>
+        {/if}
+      </aside>
     </div>
-    {#if matching.length > showing}
-      <button class="pill more" onclick={() => (showing += PAGE)}>
-        {t('ve.milk_more', { n: matching.length - showing })}
-      </button>
-    {/if}
+    <datalist id="milk-groups">
+      {#each allGroups as path (path)}<option value={path}></option>{/each}
+    </datalist>
   {/if}
 
-  {#if open}
-    {@const info = infoFor(open)}
-    {@const at = value.styles.indexOf(open)}
-    <section class="detail">
-      <!-- A fresh canvas each time: one can't go from 2D to WebGL drawing. -->
-      {#if openMilk}
-        {#key open}
-          <iframe
-            bind:this={previewFrame}
-            class="preview"
-            src="/milkdrop.html"
-            sandbox="allow-scripts"
-            title={t('stage.milkdrop')}
-          ></iframe>
-        {/key}
+  {#if open && !open.startsWith(ADDED)}
+    <section class="detail">{@render details(open, false)}</section>
+  {/if}
+
+  {#snippet branches(parent: string, depth: number)}
+    {#each children.get(parent) ?? [] as path (path)}
+      {@const kids = children.has(path)}
+      <div class="branch-row" style:padding-left="{(depth - 1) * 14}px">
+        {#if kids}
+          <button
+            class="twist"
+            aria-expanded={!!expanded[path]}
+            aria-label={lastPart(path)}
+            onclick={() => (expanded[path] = !expanded[path])}>{expanded[path] ? '▾' : '▸'}</button
+          >
+        {:else}
+          <span class="twist"></span>
+        {/if}
+        <button class="branch" class:on={group === path} onclick={() => showGroup(path)}>
+          {lastPart(path)} <span class="count">{groupCounts.get(path) ?? 0}</span>
+        </button>
+      </div>
+      {#if kids && expanded[path]}{@render branches(path, depth + 1)}{/if}
+    {/each}
+  {/snippet}
+
+  {#snippet details(style: VisualStyle, side: boolean)}
+    {@const info = infoFor(style)}
+    {@const at = value.styles.indexOf(style)}
+    <!-- A fresh canvas each time: one can't go from 2D to WebGL drawing. -->
+    {#if openMilk}
+      {#key style}
+        <iframe
+          bind:this={previewFrame}
+          class="preview"
+          src="/milkdrop.html"
+          sandbox="allow-scripts"
+          title={t('stage.milkdrop')}
+        ></iframe>
+      {/key}
+    {:else}
+      {#key `${style}|${lookKey}`}<canvas bind:this={previewCanvas} width="640" height="360"></canvas>{/key}
+    {/if}
+    <div class="settings">
+      <h3>{info?.name}</h3>
+      {#if side}
+        {@const kept = added.find((a) => a.name === addedName(style))?.group ?? ''}
+        <p class="small muted">{kept ? t('ve.milk_in_group', { group: kept }) : t('ve.milk_no_group')}</p>
+        <button class="pill" class:primary={at < 0} onclick={() => toggle(style, at < 0)}>
+          {at >= 0 ? t('ve.milk_take_out') : t('ve.milk_add_rotation')}
+        </button>
+        {#if at >= 0}<p class="small muted">{t('ve.rotation_n', { n: at + 1 })}</p>{/if}
       {:else}
-        {#key `${open}|${lookKey}`}<canvas bind:this={previewCanvas} width="640" height="360"></canvas>{/key}
-      {/if}
-      <div class="settings">
-        <h3>{info?.name}</h3>
         <p class="small muted">{info?.about}</p>
         {#if info?.chip && !info.milk}
           <p class="small muted">
@@ -540,52 +616,48 @@
           </p>
         {/if}
         <label class="check">
-          <input type="checkbox" checked={at >= 0} onchange={(e) => toggle(open!, e.currentTarget.checked)} />
+          <input type="checkbox" checked={at >= 0} onchange={(e) => toggle(style, e.currentTarget.checked)} />
           {at >= 0 ? t('ve.rotation_n', { n: at + 1 }) : t('ve.rotation')}
         </label>
-        {#if at >= 0 && value.styles.length > 1}
-          <div class="moves">
-            <button class="pill" disabled={at === 0} onclick={() => move(open!, -1)}>{t('ve.earlier')}</button>
-            <button class="pill" disabled={at === value.styles.length - 1} onclick={() => move(open!, 1)}>{t('ve.later')}</button>
-          </div>
-        {/if}
+      {/if}
+      {#if at >= 0 && value.styles.length > 1}
+        <div class="moves">
+          <button class="pill" disabled={at === 0} onclick={() => move(style, -1)}>{t('ve.earlier')}</button>
+          <button class="pill" disabled={at === value.styles.length - 1} onclick={() => move(style, 1)}>{t('ve.later')}</button>
+        </div>
+      {/if}
+      <label>
+        {t('ve.strength', { pct: Math.round(openLook.intensity * 100) })}
+        <input
+          type="range"
+          min="0.25"
+          max="3"
+          step="0.05"
+          value={openLook.intensity}
+          onchange={(e) => setLook(style, { intensity: Number(e.currentTarget.value) })}
+        />
+      </label>
+      {#if style !== 'spectrogram' && style !== 'vu' && !openMilk}
         <label>
-          {t('ve.strength', { pct: Math.round(openLook.intensity * 100) })}
-          <input
-            type="range"
-            min="0.25"
-            max="3"
-            step="0.05"
-            value={openLook.intensity}
-            onchange={(e) => setLook(open!, { intensity: Number(e.currentTarget.value) })}
-          />
+          {t('ve.colors')}
+          <select value={openLook.colors} onchange={(e) => setLook(style, { colors: e.currentTarget.value as Look['colors'] })}>
+            <option value="default">{t('ve.own')}</option>
+            <option value="rainbow">{t('ve.rainbow')}</option>
+          </select>
         </label>
-        {#if open !== 'spectrogram' && open !== 'vu' && !openMilk}
-          <label>
-            {t('ve.colors')}
-            <select value={openLook.colors} onchange={(e) => setLook(open!, { colors: e.currentTarget.value as Look['colors'] })}>
-              <option value="default">{t('ve.own')}</option>
-              <option value="rainbow">{t('ve.rainbow')}</option>
-            </select>
-          </label>
-        {/if}
-        {#if open.startsWith(ADDED)}
-          {@const kept = added.find((a) => a.name === addedName(open!))?.group ?? ''}
-          <p class="small muted">{kept ? t('ve.milk_in_group', { group: kept }) : t('ve.milk_no_group')}</p>
-          {#if !onNode}
-            <div class="row move">
-              <input list="milk-groups" placeholder={t('ve.milk_group_name')} bind:value={moveTo} />
-              <button class="pill" disabled={!moveTo.trim()} onclick={() => moveInto([addedName(open!) ?? ''])}>
-                {t('ve.milk_move')}
-              </button>
-            </div>
-            <button class="pill danger" onclick={() => removeAdded(open!)}>{t('ve.milk_remove')}</button>
-          {/if}
-        {/if}
-        <button onclick={() => (open = null)}>{t('common.close')}</button>
-      </div>
-    </section>
-  {/if}
+      {/if}
+      {#if side && !onNode}
+        <div class="row move">
+          <input list="milk-groups" placeholder={t('ve.milk_group_name')} bind:value={moveTo} />
+          <button class="pill" disabled={!moveTo.trim()} onclick={() => moveInto([addedName(style) ?? ''])}>
+            {t('ve.milk_move')}
+          </button>
+        </div>
+        <button class="pill danger" onclick={() => removeAdded(style)}>{t('ve.milk_remove')}</button>
+      {/if}
+      {#if !side}<button onclick={() => (open = null)}>{t('common.close')}</button>{/if}
+    </div>
+  {/snippet}
 </div>
 
 <style>
@@ -593,6 +665,7 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+    container-type: inline-size;
   }
 
   .row {
@@ -700,22 +773,185 @@
     align-self: flex-start;
   }
 
-  .groups {
+  /* The added presets: groups, the open group's presets, the preview. */
+  .browser {
+    display: grid;
+    grid-template-columns: minmax(150px, 0.7fr) minmax(0, 1.2fr) minmax(0, 1.4fr);
+    gap: 14px;
+    align-items: start;
+  }
+
+  .tree,
+  .list {
+    max-height: 70vh;
+    overflow: auto;
+    border: 1px solid var(--edge);
+    border-radius: 10px;
+    padding: 6px;
+  }
+
+  .tree {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .branch-row {
+    display: flex;
+    align-items: center;
+  }
+
+  .twist {
+    flex: none;
+    width: 20px;
+    min-height: 32px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted, inherit);
+    text-align: center;
+  }
+
+  .branch {
+    flex: 1;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: none;
+    color: var(--text);
+    text-align: left;
+    overflow-wrap: break-word;
+  }
+
+  .branch.on,
+  .preset[aria-selected='true'] {
+    border-color: var(--accent);
+    background: var(--surface-2);
+    box-shadow: var(--glow);
+  }
+
+  .count {
+    flex: none;
+    opacity: 0.6;
+    font-size: 0.8125rem;
+  }
+
+  .presets,
+  .side {
     display: flex;
     flex-direction: column;
     gap: 8px;
+    min-width: 0;
   }
 
-  .trail {
-    display: flex;
-    flex-wrap: wrap;
+  .side {
+    position: sticky;
+    top: 12px;
+  }
+
+  .group-head {
     align-items: center;
-    gap: 6px;
   }
 
-  .groups .chip.on {
-    border-color: var(--accent);
-    box-shadow: var(--glow);
+  .list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .list:focus-visible {
+    outline: 2px solid var(--accent);
+  }
+
+  .preset {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    min-height: 0;
+    padding: 4px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: none;
+    color: var(--text);
+    text-align: left;
+  }
+
+  .preset img,
+  .preset .blank {
+    flex: none;
+    width: 80px;
+    aspect-ratio: 16 / 9;
+    border-radius: 6px;
+    background: #000;
+    object-fit: cover;
+  }
+
+  .preset:not(.on) img {
+    opacity: 0.6;
+  }
+
+  .preset .label {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .preset .title {
+    overflow-wrap: break-word;
+  }
+
+  .preset .number {
+    position: static;
+    margin-left: auto;
+    flex: none;
+  }
+
+  .side iframe.preview {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border: 0;
+    border-radius: 8px;
+    background: #000;
+  }
+
+  .empty {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 16 / 9;
+    padding: 16px;
+    border: 1px dashed var(--edge);
+    border-radius: 8px;
+    text-align: center;
+  }
+
+  @container (max-width: 820px) {
+    .browser {
+      grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.2fr);
+    }
+
+    .side {
+      position: static;
+      grid-column: 1 / -1;
+      grid-row: 1;
+    }
+  }
+
+  @container (max-width: 520px) {
+    .browser {
+      grid-template-columns: 1fr;
+    }
+
+    .tree,
+    .list {
+      max-height: 45vh;
+    }
   }
 
   .move {

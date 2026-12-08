@@ -104,18 +104,22 @@ and on the **Visualizer** page.
   presets, and DJINN says so.
 - **Groups:** a pack becomes a group named after its zip, and its folders
   become groups inside it, up to three deep (copied by hand, folders inside
-  the `milkdrop` folder are groups too). Click a group to see what's in it and
-  the groups inside it; the row above leads back up. Presets added while a
-  group is open go into it. **Rename group...** renames it (a name already
-  used joins the two, and a `/` puts it inside another group), and
-  **Remove group** takes it and every preset in it off this DJINN. Type a
-  group's name under the search box to move all the presets shown into it,
-  or open one preset to move only that one. Moving a preset leaves it in the
+  the `milkdrop` folder are groups too). The groups are a tree on the left:
+  click one to list its presets in the middle, and the arrow beside it to open
+  the groups inside it. Presets added while a group is open go into it.
+  **Rename group...** renames it (a name already used joins the two, and a
+  `/` puts it inside another group), and **Remove group** takes it and every
+  preset in it off this DJINN. Type a group's name under the search box to
+  move all the presets listed into it.
+- **Previewing and choosing:** click a preset in the list and it plays on the
+  right, with **Add to the rotation** (or **Take out of the rotation**), how
+  strongly it reacts, a move to another group and **Remove this preset**.
+  With the list selected, the up and down arrow keys step through it with
+  the preview following, and Enter adds the preset to the rotation or takes
+  it out. **Find a preset** narrows the list by name and group; **Put these
+  in the rotation** and **Take these out** do every preset listed at once, so
+  a whole group goes in with one click. Moving a preset leaves it in the
   rotation.
-- **Finding and choosing:** **Find a preset** narrows the list by name and
-  group; **Put these in the rotation** and **Take these out** do all the ones
-  shown at once, so a whole group goes in with one click. Open one for a
-  preview, and **Remove this preset** takes it off this DJINN.
 - **Thumbnails:** the first time a preset is shown, the browser draws its
   thumbnail and DJINN keeps it, so a big pack is only drawn once. A preset
   replaced by a new file is drawn again.
