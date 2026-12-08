@@ -196,6 +196,16 @@ async function show(id: string, text: string | undefined, blend: number) {
   }
 }
 
+/** A moment for the rest of the page (a message round trip, which hidden
+ * frames don't slow down the way they do timers). */
+function breather(): Promise<void> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => resolve()
+    channel.port2.postMessage(null)
+  })
+}
+
 /** Thumbnails, one at a time, each on a fresh drawer of its own size. */
 let thumbs = Promise.resolve()
 function thumb(m: Extract<ToMilk, { milk: 'thumb' }>) {
@@ -214,6 +224,9 @@ function thumb(m: Extract<ToMilk, { milk: 'thumb' }>) {
       drawer.loadPreset(preset, 0)
       const own = new DjinnLevels(drawer)
       for (const [i, moment] of m.frames.entries()) {
+        // Lets the page breathe between frames: this frame may share its
+        // thread, and a thumbnail is a few seconds of drawing.
+        if (i % 4 === 3) await breather()
         hear(moment.pcm, 1)
         own.step(moment.levels, 1, (i * 1000) / 30)
         drawer.render({

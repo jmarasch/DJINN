@@ -96,13 +96,22 @@ export function presetText(base: string, name: string): Promise<string> {
   return text
 }
 
-type Waiting = { resolve: (url: string) => void }
+/** A thumbnail asked for: resolved with its picture, '' when the preset
+ * won't draw, or null when it was called off. */
+type Job = { id: string; text: string | undefined; frames: Moment[]; resolve: (url: string | null) => void }
 
-/** Makes thumbnails of presets in a hidden frame of its own, one at a time. */
+/** How long one thumbnail may take before the next is started. */
+const THUMB_TIMEOUT_MS = 20_000
+
+/** Makes thumbnails of presets in a hidden frame of its own, one at a time,
+ * the latest asked for first (what's on screen now), so a long list scrolled
+ * past or a group left doesn't keep the new ones waiting. */
 class MilkThumbs {
   private frame: HTMLIFrameElement | null = null
   private ready: Promise<void> | null = null
-  private waiting = new Map<string, Waiting>()
+  private queue: Job[] = []
+  private current: Job | null = null
+  private timer = 0
 
   private open(): Promise<void> {
     if (this.ready) return this.ready
@@ -126,20 +135,41 @@ class MilkThumbs {
     return this.ready
   }
 
-  private done(id: string, url: string) {
-    this.waiting.get(id)?.resolve(url)
-    this.waiting.delete(id)
+  private done(id: string, url: string | null) {
+    if (this.current?.id !== id) return
+    clearTimeout(this.timer)
+    this.current.resolve(url)
+    this.current = null
+    void this.next()
   }
 
-  /** A picture of the preset after `frames` of sound ('' if it won't draw). */
-  async make(id: string, text: string | undefined, frames: Moment[]): Promise<string> {
+  private async next() {
+    if (this.current || !this.queue.length) return
     await this.open()
+    if (this.current) return
+    const job = this.queue.pop()
+    if (!job) return
+    this.current = job
+    // A frame that never answers isn't taken for a preset that won't draw.
+    this.timer = window.setTimeout(() => this.done(job.id, null), THUMB_TIMEOUT_MS)
+    const message: ToMilk = { milk: 'thumb', id: job.id, text: job.text, frames: job.frames, width: 320, height: 180 }
+    this.frame?.contentWindow?.postMessage(message, '*')
+  }
+
+  /** A picture of the preset after `frames` of sound: '' if it won't draw,
+   * null if `cancel` called it off first. */
+  make(id: string, text: string | undefined, frames: Moment[]): Promise<string | null> {
+    this.cancel(id)
     return new Promise((resolve) => {
-      this.waiting.get(id)?.resolve('')
-      this.waiting.set(id, { resolve })
-      const message: ToMilk = { milk: 'thumb', id, text, frames, width: 320, height: 180 }
-      this.frame?.contentWindow?.postMessage(message, '*')
+      this.queue.push({ id, text, frames, resolve })
+      void this.next()
     })
+  }
+
+  /** Calls off a thumbnail not started yet. */
+  cancel(id: string) {
+    const at = this.queue.findIndex((job) => job.id === id)
+    if (at >= 0) this.queue.splice(at, 1)[0].resolve(null)
   }
 }
 

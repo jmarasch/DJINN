@@ -12,7 +12,9 @@
 //!
 //! Thumbnails are drawn by the browser (only it can run a preset) and kept
 //! in `.thumbs/<name>.jpg`, so a pack of thousands isn't drawn again on every
-//! visit; one older than its preset's file counts as missing.
+//! visit; one older than its preset's file counts as missing. A preset the
+//! browser couldn't draw is kept as an empty thumbnail, so it isn't tried
+//! on every visit.
 //!
 //! Names come from the folder, never joined from a request: a request's name
 //! is looked up among the files there, and a group's path is checked part by
@@ -84,6 +86,9 @@ pub struct Added {
     /// the preset; screens address it with this so browsers can keep it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumb: Option<u64>,
+    /// The browser couldn't draw it (until the preset changes).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_thumb: bool,
 }
 
 /// A preset found on disk.
@@ -174,21 +179,32 @@ fn thumb_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(THUMBS).join(format!("{name}.jpg"))
 }
 
-/// A preset's kept thumbnail's time, if it's as new as the preset.
-fn fresh_thumb(dir: &Path, found: &Found) -> Option<u64> {
-    let made = changed_at(&thumb_path(dir, &found.name))?;
-    (made >= changed_at(&found.path)?).then_some(made)
+/// A preset's kept thumbnail's time and whether it's a picture (not the
+/// mark of one that couldn't be drawn), if it's as new as the preset.
+fn fresh_thumb(dir: &Path, found: &Found) -> Option<(u64, bool)> {
+    let meta = std::fs::metadata(thumb_path(dir, &found.name)).ok()?;
+    let made = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    (made >= changed_at(&found.path)?).then_some((made, meta.len() > 0))
 }
 
 /// The presets in the folder, by name (ignoring case).
 pub fn list(dir: &Path) -> Vec<Added> {
     let mut found: Vec<Added> = walk(dir)
         .into_iter()
-        .map(|f| Added {
-            thumb: fresh_thumb(dir, &f),
-            name: f.name,
-            group: f.group,
-            bytes: f.bytes,
+        .map(|f| {
+            let kept = fresh_thumb(dir, &f);
+            Added {
+                thumb: kept.filter(|k| k.1).map(|k| k.0),
+                no_thumb: kept.is_some_and(|k| !k.1),
+                name: f.name,
+                group: f.group,
+                bytes: f.bytes,
+            }
         })
         .collect();
     found.sort_by_key(|a| (a.name.to_lowercase(), a.name.clone()));
@@ -305,15 +321,15 @@ fn prune(dir: &Path) {
 /// A preset's kept thumbnail, if it's as new as the preset.
 pub fn read_thumb(dir: &Path, name: &str) -> Option<Vec<u8>> {
     let found = find(dir, name)?;
-    fresh_thumb(dir, &found)?;
+    fresh_thumb(dir, &found)?.1.then_some(())?;
     let bytes = std::fs::read(thumb_path(dir, name)).ok()?;
     (bytes.len() <= MAX_THUMB_BYTES).then_some(bytes)
 }
 
-/// Keeps a thumbnail a browser drew for a preset that's there; returns its
-/// time.
+/// Keeps a thumbnail a browser drew for a preset that's there (nothing for
+/// one it couldn't draw); returns its time.
 pub fn save_thumb(dir: &Path, name: &str, jpeg: &[u8]) -> Result<u64, String> {
-    if jpeg.len() > MAX_THUMB_BYTES || !jpeg.starts_with(&[0xFF, 0xD8, 0xFF]) {
+    if jpeg.len() > MAX_THUMB_BYTES || !(jpeg.is_empty() || jpeg.starts_with(&[0xFF, 0xD8, 0xFF])) {
         return Err("a thumbnail is a small JPEG".into());
     }
     find(dir, name).ok_or("no such preset")?;
@@ -899,6 +915,12 @@ mod tests {
         let made = save_thumb(&dir, "Glow", &jpeg).unwrap();
         assert_eq!(list(&dir)[0].thumb, Some(made));
         assert_eq!(read_thumb(&dir, "Glow").unwrap(), jpeg);
+        // One that couldn't be drawn is remembered, with no picture.
+        save_thumb(&dir, "Glow", b"").unwrap();
+        assert!(list(&dir)[0].no_thumb && list(&dir)[0].thumb.is_none());
+        assert!(read_thumb(&dir, "Glow").is_none());
+        save_thumb(&dir, "Glow", &jpeg).unwrap();
+        assert!(!list(&dir)[0].no_thumb);
         // The thumbnails' folder is no group and survives tidying up.
         move_to(&dir, &["Glow".into()], "Else").unwrap();
         assert_eq!(places(&dir), [("Else".into(), "Glow".into())]);

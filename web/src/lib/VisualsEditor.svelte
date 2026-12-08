@@ -18,6 +18,7 @@
     MILK_STYLES,
     Preview,
     STYLES,
+    cancelThumbnail,
     styleInfo,
     thumbnail,
     type Look,
@@ -25,14 +26,31 @@
     type Visuals,
   } from './visuals'
 
-  let { value, onchange }: { value: Visuals; onchange: (visuals: Visuals) => void } = $props()
+  let {
+    value,
+    onchange,
+    part,
+  }: {
+    value: Visuals
+    onchange: (visuals: Visuals) => void
+    /** Only DJINN's styles and the rotation's settings, or only the added
+     * MilkDrop presets (Admin's two tabs); both on a node's page. */
+    part?: 'styles' | 'milk'
+  } = $props()
+  const showStyles = $derived(part !== 'milk')
+  const showMilk = $derived(part !== 'styles')
 
   /** On a node's own page, which lists Main's presets through the node and
    * can't add any. */
   const onNode = location.pathname.startsWith('/node')
   const milkBase = onNode ? '/api/node/milkdrop' : '/api/visuals/milkdrop'
 
+  /** Thumbnails by style: a picture's address, '' while it's being drawn,
+   * `NO_THUMB` for a preset that won't draw; missing until it's on screen. */
   let thumbs = $state<Record<string, string>>({})
+  const NO_THUMB = 'none'
+  /** Added presets whose rows are on screen (or nearly). */
+  const onScreen = new Set<string>()
   /** The style whose settings are open. */
   let open = $state<VisualStyle | null>(null)
   let previewCanvas = $state<HTMLCanvasElement | null>(null)
@@ -41,7 +59,7 @@
   /** Added presets shown at a time. */
   const PAGE = 60
   /** Presets an admin added, by name, with the group each is kept in. */
-  let added = $state<{ name: string; group: string; bytes: number; thumb?: number }[]>([])
+  let added = $state<{ name: string; group: string; bytes: number; thumb?: number; no_thumb?: boolean }[]>([])
   let addedFailed = $state(false)
   let filter = $state('')
   /** The group being looked at: '' for all, `LOOSE` for presets in none. */
@@ -57,10 +75,12 @@
   let uploadError = $state('')
 
   onMount(() => {
-    for (const { style } of [...STYLES, ...MILK_STYLES]) {
-      void thumbnail(style).then((url) => (thumbs[style] = url))
+    if (showStyles) {
+      for (const { style } of [...STYLES, ...MILK_STYLES]) {
+        void thumbnail(style).then((url) => (thumbs[style] = url ?? ''))
+      }
     }
-    void loadAdded()
+    if (showMilk) void loadAdded()
   })
 
   async function loadAdded() {
@@ -69,6 +89,8 @@
       if (!res.ok) throw new Error(String(res.status))
       added = await res.json()
       addedFailed = false
+      // Rows still on screen get their (perhaps new) pictures.
+      for (const name of onScreen) want(name)
       // A group emptied by a move or removal: up to the nearest one left.
       if (group === LOOSE && !added.some((a) => a.group === '')) group = ''
       while (group !== '' && group !== LOOSE && !added.some((a) => within(a.group, group))) {
@@ -154,36 +176,70 @@
   const lastPart = (path: string) => path.split('/').pop() ?? path
   const shownAdded = $derived(matching.slice(0, showing))
 
-  // Thumbnails of the added presets on screen: the one Main keeps, else
-  // drawn here one at a time and handed to Main to keep (a node's page only
-  // draws them).
-  $effect(() => {
-    for (const { name, thumb } of shownAdded) {
-      const style = addedStyle(name)
-      if (style in thumbs) continue
-      const address = `${milkBase}/${encodeURIComponent(name)}`
-      if (thumb && !onNode) {
-        thumbs[style] = `${address}/thumb?t=${thumb}`
-        continue
-      }
-      thumbs[style] = ''
-      presetText(milkBase, name)
-        .then((text) => thumbnail(style, text))
-        .then(
-          (url) => {
-            thumbs[style] = url
-            if (url && !onNode) void keepThumb(address, url)
-          },
-          () => {},
-        )
+  // Thumbnails of the added presets whose rows are on screen: the one Main
+  // keeps, else drawn here (the latest first) and handed to Main to keep; a
+  // node's page only draws them. Rows scrolled away or left with their group
+  // are called off before they're drawn.
+  function want(name: string) {
+    onScreen.add(name)
+    const style = addedStyle(name)
+    if (style in thumbs) return
+    const preset = added.find((a) => a.name === name)
+    if (!preset) return
+    const address = `${milkBase}/${encodeURIComponent(name)}`
+    if (preset.thumb && !onNode) {
+      thumbs[style] = `${address}/thumb?t=${preset.thumb}`
+      return
     }
-  })
+    if (preset.no_thumb && !onNode) {
+      thumbs[style] = NO_THUMB
+      return
+    }
+    thumbs[style] = ''
+    presetText(milkBase, name)
+      .then((text) => (onScreen.has(name) ? thumbnail(style, text) : null))
+      .then(
+        (url) => {
+          if (url === null) {
+            if (thumbs[style] === '') delete thumbs[style]
+            return
+          }
+          thumbs[style] = url || NO_THUMB
+          if (!onNode) void keepThumb(address, url)
+        },
+        () => {
+          if (thumbs[style] === '') delete thumbs[style]
+        },
+      )
+  }
 
-  /** Hands a drawn thumbnail to Main to keep. */
+  function unwant(name: string) {
+    onScreen.delete(name)
+    if (thumbs[addedStyle(name)] === '') cancelThumbnail(addedStyle(name))
+  }
+
+  /** Tells `want` and `unwant` when a preset's row comes near the screen or
+   * goes. */
+  function whenSeen(row: HTMLElement, name: string) {
+    const observer = new IntersectionObserver(([entry]) => (entry.isIntersecting ? want(name) : unwant(name)), {
+      root: row.closest('.list'),
+      rootMargin: '150px 0px',
+    })
+    observer.observe(row)
+    return {
+      destroy() {
+        observer.disconnect()
+        unwant(name)
+      },
+    }
+  }
+
+  /** Hands a drawn thumbnail to Main to keep ('' for a preset that won't
+   * draw, so it isn't tried again). */
   async function keepThumb(address: string, url: string) {
     try {
       // Decoded here: the page's rules don't let it fetch data: addresses.
-      const base64 = url.slice(url.indexOf(',') + 1)
+      const base64 = url ? url.slice(url.indexOf(',') + 1) : ''
       const jpeg = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
       await fetch(`${address}/thumb`, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: jpeg })
     } catch {
@@ -376,6 +432,7 @@
 </script>
 
 <div class="visuals">
+  {#if showStyles}
   <div class="row">
     <label>
       {t('ve.turns')}
@@ -452,6 +509,8 @@
     {/each}
   </div>
 
+  {/if}
+  {#if showMilk}
   <h3 class="part">{t('ve.milk_added', { n: added.length })}</h3>
   {#if !onNode}
     <p class="small muted">{t('ve.milk_add_note')}</p>
@@ -524,8 +583,15 @@
               aria-selected={open === style}
               tabindex="-1"
               onclick={() => (open = style)}
+              use:whenSeen={preset.name}
             >
-              {#if thumbs[style]}<img src={thumbs[style]} alt="" loading="lazy" />{:else}<span class="blank"></span>{/if}
+              {#if thumbs[style] === NO_THUMB}
+                <span class="blank none">{t('ve.milk_no_preview')}</span>
+              {:else if thumbs[style]}
+                <img src={thumbs[style]} alt="" />
+              {:else}
+                <span class="blank" class:drawing={thumbs[style] === ''}></span>
+              {/if}
               <span class="label">
                 <span class="title">{preset.name}</span>
                 {#if group === '' && preset.group}<span class="small muted">{preset.group}</span>{/if}
@@ -556,8 +622,11 @@
     </datalist>
   {/if}
 
+  {/if}
+  {#if showStyles}
   {#if open && !open.startsWith(ADDED)}
     <section class="detail">{@render details(open, false)}</section>
+  {/if}
   {/if}
 
   {#snippet branches(parent: string, depth: number)}
@@ -868,6 +937,8 @@
   }
 
   .preset {
+    /* Rows keep their height; the list scrolls. */
+    flex: none;
     position: relative;
     display: flex;
     align-items: center;
@@ -890,6 +961,32 @@
     border-radius: 6px;
     background: #000;
     object-fit: cover;
+  }
+
+  .preset .blank.drawing {
+    background: linear-gradient(100deg, #000 30%, var(--edge) 50%, #000 70%) 0 0 / 300% 100%;
+    animation: drawing 1.4s linear infinite;
+  }
+
+  @keyframes drawing {
+    to {
+      background-position: -150% 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .preset .blank.drawing {
+      animation: none;
+    }
+  }
+
+  .preset .blank.none {
+    display: grid;
+    place-items: center;
+    color: #fff;
+    opacity: 0.6;
+    font-size: 0.6875rem;
+    text-align: center;
   }
 
   .preset:not(.on) img {

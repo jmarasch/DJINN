@@ -218,7 +218,7 @@ export const advancedSubtabs: Record<string, string[]> = {
 }
 
 /** The sub-tabs of the sections that have them, as [id, name]. */
-export function adminSubtabs(group: 'stats' | 'library' | 'genres' | 'audio' | 'smart' | 'ai'): [string, string][] {
+export function adminSubtabs(group: 'stats' | 'library' | 'genres' | 'audio' | 'smart' | 'ai' | 'visuals'): [string, string][] {
   switch (group) {
     case 'stats':
       return [
@@ -248,6 +248,11 @@ export function adminSubtabs(group: 'stats' | 'library' | 'genres' | 'audio' | '
         ['play', t('admin.menu.smart')],
         ['styles', t('admin.sub.styles')],
         ['schedule', t('admin.sub.schedule')],
+      ]
+    case 'visuals':
+      return [
+        ['styles', t('admin.sub.visual_styles')],
+        ['milkdrop', t('admin.sub.milkdrop')],
       ]
     case 'ai':
       return [

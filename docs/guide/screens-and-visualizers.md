@@ -98,7 +98,7 @@ and on the **Visualizer** page.
 - **MilkDrop versions of DJINN's styles:** Bars, Ring, Mirror, Wave, Scope,
   Circle, Particles, Warp, Tunnel, Plasma, Kaleidoscope, Nebula and Stars
   redrawn as presets, with trails and glow. They come with DJINN.
-- **Added MilkDrop presets:** **Add presets...** takes `.milk` files, or a zip
+- **Added MilkDrop presets:** these are in Admin > Visualizers > MilkDrop Library, a tab of its own. **Add presets...** takes `.milk` files, or a zip
   of a whole pack. You can also copy `.milk` files into the `milkdrop` folder
   beside DJINN's database. A zip of only pictures (a texture pack) holds no
   presets, and DJINN says so.
@@ -120,9 +120,11 @@ and on the **Visualizer** page.
   in the rotation** and **Take these out** do every preset listed at once, so
   a whole group goes in with one click. Moving a preset leaves it in the
   rotation.
-- **Thumbnails:** the first time a preset is shown, the browser draws its
-  thumbnail and DJINN keeps it, so a big pack is only drawn once. A preset
-  replaced by a new file is drawn again.
+- **Thumbnails:** the first time a preset's row is on screen, the browser
+  draws its thumbnail (the rows in view first) and DJINN keeps it, so a big
+  pack is only drawn once. A shimmer shows one being drawn, and a preset that
+  can't be drawn says **No preview** and isn't tried again. A preset replaced
+  by a new file is drawn again.
 - **The fade:** the slider under the MilkDrop heading sets how long one preset
   takes to fade into the next, from a quick cut to ten seconds.
 

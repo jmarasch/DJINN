@@ -191,7 +191,12 @@ export class Preview {
   }
 }
 
-const thumbs = new Map<string, Promise<string>>()
+const thumbs = new Map<string, Promise<string | null>>()
+
+/** Calls off an added preset's thumbnail that hasn't started drawing. */
+export function cancelThumbnail(style: VisualStyle) {
+  milkThumbs.cancel(milkId(style))
+}
 
 /** A short fingerprint of a preset's text (FNV-1a), to tell versions apart. */
 function textKey(text: string): string {
@@ -204,15 +209,21 @@ function textKey(text: string): string {
 }
 
 /** A small picture of a style, a few seconds into the made-up song. A
- * MilkDrop preset is drawn in its sealed frame (`text` for an added one). */
-export function thumbnail(style: VisualStyle, text?: string): Promise<string> {
+ * MilkDrop preset is drawn in its sealed frame (`text` for an added one):
+ * '' if it won't draw, null if `cancelThumbnail` called it off. */
+export function thumbnail(style: VisualStyle, text?: string): Promise<string | null> {
   // An added preset replaced by another of its name draws anew.
   const key = text === undefined ? style : `${style}\n${textKey(text)}`
-  let made = thumbs.get(key)
+  let made: Promise<string | null> | undefined = thumbs.get(key)
   if (!made && style.startsWith('milk:')) {
     const frames = Array.from({ length: 120 }, (_, i) => ({ pcm: fakePcm(i / 30), levels: fakeSound(i / 30) }))
-    made = milkThumbs.make(milkId(style), text, frames)
-    thumbs.set(key, made)
+    const asked = milkThumbs.make(milkId(style), text, frames)
+    made = asked
+    thumbs.set(key, asked)
+    // One called off is asked for again next time.
+    void asked.then((url) => {
+      if (url === null && thumbs.get(key) === asked) thumbs.delete(key)
+    })
   }
   if (!made) {
     made = new Promise<string>((resolve) => {

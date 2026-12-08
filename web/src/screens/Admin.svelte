@@ -240,7 +240,7 @@
 
   // Tabs inside the longest sections; the others stay in the page, hidden,
   // so Find a setting can still reach them.
-  let sub = $state<Record<string, string>>({ stats: 'stats', library: 'folders', genres: 'map', smart: 'play', audio: 'sound', ai: 'search' })
+  let sub = $state<Record<string, string>>({ stats: 'stats', library: 'folders', genres: 'map', smart: 'play', audio: 'sound', ai: 'search', visuals: 'styles' })
 
   function openSub(group: string, id: string) {
     sub[group] = id
@@ -547,7 +547,9 @@
 {:else if id === 'nodes'}
   <div class="cards-2"><NodesPanel /></div>
 {:else if id === 'visuals'}
-  <VisualsPanel />
+  {@render subtabs('visuals', adminSubtabs('visuals'))}
+  <div data-subtab="styles" hidden={sub.visuals !== 'styles'}><VisualsPanel part="styles" /></div>
+  <div data-subtab="milkdrop" hidden={sub.visuals !== 'milkdrop'}><VisualsPanel part="milk" /></div>
 {:else if id === 'rooms'}
   <div class="cards-2"><RoomsPanel /></div>
 {:else if id === 'rules' && settings}
