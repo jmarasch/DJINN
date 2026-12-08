@@ -89,6 +89,9 @@ pub struct Added {
     /// The browser couldn't draw it (until the preset changes).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub no_thumb: bool,
+    /// Installed: offered on Admin > Visualizers and kept by nodes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub installed: bool,
 }
 
 /// A preset found on disk.
@@ -201,6 +204,7 @@ pub fn list(dir: &Path) -> Vec<Added> {
             Added {
                 thumb: kept.filter(|k| k.1).map(|k| k.0),
                 no_thumb: kept.is_some_and(|k| !k.1),
+                installed: false,
                 name: f.name,
                 group: f.group,
                 bytes: f.bytes,
@@ -355,6 +359,8 @@ pub struct AddReport {
     /// Files that weren't presets or had a name that can't be kept.
     pub skipped: usize,
     pub names: Vec<String>,
+    /// Textures (pictures presets draw with) added or replaced.
+    pub textures: usize,
 }
 
 /// A pack's group from its zip's name: `presets-cream-of-the-crop-master.zip`
@@ -380,18 +386,11 @@ fn pack_name(file_name: &str) -> String {
     }
 }
 
-/// Pictures some presets draw with, which come in packs of their own.
-fn is_picture(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    [".jpg", ".jpeg", ".png", ".bmp", ".tga", ".dds", ".gif"]
-        .iter()
-        .any(|ext| lower.ends_with(ext))
-}
-
 /// Adds an upload into a group: one `.milk` file, or every preset in a zip,
 /// each in a group named after the pack and the zip's folders under it (a
 /// folder that holds all of the zip, as GitHub's downloads have, is left
-/// out). A preset with the name of one kept elsewhere replaces it.
+/// out). A preset with the name of one kept elsewhere replaces it. Pictures
+/// (alone or in the zip, as in a texture pack) are kept as textures.
 pub fn add(dir: &Path, file_name: &str, bytes: &[u8], group: &str) -> Result<AddReport, String> {
     let group = clean_group(group).ok_or("that group's name can't be a folder")?;
     let mut report = AddReport::default();
@@ -432,7 +431,7 @@ pub fn add(dir: &Path, file_name: &str, bytes: &[u8], group: &str) -> Result<Add
         }
         // First the presets' places, to see whether one folder holds them all.
         let mut presets: Vec<(usize, Vec<String>, String)> = Vec::new();
-        let mut pictures = 0;
+        let mut pictures: Vec<(usize, String)> = Vec::new();
         for index in 0..archive.len() {
             let entry = archive.by_index_raw(index).map_err(|e| e.to_string())?;
             if entry.is_dir() {
@@ -452,8 +451,8 @@ pub fn add(dir: &Path, file_name: &str, bytes: &[u8], group: &str) -> Result<Add
                 presets.push((index, parts, base));
             } else if base.to_lowercase().ends_with(".milk") {
                 report.skipped += 1;
-            } else if is_picture(&base) {
-                pictures += 1;
+            } else if texture_kind(&base).is_some() {
+                pictures.push((index, base));
             }
         }
         let shared = presets
@@ -484,23 +483,38 @@ pub fn add(dir: &Path, file_name: &str, bytes: &[u8], group: &str) -> Result<Add
             let name = preset_name(&base).unwrap_or_default().to_owned();
             keep(&name, &place, &data, &mut report)?;
         }
-        if report.added + report.replaced == 0 {
-            return Err(if pictures > 0 {
-                "that zip holds pictures (textures some presets draw with), not presets \
-                 (.milk files); DJINN doesn't use textures yet"
-                    .into()
-            } else {
-                "that zip holds no MilkDrop presets (.milk files)".into()
-            });
+        for (index, base) in pictures {
+            let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
+            let mut data = Vec::new();
+            (&mut entry)
+                .take(MAX_TEXTURE_BYTES + 1)
+                .read_to_end(&mut data)
+                .map_err(|e| format!("couldn't read {base}: {e}"))?;
+            match add_texture(dir, &base, &data) {
+                Ok(()) => report.textures += 1,
+                Err(_) => report.skipped += 1,
+            }
         }
+        if report.added + report.replaced + report.textures == 0 {
+            return Err(
+                "that zip holds no MilkDrop presets (.milk files) or textures (pictures)".into(),
+            );
+        }
+    } else if texture_kind(file_name).is_some() {
+        add_texture(dir, file_name, bytes)?;
+        report.textures += 1;
     } else {
         let base = file_name.rsplit(['/', '\\']).next().unwrap_or("");
         let name = preset_name(base)
-            .ok_or("a preset is a .milk file (or a zip of them) with a plain name")?;
+            .ok_or("a preset is a .milk file (or a zip of them, or a picture for a texture) with a plain name")?;
         if !looks_like_preset(bytes) {
             return Err("that file isn't a MilkDrop preset".into());
         }
         keep(name, &group, bytes, &mut report)?;
+    }
+    if report.textures > 0 {
+        // Presets drawn before their textures came are drawn again.
+        forget_texture_thumbs(dir);
     }
     Ok(report)
 }
@@ -575,6 +589,448 @@ pub fn remove_group(dir: &Path, group: &str) -> Result<Vec<String>, String> {
     Ok(gone)
 }
 
+// Textures: pictures presets draw with, named in their shaders as
+// `sampler_<name>` (the file's name without its ending), kept in
+// `.textures/` scaled to at most `MAX_TEXTURE_SIDE` and as JPEG or PNG (so
+// every browser can show them). `sampler_rand00` to `rand15` ask for any
+// texture, `rand02_tiled` for any whose name starts with "tiled"; `fw_`,
+// `fc_`, `pw_` and `pc_` in front only say how it's drawn.
+
+/// The textures' folder inside the milkdrop folder.
+const TEXTURES: &str = ".textures";
+/// The largest picture taken (before it's scaled down).
+const MAX_TEXTURE_BYTES: u64 = 32 * 1024 * 1024;
+/// The longest side a texture is kept at: a bigger one only uses up the
+/// graphics chip's memory.
+const MAX_TEXTURE_SIDE: u32 = 1024;
+const MAX_TEXTURES: usize = 5_000;
+
+/// The shaders' own textures, which aren't files.
+const BUILT_IN_SAMPLERS: &[&str] = &[
+    "main",
+    "fw_main",
+    "fc_main",
+    "pw_main",
+    "pc_main",
+    "blur1",
+    "blur2",
+    "blur3",
+    "noise_lq",
+    "noise_lq_lite",
+    "noise_mq",
+    "noise_hq",
+    "pw_noise_lq",
+    "noisevol_lq",
+    "noisevol_hq",
+    "djinn",
+];
+
+/// A picture's name and the format it's read as, if it can be a texture.
+fn texture_kind(file_name: &str) -> Option<(&str, image::ImageFormat)> {
+    let base = file_name.rsplit(['/', '\\']).next()?;
+    let dot = base.rfind('.')?;
+    let (stem, ext) = base.split_at(dot);
+    let format = match ext.to_lowercase().as_str() {
+        ".jpg" | ".jpeg" => image::ImageFormat::Jpeg,
+        ".png" => image::ImageFormat::Png,
+        ".bmp" => image::ImageFormat::Bmp,
+        ".tga" => image::ImageFormat::Tga,
+        ".gif" => image::ImageFormat::Gif,
+        ".webp" => image::ImageFormat::WebP,
+        _ => return None,
+    };
+    name_ok(stem).then_some((stem, format))
+}
+
+#[derive(Debug, Serialize, PartialEq)]
+pub struct Texture {
+    pub name: String,
+    pub bytes: u64,
+    /// Changes when the file does, for nodes keeping copies.
+    pub version: String,
+}
+
+fn textures_dir(dir: &Path) -> PathBuf {
+    dir.join(TEXTURES)
+}
+
+/// A kept texture's name, if the file is one.
+fn kept_texture(file_name: &str) -> Option<&str> {
+    let (stem, ext) = file_name.rsplit_once('.')?;
+    (matches!(ext, "jpg" | "png") && name_ok(stem)).then_some(stem)
+}
+
+/// A file's size and time, as a version that changes when it does.
+fn version_of(meta: &std::fs::Metadata) -> String {
+    let at = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs());
+    format!("{}-{at}", meta.len())
+}
+
+/// The textures kept, by name.
+pub fn list_textures(dir: &Path) -> Vec<Texture> {
+    let Ok(entries) = std::fs::read_dir(textures_dir(dir)) else {
+        return Vec::new();
+    };
+    let mut found: Vec<Texture> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let file_name = entry.file_name().into_string().ok()?;
+            let name = kept_texture(&file_name)?.to_owned();
+            let meta = entry.metadata().ok().filter(std::fs::Metadata::is_file)?;
+            Some(Texture {
+                name,
+                bytes: meta.len(),
+                version: version_of(&meta),
+            })
+        })
+        .take(MAX_TEXTURES)
+        .collect();
+    found.sort_by_key(|t| t.name.to_lowercase());
+    found
+}
+
+/// A kept texture's file, found by name (any case, as MilkDrop does).
+fn find_texture(dir: &Path, name: &str) -> Option<PathBuf> {
+    if !name_ok(name) {
+        return None;
+    }
+    let entries = std::fs::read_dir(textures_dir(dir)).ok()?;
+    entries.flatten().find_map(|entry| {
+        let file_name = entry.file_name().into_string().ok()?;
+        kept_texture(&file_name)?
+            .eq_ignore_ascii_case(name)
+            .then(|| entry.path())
+    })
+}
+
+/// A texture's bytes and its type.
+pub fn read_texture(dir: &Path, name: &str) -> Option<(Vec<u8>, &'static str)> {
+    let path = find_texture(dir, name)?;
+    let kind = if path.extension().is_some_and(|e| e == "png") {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    Some((std::fs::read(path).ok()?, kind))
+}
+
+/// Keeps a picture as a texture: read, scaled down if big, and written as
+/// PNG when it's see-through somewhere, else JPEG. One of the same name (any
+/// case) is replaced.
+pub fn add_texture(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<(), String> {
+    let (name, format) =
+        texture_kind(file_name).ok_or("a texture is a picture with a plain name")?;
+    if bytes.len() as u64 > MAX_TEXTURE_BYTES {
+        return Err(format!("{name} is too big for a texture"));
+    }
+    if find_texture(dir, name).is_none() && list_textures(dir).len() >= MAX_TEXTURES {
+        return Err(format!("DJINN keeps at most {MAX_TEXTURES} textures"));
+    }
+    let mut picture = image::load_from_memory_with_format(bytes, format)
+        .map_err(|e| format!("{name} isn't a picture DJINN can read: {e}"))?;
+    if picture.width().max(picture.height()) > MAX_TEXTURE_SIDE {
+        picture = picture.resize(
+            MAX_TEXTURE_SIDE,
+            MAX_TEXTURE_SIDE,
+            image::imageops::FilterType::Triangle,
+        );
+    }
+    let see_through =
+        picture.color().has_alpha() && picture.to_rgba8().pixels().any(|p| p.0[3] < 255);
+    let mut out = Vec::new();
+    let ext = if see_through {
+        picture
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .map_err(|e| e.to_string())?;
+        "png"
+    } else {
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 85)
+            .encode_image(&picture.to_rgb8())
+            .map_err(|e| e.to_string())?;
+        "jpg"
+    };
+    let at = textures_dir(dir);
+    std::fs::create_dir_all(&at).map_err(|e| e.to_string())?;
+    let old = find_texture(dir, name);
+    let partial = at.join(format!(".{name}.part"));
+    let path = at.join(format!("{name}.{ext}"));
+    std::fs::write(&partial, &out)
+        .and_then(|()| std::fs::rename(&partial, &path))
+        .map_err(|e| format!("couldn't keep {name}: {e}"))?;
+    if let Some(old) = old.filter(|old| *old != path) {
+        let _ = std::fs::remove_file(old);
+    }
+    Ok(())
+}
+
+/// Removes every texture; returns how many.
+pub fn remove_textures(dir: &Path) -> usize {
+    let gone = list_textures(dir)
+        .into_iter()
+        .filter(|t| find_texture(dir, &t.name).is_some_and(|p| std::fs::remove_file(p).is_ok()))
+        .count();
+    forget_texture_thumbs(dir);
+    gone
+}
+
+/// The textures a preset's shaders name, as written (without `sampler_`),
+/// leaving out the shaders' own.
+pub fn texture_samplers(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("sampler_") {
+        rest = &rest[at + "sampler_".len()..];
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(rest.len());
+        let name = &rest[..end];
+        if !name.is_empty()
+            && !BUILT_IN_SAMPLERS.contains(&name.to_lowercase().as_str())
+            && !found.iter().any(|f| f == name)
+        {
+            found.push(name.to_owned());
+        }
+    }
+    found
+}
+
+/// What a sampler asks for: a texture by name, or any texture (whose name
+/// starts with the given words, if any).
+#[derive(Debug, PartialEq)]
+pub enum Wants {
+    Named(String),
+    Random(Option<String>),
+}
+
+pub fn wants(sampler: &str) -> Wants {
+    let lower = sampler.to_lowercase();
+    let plain = ["fw_", "fc_", "pw_", "pc_"]
+        .iter()
+        .find_map(|p| lower.strip_prefix(p))
+        .unwrap_or(&lower);
+    if let Some(rest) = plain.strip_prefix("rand") {
+        if rest.len() >= 2 && rest.as_bytes()[..2].iter().all(u8::is_ascii_digit) {
+            let starts = rest[2..].strip_prefix('_').filter(|s| !s.is_empty());
+            return Wants::Random(starts.map(str::to_owned));
+        }
+    }
+    Wants::Named(plain.to_owned())
+}
+
+/// Forgets the thumbnails of presets that use textures, so they're drawn
+/// again with the textures there are now.
+fn forget_texture_thumbs(dir: &Path) {
+    for found in walk(dir) {
+        let uses = std::fs::read(&found.path)
+            .is_ok_and(|bytes| !texture_samplers(&String::from_utf8_lossy(&bytes)).is_empty());
+        if uses {
+            drop_thumb(dir, &found.name);
+        }
+    }
+}
+
+// Installed: the added presets offered on Admin > Visualizers, from which
+// the rotations (the house's and each node's own) are chosen, and which
+// nodes keep copies of. DJINN's own styles are always installed.
+
+/// Setting key: the installed presets' names, as a JSON list.
+pub const INSTALLED: &str = "milkdrop_installed";
+/// One change to the installed list at a time.
+static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The added presets a list of styles names.
+fn added_in(styles: &[String], into: &mut Vec<String>) {
+    for style in styles {
+        if let Some(name) = style.strip_prefix(ADDED).filter(|n| name_ok(n)) {
+            if !into.iter().any(|n| n == name) {
+                into.push(name.to_owned());
+            }
+        }
+    }
+}
+
+/// The installed presets. The first time, what's in a rotation already
+/// (the house's or a node's own) counts as installed.
+pub async fn installed(state: &AppState) -> ApiResult<Vec<String>> {
+    if let Some(names) = state
+        .store
+        .get_setting(INSTALLED)
+        .await?
+        .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+    {
+        return Ok(names);
+    }
+    let mut names = Vec::new();
+    added_in(&crate::visuals::house(state).await?.styles, &mut names);
+    for node in state.store.nodes().await? {
+        if let Ok(own) = serde_json::from_str::<crate::visuals::Visuals>(&node.visual) {
+            added_in(&own.styles, &mut names);
+        }
+    }
+    state
+        .store
+        .set_setting(INSTALLED, &serde_json::to_string(&names)?)
+        .await?;
+    Ok(names)
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct InstallReport {
+    /// Installed (or taken off) now.
+    pub changed: Vec<String>,
+    /// Already as asked.
+    pub already: Vec<String>,
+    pub installed: Vec<String>,
+}
+
+/// Installs presets that are there, or takes them off the list (and out of
+/// the house's rotation).
+pub async fn set_installed(
+    state: &AppState,
+    names: &[String],
+    install: bool,
+) -> ApiResult<InstallReport> {
+    let _one = INSTALLING.lock().await;
+    let mut list = installed(state).await?;
+    let mut report = InstallReport::default();
+    let there: std::collections::HashSet<String> = if install {
+        in_folder(state, |dir| {
+            walk(&dir).into_iter().map(|f| f.name).collect()
+        })
+        .await?
+    } else {
+        Default::default()
+    };
+    for name in names {
+        let has = list.iter().any(|n| n == name);
+        if has == install {
+            report.already.push(name.clone());
+        } else if install {
+            if there.contains(name) {
+                list.push(name.clone());
+                report.changed.push(name.clone());
+            }
+        } else {
+            list.retain(|n| n != name);
+            report.changed.push(name.clone());
+        }
+    }
+    if !report.changed.is_empty() {
+        state
+            .store
+            .set_setting(INSTALLED, &serde_json::to_string(&list)?)
+            .await?;
+        if !install {
+            let mut house = crate::visuals::house(state).await?;
+            let gone: Vec<String> = report
+                .changed
+                .iter()
+                .map(|n| format!("{ADDED}{n}"))
+                .collect();
+            if house.styles.iter().any(|s| gone.contains(s)) {
+                house.styles.retain(|s| !gone.contains(s));
+                if house.styles.is_empty() {
+                    house.styles = crate::visuals::Visuals::default().styles;
+                }
+                state
+                    .store
+                    .set_setting(crate::visuals::VISUALS, &serde_json::to_string(&house)?)
+                    .await?;
+            }
+        }
+    }
+    report.installed = list;
+    Ok(report)
+}
+
+/// Installs the added presets a rotation names (a rotation saved before
+/// there was an installed list, or by an older page).
+pub async fn install_styles(state: &AppState, styles: &[String]) -> ApiResult<()> {
+    let mut names = Vec::new();
+    added_in(styles, &mut names);
+    let list = installed(state).await?;
+    names.retain(|n| !list.contains(n));
+    if !names.is_empty() {
+        set_installed(state, &names, true).await?;
+    }
+    Ok(())
+}
+
+/// A rotation without presets that aren't installed (DJINN's own styles if
+/// nothing's left).
+pub fn only_installed(
+    mut visuals: crate::visuals::Visuals,
+    installed: &[String],
+) -> crate::visuals::Visuals {
+    visuals.styles.retain(|style| {
+        style
+            .strip_prefix(ADDED)
+            .is_none_or(|name| installed.iter().any(|n| n == name))
+    });
+    if visuals.styles.is_empty() {
+        visuals.styles = crate::visuals::Visuals::default().styles;
+    }
+    visuals
+}
+
+/// A file a node keeps a copy of, and its version.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Kept {
+    pub name: String,
+    pub version: String,
+}
+
+/// What nodes keep copies of: the installed presets, and the textures they
+/// draw with (every texture, if one asks for any texture at random).
+pub async fn for_nodes(state: &AppState) -> ApiResult<(Vec<Kept>, Vec<Kept>)> {
+    let installed = installed(state).await?;
+    in_folder(state, move |dir| {
+        let mut presets = Vec::new();
+        let mut samplers = Vec::new();
+        for found in walk(&dir) {
+            if !installed.contains(&found.name) {
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&found.path) else {
+                continue;
+            };
+            if let Ok(bytes) = std::fs::read(&found.path) {
+                for sampler in texture_samplers(&String::from_utf8_lossy(&bytes)) {
+                    if !samplers.contains(&sampler) {
+                        samplers.push(sampler);
+                    }
+                }
+            }
+            presets.push(Kept {
+                name: found.name,
+                version: version_of(&meta),
+            });
+        }
+        let textures = list_textures(&dir);
+        let wanted = |texture: &Texture| {
+            samplers.iter().any(|s| match wants(s) {
+                Wants::Named(name) => name.eq_ignore_ascii_case(&texture.name),
+                Wants::Random(None) => true,
+                Wants::Random(Some(starts)) => texture.name.to_lowercase().starts_with(&starts),
+            })
+        };
+        let textures = textures
+            .iter()
+            .filter(|t| wanted(t))
+            .map(|t| Kept {
+                name: t.name.clone(),
+                version: t.version.clone(),
+            })
+            .collect();
+        (presets, textures)
+    })
+    .await
+}
+
 /// Admin's routes; the screens' are in `tv_api.rs`, `nodes.rs` and
 /// `node_mode.rs`, through `text_response`.
 pub fn router() -> Router<AppState> {
@@ -598,6 +1054,12 @@ pub fn router() -> Router<AppState> {
         )
         .route("/visuals/milkdrop-groups/move", post(move_presets))
         .route("/visuals/milkdrop-groups/rename", post(rename))
+        .route("/visuals/milkdrop-installed", post(install))
+        .route(
+            "/visuals/milkdrop-textures",
+            get(get_textures).delete(delete_textures),
+        )
+        .route("/visuals/milkdrop-textures/{name}", get(get_texture))
 }
 
 async fn in_folder<T: Send + 'static>(
@@ -610,13 +1072,95 @@ async fn in_folder<T: Send + 'static>(
         .map_err(anyhow::Error::from)?)
 }
 
-async fn get_list(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Vec<Added>>> {
-    Ok(Json(in_folder(&state, |dir| list(&dir)).await?))
+#[derive(Deserialize)]
+struct ListQuery {
+    /// Only the installed ones.
+    #[serde(default)]
+    installed: bool,
 }
 
-/// The presets for a screen (the same list, without the admin check).
+/// The presets, each marked if installed (only those, if asked).
+async fn marked_list(state: &AppState, only_installed: bool) -> ApiResult<Vec<Added>> {
+    let installed = installed(state).await?;
+    let mut found = in_folder(state, |dir| list(&dir)).await?;
+    for added in &mut found {
+        added.installed = installed.contains(&added.name);
+    }
+    if only_installed {
+        found.retain(|a| a.installed);
+    }
+    Ok(found)
+}
+
+async fn get_list(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Query(query): Query<ListQuery>,
+) -> ApiResult<Json<Vec<Added>>> {
+    Ok(Json(marked_list(&state, query.installed).await?))
+}
+
+/// The installed presets, for a node's screen settings.
 pub async fn screen_list(state: &AppState) -> ApiResult<Vec<Added>> {
-    in_folder(state, |dir| list(&dir)).await
+    marked_list(state, true).await
+}
+
+#[derive(Deserialize)]
+struct InstallBody {
+    names: Vec<String>,
+    /// False to take them off the installed list.
+    install: bool,
+}
+
+async fn install(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<InstallBody>,
+) -> ApiResult<Json<InstallReport>> {
+    Ok(Json(
+        set_installed(&state, &body.names, body.install).await?,
+    ))
+}
+
+async fn get_textures(
+    _: AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<Texture>>> {
+    Ok(Json(texture_list(&state).await?))
+}
+
+/// The textures kept, for a screen.
+pub async fn texture_list(state: &AppState) -> ApiResult<Vec<Texture>> {
+    in_folder(state, |dir| list_textures(&dir)).await
+}
+
+async fn get_texture(
+    _: AdminUser,
+    State(state): State<AppState>,
+    UrlPath(name): UrlPath<String>,
+) -> ApiResult<Response> {
+    texture_response(&state, name).await
+}
+
+/// A texture as a response, for Admin and the screens.
+pub async fn texture_response(state: &AppState, name: String) -> ApiResult<Response> {
+    let (bytes, kind) = in_folder(state, move |dir| read_texture(&dir, &name))
+        .await?
+        .ok_or_else(ApiError::not_found)?;
+    let mut response = bytes.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(response)
+}
+
+async fn delete_textures(
+    _: AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let gone = in_folder(&state, |dir| remove_textures(&dir)).await?;
+    tracing::info!(removed = gone, "MilkDrop textures removed");
+    Ok(Json(serde_json::json!({ "removed": gone })))
 }
 
 /// A preset's text as a response, for Admin and the screens.
@@ -675,6 +1219,7 @@ async fn remove(
     State(state): State<AppState>,
     UrlPath(name): UrlPath<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    let name_for_list = name.clone();
     let gone = in_folder(&state, move |dir| {
         let gone = find(&dir, &name).is_some_and(|f| std::fs::remove_file(f.path).is_ok());
         if gone {
@@ -687,6 +1232,7 @@ async fn remove(
     if !gone {
         return Err(ApiError::not_found());
     }
+    set_installed(&state, std::slice::from_ref(&name_for_list), false).await?;
     Ok(Json(serde_json::json!({ "removed": true })))
 }
 
@@ -769,6 +1315,7 @@ async fn delete_group(
         .await?
         .map_err(ApiError::bad_request)?;
     tracing::info!(removed = gone.len(), "MilkDrop group removed");
+    set_installed(&state, &gone, false).await?;
     Ok(Json(serde_json::json!({ "removed": gone })))
 }
 
@@ -939,22 +1486,159 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A small picture file in `format`.
+    fn picture(format: image::ImageFormat, see_through: bool) -> Vec<u8> {
+        let alpha = if see_through { 100 } else { 255 };
+        let picture = image::RgbaImage::from_pixel(8, 4, image::Rgba([200, 30, 30, alpha]));
+        let mut out = Vec::new();
+        let picture = if see_through {
+            image::DynamicImage::ImageRgba8(picture)
+        } else {
+            image::DynamicImage::ImageRgb8(image::DynamicImage::ImageRgba8(picture).to_rgb8())
+        };
+        picture
+            .write_to(&mut std::io::Cursor::new(&mut out), format)
+            .unwrap();
+        out
+    }
+
     #[test]
-    fn a_zip_of_textures_says_so() {
+    fn a_zip_of_textures_keeps_them() {
         let dir = temp_dir("textures");
+        let png = picture(image::ImageFormat::Png, true);
+        let bmp = picture(image::ImageFormat::Bmp, false);
         let zipped = zip_of(&[
-            ("textures/clouds.jpg", b"jpeg"),
+            ("textures/Clouds.png", &png),
+            ("textures/deep/smalltiled_rock.bmp", &bmp),
             ("textures/README.md", b"hi"),
         ]);
-        let error = add(
+        let report = add(
             &dir,
             "presets-milkdrop-texture-pack-master.zip",
             &zipped,
             "",
         )
-        .unwrap_err();
+        .unwrap();
+        assert_eq!((report.added, report.textures), (0, 2));
+        let mut names: Vec<String> = list_textures(&dir).into_iter().map(|t| t.name).collect();
+        names.sort();
+        assert_eq!(names, ["Clouds", "smalltiled_rock"]);
+        // Found in any case; see-through stays PNG, the rest is JPEG.
+        assert_eq!(read_texture(&dir, "clouds").unwrap().1, "image/png");
+        assert_eq!(
+            read_texture(&dir, "SMALLTILED_ROCK").unwrap().1,
+            "image/jpeg"
+        );
+        // A picture on its own is a texture too, replacing one of its name.
+        add(&dir, "clouds.bmp", &bmp, "").unwrap();
+        assert_eq!(list_textures(&dir).len(), 2);
+        assert_eq!(read_texture(&dir, "Clouds").unwrap().1, "image/jpeg");
+        assert!(add_texture(&dir, "broken.png", b"not a picture").is_err());
+        assert_eq!(remove_textures(&dir), 2);
+        assert!(list_textures(&dir).is_empty());
+        // A zip with neither presets nor pictures says so.
+        let error = add(&dir, "notes.zip", &zip_of(&[("README.md", b"hi")]), "").unwrap_err();
         assert!(error.contains("textures"), "{error}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn samplers_name_the_textures_a_preset_wants() {
+        let text = "warp_1=`shader_body { ret = tex2D(sampler_fw_Clouds, uv).xyz;\n\
+                    comp_1=`ret += tex2D(sampler_main, uv) + tex2D(sampler_rand02_smalltiled, uv)\n\
+                    + tex2D(sampler_rand00, uv) + tex2D(sampler_blur1, uv) + tex2D(sampler_djinn, uv);";
+        assert_eq!(
+            texture_samplers(text),
+            ["fw_Clouds", "rand02_smalltiled", "rand00"]
+        );
+        assert_eq!(wants("fw_Clouds"), Wants::Named("clouds".into()));
+        assert_eq!(
+            wants("rand02_smalltiled"),
+            Wants::Random(Some("smalltiled".into()))
+        );
+        assert_eq!(wants("pc_rand00"), Wants::Random(None));
+        assert_eq!(wants("random_stuff"), Wants::Named("random_stuff".into()));
+    }
+
+    #[test]
+    fn a_rotation_keeps_only_installed_presets() {
+        let mut visuals = crate::visuals::Visuals {
+            styles: vec!["bars".into(), format!("{ADDED}A"), format!("{ADDED}B")],
+            ..Default::default()
+        };
+        let kept = only_installed(visuals.clone(), &["B".into()]);
+        assert_eq!(kept.styles, ["bars".to_owned(), format!("{ADDED}B")]);
+        visuals.styles = vec![format!("{ADDED}A")];
+        let kept = only_installed(visuals, &[]);
+        assert_eq!(kept.styles, crate::visuals::Visuals::default().styles);
+    }
+
+    #[tokio::test]
+    async fn installing_and_taking_off_presets() {
+        let home = temp_dir("installing");
+        let state = AppState::for_tests_in(&home).await;
+        let dir = folder(&state);
+        std::fs::create_dir_all(&dir).unwrap();
+        // One already in the house's rotation counts as installed at first.
+        let mut house = crate::visuals::Visuals::default();
+        house.styles.push(format!("{ADDED}A"));
+        state
+            .store
+            .set_setting(
+                crate::visuals::VISUALS,
+                &serde_json::to_string(&house).unwrap(),
+            )
+            .await
+            .unwrap();
+        let uses = b"[preset00]\nwarp_1=`ret = tex2D(sampler_rock, uv).xyz;\n";
+        add(&dir, "A.milk", PRESET, "").unwrap();
+        add(&dir, "B.milk", uses, "Pack").unwrap();
+        add(&dir, "C.milk", PRESET, "").unwrap();
+        add(
+            &dir,
+            "rock.png",
+            &picture(image::ImageFormat::Png, false),
+            "",
+        )
+        .unwrap();
+        add(
+            &dir,
+            "sand.png",
+            &picture(image::ImageFormat::Png, false),
+            "",
+        )
+        .unwrap();
+        assert_eq!(installed(&state).await.unwrap(), ["A"]);
+
+        let names = ["A".to_owned(), "B".to_owned(), "Gone".to_owned()];
+        let report = set_installed(&state, &names, true).await.unwrap();
+        assert_eq!(report.changed, ["B"]);
+        assert_eq!(report.already, ["A"]);
+        assert_eq!(report.installed, ["A", "B"]);
+
+        // Nodes keep the installed presets and the textures they use.
+        let (presets, textures) = for_nodes(&state).await.unwrap();
+        let mut presets: Vec<String> = presets.into_iter().map(|k| k.name).collect();
+        presets.sort();
+        assert_eq!(presets, ["A", "B"]);
+        assert_eq!(textures.len(), 1);
+        assert_eq!(textures[0].name, "rock");
+
+        // A rotation naming one not installed installs it.
+        install_styles(&state, &[format!("{ADDED}C"), "bars".into()])
+            .await
+            .unwrap();
+        assert_eq!(installed(&state).await.unwrap(), ["A", "B", "C"]);
+
+        // Taken off: out of the house's rotation too.
+        let report = set_installed(&state, &["A".to_owned()], false)
+            .await
+            .unwrap();
+        assert_eq!(report.changed, ["A"]);
+        let house = crate::visuals::house(&state).await.unwrap();
+        assert!(!house.styles.contains(&format!("{ADDED}A")));
+        assert!(!house.styles.is_empty());
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

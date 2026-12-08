@@ -98,10 +98,17 @@ and on the **Visualizer** page.
 - **MilkDrop versions of DJINN's styles:** Bars, Ring, Mirror, Wave, Scope,
   Circle, Particles, Warp, Tunnel, Plasma, Kaleidoscope, Nebula and Stars
   redrawn as presets, with trails and glow. They come with DJINN.
-- **Added MilkDrop presets:** these are in Admin > Visualizers > MilkDrop Library, a tab of its own. **Add presets...** takes `.milk` files, or a zip
-  of a whole pack. You can also copy `.milk` files into the `milkdrop` folder
-  beside DJINN's database. A zip of only pictures (a texture pack) holds no
-  presets, and DJINN says so.
+- **The MilkDrop library:** presets you add are in Admin > Visualizers >
+  MilkDrop Library, a tab of its own. **Add presets...** takes `.milk` files,
+  pictures, or a zip of a whole pack. You can also copy `.milk` files into the
+  `milkdrop` folder beside DJINN's database.
+- **Textures:** some presets draw with pictures of their own (textures), which
+  packs ship as pictures beside the presets or as a texture pack of their own.
+  Pictures in a zip, or added on their own, are kept as textures (scaled down
+  to at most 1024 pixels across), and the library says how many there are,
+  with **Remove all textures**. A preset's details list the textures it draws
+  with and any there are none of; those draw MilkDrop's clouds instead until
+  the pictures are added.
 - **Groups:** a pack becomes a group named after its zip, and its folders
   become groups inside it, up to three deep (copied by hand, folders inside
   the `milkdrop` folder are groups too). The groups are a tree on the left:
@@ -111,15 +118,25 @@ and on the **Visualizer** page.
   `/` puts it inside another group), and **Remove group** takes it and every
   preset in it off this DJINN. Type a group's name under the search box to
   move all the presets listed into it.
-- **Previewing and choosing:** click a preset in the list and it plays on the
-  right, with **Add to the rotation** (or **Take out of the rotation**), how
-  strongly it reacts, a move to another group and **Remove this preset**.
-  With the list selected, the up and down arrow keys step through it with
-  the preview following, and Enter adds the preset to the rotation or takes
-  it out. **Find a preset** narrows the list by name and group; **Put these
-  in the rotation** and **Take these out** do every preset listed at once, so
-  a whole group goes in with one click. Moving a preset leaves it in the
-  rotation.
+- **Previewing and installing:** click a preset in the list and it plays on
+  the right, with **Install**, how strongly it reacts, a move to another group
+  and **Remove this preset**. Installing puts the preset on the Visualizers
+  tab, under **Installed MilkDrop presets**, ready to tick into the rotation;
+  installed presets carry an **Installed** mark in the list, and installing
+  one again just says it's already installed and ready to use. With the list
+  selected, the up and down arrow keys step through it with the preview
+  following, and Enter installs the preset. **Find a preset** narrows the list
+  by name and group, and **Install these** installs every preset listed, so a
+  whole group goes in with one click.
+- **Installed presets:** on the Visualizers tab, each installed preset has a
+  tile like DJINN's own styles: tick **In the rotation**, or open it for its
+  settings and **Remove from installed**, which takes it out of the rotation
+  and leaves it in the library to install again. Removing a preset from the
+  library uninstalls it too.
+- **On nodes:** each node keeps a copy of every installed preset and the
+  textures they draw with, fetched from the main DJINN in the background, so
+  its screen draws them even while the main DJINN is away. A preset taken off
+  the installed list is deleted from the nodes too.
 - **Thumbnails:** the first time a preset's row is on screen, the browser
   draws its thumbnail (the rows in view first) and DJINN keeps it, so a big
   pack is only drawn once. A shimmer shows one being drawn, and a preset that

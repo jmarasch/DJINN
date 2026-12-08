@@ -18,11 +18,16 @@ export interface Moment {
   levels: Levels
 }
 
+/** A preset's textures (JPEG or PNG files), by sampler name. */
+export type Textures = Record<string, Blob>
+
 /** Screen to frame. */
 export type ToMilk =
   /** Show a preset: one of DJINN's own by `id`, or an added one's `text`
-   * (a `.milk` file). `blend` is seconds of crossfade from the last one. */
-  | { milk: 'preset'; id: string; text?: string; blend: number }
+   * (a `.milk` file). `blend` is seconds of crossfade from the last one.
+   * `textures` are the pictures it draws with, by the sampler name its
+   * shaders use. */
+  | { milk: 'preset'; id: string; text?: string; blend: number; textures?: Textures }
   /** What's heard now: 1024 samples left then 1024 right, 0 to 255 (128 is
    * silence), or null for silence, and DJINN's own `levels` of it. `gain`
    * scales it, for the look's intensity. */
@@ -30,7 +35,15 @@ export type ToMilk =
   /** A small picture of a preset (in a frame opened with `?thumbs`): drawn
    * frame by frame from `frames` (sound as above, a thirtieth of a second
    * each) and answered with `thumb`. */
-  | { milk: 'thumb'; id: string; text?: string; frames: Moment[]; width: number; height: number }
+  | {
+      milk: 'thumb'
+      id: string
+      text?: string
+      textures?: Textures
+      frames: Moment[]
+      width: number
+      height: number
+    }
 
 /** Frame to screen. */
 export type FromMilk =

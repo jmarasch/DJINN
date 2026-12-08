@@ -2163,7 +2163,6 @@
   "sub.max": "Größte Datei (MB)",
   "vp.title": "Visualisierungen",
   "vp.intro": "Was der Bildschirm eines Knotens zeichnet, während er die Visualisierung zeigt (Verwaltung > Knoten, unter Lautsprecher und Bildschirm). Jeder Knoten misst seinen eigenen Lautsprecher und zeichnet im Takt. Das gilt für jeden Knoten, außer einer hat eigene.",
-  "vp.milk_intro": "Die zu diesem DJINN hinzugefügten MilkDrop-Presets: nach Gruppen durchsehen, in der Vorschau ansehen und auswählen, welche in die Rotation kommen.",
   "vp.failed": "Visualisierungen konnten nicht geladen werden.",
   "visual.about_bars": "Ein Balken für jeden Teil des Klangs, Bass links.",
   "visual.about_ring": "Die Balken um einen Kreis, der bei jedem Schlag zuckt.",
@@ -2201,12 +2200,46 @@
   "ve.shuffle": "In zufälliger Reihenfolge",
   "ve.blend": "Presets blenden über {n} Sekunden ineinander über",
   "ve.blend_cut": "Presets wechseln sofort, ohne Überblendung",
+  "vp.milk_intro": "Alle zu diesem DJINN hinzugefügten MilkDrop-Presets und die Texturen, mit denen sie zeichnen: nach Gruppen durchsehen, in der Vorschau ansehen und die gewünschten installieren. Installierte Presets erscheinen im Tab Visualisierungen, wo die Rotation gewählt wird.",
+  "ve.milk_add_note": "Füge .milk-Dateien, Bilder, mit denen Presets zeichnen (Texturen), oder ein Zip mit einem ganzen Paket hinzu: Die Ordner des Pakets werden zu Gruppen, seine Bilder zu Texturen. Sie können auch in den Ordner milkdrop neben der DJINN-Datenbank kopiert werden, für Gruppen in eigene Ordner.",
+  "ve.milk_pick": "Wähle ein Preset, um es hier zu sehen. Ist die Liste ausgewählt, gehen die Pfeiltasten hoch und runter durch sie, und Enter installiert das Preset.",
+  "ve.milk_textures_uploaded": {
+    "one": "{n} Textur hinzugefügt.",
+    "other": "{n} Texturen hinzugefügt."
+  },
+  "ve.milk_installed_now": "{name} ist installiert: Es steht im Tab Visualisierungen bereit für die Rotation.",
+  "ve.milk_already": "{name} ist schon installiert und im Tab Visualisierungen einsatzbereit.",
+  "ve.milk_installed_some": "{n} installiert; {already} waren es schon.",
+  "ve.milk_uninstall_q": "{name} von den installierten Presets nehmen? Es verlässt die Rotation und bleibt in der MilkDrop-Bibliothek, um es wieder zu installieren.",
+  "ve.milk_textures_remove_q": {
+    "one": "Die Textur entfernen? Presets, die sie nutzen, zeichnen stattdessen Wolken.",
+    "other": "Alle {n} Texturen entfernen? Presets, die sie nutzen, zeichnen stattdessen Wolken."
+  },
+  "ve.milk_installed": "Installierte MilkDrop-Presets ({n})",
+  "ve.milk_installed_node": "Die auf dem Haupt-DJINN installierten Presets. Dieser Knoten behält Kopien, damit sie auch gezeichnet werden, wenn das Haupt-DJINN nicht erreichbar ist.",
+  "ve.milk_installed_intro": "Aus dem Tab MilkDrop-Bibliothek installierte Presets. Hake die an, die in die Rotation sollen; Knoten behalten Kopien aller installierten Presets.",
+  "ve.milk_textures": {
+    "one": "{n} Textur gespeichert, mit der Presets zeichnen.",
+    "other": "{n} Texturen gespeichert, mit denen Presets zeichnen."
+  },
+  "ve.milk_textures_remove": "Alle Texturen entfernen",
+  "ve.milk_install_these": "Diese {n} installieren",
+  "ve.milk_installed_count": {
+    "one": "{n} Preset installiert.",
+    "other": "{n} Presets installiert."
+  },
+  "ve.milk_is_installed": "Installiert",
+  "ve.milk_install": "Installieren",
+  "ve.milk_installed_where": "Im Tab Visualisierungen, bereit für die Rotation.",
+  "ve.milk_install_note": "Installiert erscheint es im Tab Visualisierungen, und Knoten behalten eine Kopie.",
+  "ve.milk_textures_used": "Zeichnet mit den Texturen {names}.",
+  "ve.milk_textures_missing": "Keine Textur für {names}: Stattdessen werden Wolken gezeichnet. Füge die Bilder des Pakets hinzu, um das zu beheben.",
+  "ve.milk_uninstall": "Aus den installierten entfernen",
   "ve.milk_title": "MilkDrop-Fassungen der DJINN-Stile",
   "ve.milk_intro": "DJINNs eigene Stile als MilkDrop-Presets neu gezeichnet: reicher, mit Spuren und Leuchten, auf dem Grafikchip gezeichnet.",
   "ve.milk_own_about": "Einer der DJINN-Stile als MilkDrop-Preset, auf dem Grafikchip gezeichnet. Die Farben sind seine eigenen.",
   "ve.milk_added_about": "Ein zu diesem DJINN hinzugefügtes MilkDrop-Preset, auf dem Grafikchip gezeichnet. Ein Bildschirm, der es nicht zeichnen kann, überspringt es.",
   "ve.milk_added": "Hinzugefügte MilkDrop-Presets ({n})",
-  "ve.milk_add_note": "Füge .milk-Dateien oder ein Zip mit einem ganzen Paket hinzu: Die Ordner des Pakets werden zu Gruppen. Sie können auch in den Ordner milkdrop neben der DJINN-Datenbank kopiert werden, für Gruppen in eigene Ordner.",
   "ve.milk_upload": "Presets hinzufügen...",
   "ve.milk_uploading": "{name} wird hinzugefügt...",
   "ve.milk_uploaded": {
@@ -2219,12 +2252,6 @@
   },
   "ve.milk_list_failed": "Die hinzugefügten Presets konnten nicht aufgelistet werden.",
   "ve.milk_filter": "Preset suchen",
-  "ve.milk_all_in": "Diese {n} in die Rotation",
-  "ve.milk_all_out": "Diese herausnehmen",
-  "ve.milk_in_rotation": {
-    "one": "{n} MilkDrop-Preset ist in der Rotation.",
-    "other": "{n} MilkDrop-Presets sind in der Rotation."
-  },
   "ve.milk_more": "Mehr zeigen (noch {n})",
   "ve.milk_remove": "Dieses Preset entfernen",
   "ve.milk_remove_q": "Das Preset {name} aus diesem DJINN entfernen?",
@@ -2248,9 +2275,6 @@
   "ve.milk_no_group": "In keiner Gruppe.",
   "ve.milk_no_preview": "Keine Vorschau",
   "ve.milk_groups": "Gruppen",
-  "ve.milk_pick": "Wähle ein Preset, um es hier zu sehen. Ist die Liste ausgewählt, gehen die Pfeiltasten hoch und runter durch sie, und Enter nimmt ein Preset in die Rotation auf oder heraus.",
-  "ve.milk_add_rotation": "In die Rotation aufnehmen",
-  "ve.milk_take_out": "Aus der Rotation nehmen",
   "up.can_sign_in_again": "{name} kann sich wieder anmelden",
   "up.can_sign_in_now": "{name} kann sich jetzt anmelden",
   "up.deny_q": "{name} ablehnen? Das Konto wird gelöscht.",

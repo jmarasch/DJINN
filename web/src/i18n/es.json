@@ -2163,7 +2163,6 @@
   "sub.max": "Archivo más grande (MB)",
   "vp.title": "Visualizaciones",
   "vp.intro": "Lo que dibuja la pantalla de un nodo mientras muestra el visualizador (Administración > Nodos, en Altavoz y pantalla). Cada nodo mide su propio altavoz y lo dibuja sincronizado. Estos valen para todos los nodos, salvo que un nodo tenga los suyos.",
-  "vp.milk_intro": "Los presets de MilkDrop añadidos a este DJINN: recórrelos por grupo, míralos y elige cuáles entran en la rotación.",
   "vp.failed": "No se pudieron cargar las visualizaciones.",
   "visual.about_bars": "Una barra por cada parte del sonido, los graves a la izquierda.",
   "visual.about_ring": "Las barras alrededor de un círculo que salta con cada golpe.",
@@ -2201,12 +2200,46 @@
   "ve.shuffle": "En orden aleatorio",
   "ve.blend": "Los presets se funden uno en otro durante {n} segundos",
   "ve.blend_cut": "Los presets cambian de golpe, sin fundido",
+  "vp.milk_intro": "Todos los presets de MilkDrop añadidos a este DJINN y las texturas con las que dibujan: recórrelos por grupo, míralos e instala los que quieras usar. Los presets instalados aparecen en la pestaña Visualizadores, donde se elige la rotación.",
+  "ve.milk_add_note": "Añade archivos .milk, imágenes con las que dibujan los presets (texturas) o un zip con un paquete entero: las carpetas del paquete se convierten en grupos y sus imágenes en texturas. También se pueden copiar en la carpeta milkdrop junto a la base de datos de DJINN, en carpetas propias para los grupos.",
+  "ve.milk_pick": "Elige un preset para verlo aquí. Con la lista seleccionada, las flechas arriba y abajo la recorren y Enter instala el preset.",
+  "ve.milk_textures_uploaded": {
+    "one": "{n} textura añadida.",
+    "other": "{n} texturas añadidas."
+  },
+  "ve.milk_installed_now": "{name} está instalado: aparece en la pestaña Visualizadores, listo para ponerlo en la rotación.",
+  "ve.milk_already": "{name} ya está instalado y listo para usar en la pestaña Visualizadores.",
+  "ve.milk_installed_some": "Instalados {n}; {already} ya lo estaban.",
+  "ve.milk_uninstall_q": "¿Quitar {name} de los presets instalados? Sale de la rotación y sigue en la biblioteca de MilkDrop para instalarlo de nuevo.",
+  "ve.milk_textures_remove_q": {
+    "one": "¿Eliminar la textura? Los presets que la usan dibujan nubes en su lugar.",
+    "other": "¿Eliminar las {n} texturas? Los presets que las usan dibujan nubes en su lugar."
+  },
+  "ve.milk_installed": "Presets de MilkDrop instalados ({n})",
+  "ve.milk_installed_node": "Los presets instalados en el DJINN principal. Este nodo guarda copias, así que se dibujan aunque el DJINN principal no esté.",
+  "ve.milk_installed_intro": "Presets instalados desde la pestaña Biblioteca MilkDrop. Marca los que van en la rotación; los nodos guardan copias de todos los presets instalados.",
+  "ve.milk_textures": {
+    "one": "{n} textura guardada para que dibujen los presets.",
+    "other": "{n} texturas guardadas para que dibujen los presets."
+  },
+  "ve.milk_textures_remove": "Eliminar todas las texturas",
+  "ve.milk_install_these": "Instalar estos {n}",
+  "ve.milk_installed_count": {
+    "one": "{n} preset instalado.",
+    "other": "{n} presets instalados."
+  },
+  "ve.milk_is_installed": "Instalado",
+  "ve.milk_install": "Instalar",
+  "ve.milk_installed_where": "En la pestaña Visualizadores, listo para ponerlo en la rotación.",
+  "ve.milk_install_note": "Al instalarlo aparece en la pestaña Visualizadores, y los nodos guardan una copia.",
+  "ve.milk_textures_used": "Dibuja con las texturas {names}.",
+  "ve.milk_textures_missing": "No hay textura para {names}: se dibujan nubes en su lugar. Añade las imágenes del paquete para arreglarlo.",
+  "ve.milk_uninstall": "Quitar de instalados",
   "ve.milk_title": "Versiones MilkDrop de los estilos de DJINN",
   "ve.milk_intro": "Los estilos propios de DJINN redibujados como presets de MilkDrop: más ricos, con estelas y brillo, dibujados en el chip gráfico.",
   "ve.milk_own_about": "Uno de los estilos de DJINN como preset de MilkDrop, dibujado en el chip gráfico. Sus colores son los suyos.",
   "ve.milk_added_about": "Un preset de MilkDrop añadido a este DJINN, dibujado en el chip gráfico. Una pantalla que no puede dibujarlo lo salta.",
   "ve.milk_added": "Presets de MilkDrop añadidos ({n})",
-  "ve.milk_add_note": "Añade archivos .milk o un zip con un paquete entero: las carpetas del paquete se convierten en grupos. También se pueden copiar en la carpeta milkdrop junto a la base de datos de DJINN, en carpetas propias para los grupos.",
   "ve.milk_upload": "Añadir presets...",
   "ve.milk_uploading": "Añadiendo {name}...",
   "ve.milk_uploaded": {
@@ -2219,12 +2252,6 @@
   },
   "ve.milk_list_failed": "No se pudieron listar los presets añadidos.",
   "ve.milk_filter": "Buscar un preset",
-  "ve.milk_all_in": "Poner estos {n} en la rotación",
-  "ve.milk_all_out": "Quitar estos",
-  "ve.milk_in_rotation": {
-    "one": "{n} preset de MilkDrop está en la rotación.",
-    "other": "{n} presets de MilkDrop están en la rotación."
-  },
   "ve.milk_more": "Mostrar más (quedan {n})",
   "ve.milk_remove": "Quitar este preset",
   "ve.milk_remove_q": "¿Quitar el preset {name} de este DJINN?",
@@ -2248,9 +2275,6 @@
   "ve.milk_no_group": "Sin grupo.",
   "ve.milk_no_preview": "Sin vista previa",
   "ve.milk_groups": "Grupos",
-  "ve.milk_pick": "Elige un preset para verlo aquí. Con la lista seleccionada, las flechas arriba y abajo la recorren y Enter añade el preset a la rotación o lo quita.",
-  "ve.milk_add_rotation": "Añadir a la rotación",
-  "ve.milk_take_out": "Quitar de la rotación",
   "up.can_sign_in_again": "{name} puede volver a iniciar sesión",
   "up.can_sign_in_now": "{name} ya puede iniciar sesión",
   "up.deny_q": "¿Rechazar a {name}? Su cuenta se elimina.",

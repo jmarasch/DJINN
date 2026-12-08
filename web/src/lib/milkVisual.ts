@@ -2,7 +2,7 @@
 // presets sealed off from everything): tells it which preset to show and
 // passes it the sound. See `src/milkdrop/protocol.ts`.
 
-import type { FromMilk, Levels, Moment, ToMilk } from '../milkdrop/protocol'
+import type { FromMilk, Levels, Moment, Textures, ToMilk } from '../milkdrop/protocol'
 import type { SoundFrame } from './nodeVisual'
 
 /** DJINN's own presets, by name (the files are bundled in the frame). */
@@ -27,7 +27,7 @@ export function decodePcm(p: string): Uint8Array {
 
 export class MilkVisual {
   private ready = false
-  private wanted: { id: string; text?: string } | null = null
+  private wanted: { id: string; text?: string; textures?: Textures } | null = null
   /** Called when the frame can't show a preset. */
   onFailed: (id: string, error: string) => void = () => {}
   private listener = (e: MessageEvent<FromMilk>) => {
@@ -51,11 +51,12 @@ export class MilkVisual {
     this.frame.contentWindow?.postMessage(message, '*')
   }
 
-  /** Shows a preset: DJINN's own by name, or an added one by its text,
-   * fading from the last one over `blend` seconds. */
-  show(id: string, text?: string, blend = DEFAULT_BLEND) {
-    this.wanted = { id, text }
-    if (this.ready) this.send({ milk: 'preset', id, text, blend })
+  /** Shows a preset: DJINN's own by name, or an added one by its text
+   * (with the textures it draws with), fading from the last one over
+   * `blend` seconds. */
+  show(id: string, text?: string, blend = DEFAULT_BLEND, textures?: Textures) {
+    this.wanted = { id, text, textures }
+    if (this.ready) this.send({ milk: 'preset', id, text, blend, textures })
   }
 
   /** What's heard now (null for silence), scaled by the look's intensity,
@@ -96,9 +97,124 @@ export function presetText(base: string, name: string): Promise<string> {
   return text
 }
 
+/** Samplers every preset has (`milkdrop.rs` `BUILT_IN_SAMPLERS`); any
+ * other a preset's shaders read is a texture. */
+const BUILT_IN_SAMPLERS = new Set([
+  'main',
+  'fw_main',
+  'fc_main',
+  'pw_main',
+  'pc_main',
+  'blur1',
+  'blur2',
+  'blur3',
+  'noise_lq',
+  'noise_lq_lite',
+  'noise_mq',
+  'noise_hq',
+  'pw_noise_lq',
+  'noisevol_lq',
+  'noisevol_hq',
+  'djinn',
+])
+
+/** The textures a preset's shaders read, by sampler name. */
+export function texturesUsed(text: string): string[] {
+  const found = new Set<string>()
+  for (const [, name] of text.matchAll(/sampler_([A-Za-z0-9_]+)/g)) {
+    if (!BUILT_IN_SAMPLERS.has(name.toLowerCase())) found.add(name)
+  }
+  return [...found]
+}
+
+/** Which texture a sampler asks for (`milkdrop.rs` `wants`): one by name,
+ * or any (`rand00`), or any whose name starts so (`rand02_smalltiled`). A
+ * `fw_` or similar in front only says how it's filtered. */
+export function textureWanted(sampler: string): { name: string } | { startsWith: string } {
+  const plain = sampler.toLowerCase().replace(/^(fw|fc|pw|pc)_/, '')
+  const random = /^rand\d\d(?:_(.+))?$/.exec(plain)
+  return random ? { startsWith: random[1] ?? '' } : { name: plain }
+}
+
+const textureLists = new Map<string, Promise<string[]>>()
+const textureFiles = new Map<string, Promise<Blob | null>>()
+
+/** Forgets the textures fetched, after textures are added or removed. */
+export function forgetTextures() {
+  textureLists.clear()
+  textureFiles.clear()
+}
+
+/** The textures there are at `base` (`<preset base>-textures`). */
+function textureNames(base: string): Promise<string[]> {
+  let list = textureLists.get(base)
+  if (!list) {
+    list = fetch(base)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((found: { name: string }[]) => found.map((t) => t.name))
+      .catch(() => [])
+    textureLists.set(base, list)
+  }
+  return list
+}
+
+function textureFile(base: string, name: string): Promise<Blob | null> {
+  const key = `${base}/${name}`
+  let file = textureFiles.get(key)
+  if (!file) {
+    file = fetch(`${base}/${encodeURIComponent(name)}`)
+      .then((res) => (res.ok ? res.blob() : null))
+      .catch(() => null)
+    textureFiles.set(key, file)
+  }
+  return file
+}
+
+/** The textures a preset draws with, from the textures at `presetBase` plus
+ * `-textures`, by sampler name; ones there are none of are left out (the
+ * frame draws clouds instead, as Butterchurn does). Random ones are picked
+ * afresh each time. */
+export async function texturesFor(presetBase: string, text: string): Promise<Textures> {
+  const samplers = texturesUsed(text)
+  if (!samplers.length) return {}
+  const base = `${presetBase}-textures`
+  const names = await textureNames(base)
+  const out: Textures = {}
+  await Promise.all(
+    samplers.map(async (sampler) => {
+      const wanted = textureWanted(sampler)
+      let name: string | undefined
+      if ('name' in wanted) name = names.find((n) => n.toLowerCase() === wanted.name)
+      else {
+        const some = names.filter((n) => n.toLowerCase().startsWith(wanted.startsWith))
+        name = some[Math.floor(Math.random() * some.length)]
+      }
+      if (name === undefined) return
+      const file = await textureFile(base, name)
+      if (file) out[sampler] = file
+    }),
+  )
+  return out
+}
+
+/** The textures a preset uses that there are none of. */
+export async function texturesMissing(presetBase: string, text: string): Promise<string[]> {
+  const names = (await textureNames(`${presetBase}-textures`)).map((n) => n.toLowerCase())
+  return texturesUsed(text).filter((sampler) => {
+    const wanted = textureWanted(sampler)
+    return 'name' in wanted ? !names.includes(wanted.name) : !names.some((n) => n.startsWith(wanted.startsWith))
+  })
+}
+
 /** A thumbnail asked for: resolved with its picture, '' when the preset
  * won't draw, or null when it was called off. */
-type Job = { id: string; text: string | undefined; frames: Moment[]; resolve: (url: string | null) => void }
+type Job = {
+  id: string
+  text: string | undefined
+  textures: Textures | undefined
+  frames: Moment[]
+  resolve: (url: string | null) => void
+}
 
 /** How long one thumbnail may take before the next is started. */
 const THUMB_TIMEOUT_MS = 20_000
@@ -152,16 +268,24 @@ class MilkThumbs {
     this.current = job
     // A frame that never answers isn't taken for a preset that won't draw.
     this.timer = window.setTimeout(() => this.done(job.id, null), THUMB_TIMEOUT_MS)
-    const message: ToMilk = { milk: 'thumb', id: job.id, text: job.text, frames: job.frames, width: 320, height: 180 }
+    const message: ToMilk = {
+      milk: 'thumb',
+      id: job.id,
+      text: job.text,
+      textures: job.textures,
+      frames: job.frames,
+      width: 320,
+      height: 180,
+    }
     this.frame?.contentWindow?.postMessage(message, '*')
   }
 
   /** A picture of the preset after `frames` of sound: '' if it won't draw,
    * null if `cancel` called it off first. */
-  make(id: string, text: string | undefined, frames: Moment[]): Promise<string | null> {
+  make(id: string, text: string | undefined, frames: Moment[], textures?: Textures): Promise<string | null> {
     this.cancel(id)
     return new Promise((resolve) => {
-      this.queue.push({ id, text, frames, resolve })
+      this.queue.push({ id, text, textures, frames, resolve })
       void this.next()
     })
   }

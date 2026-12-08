@@ -169,6 +169,8 @@ async fn put_visuals(
     Json(visuals): Json<Visuals>,
 ) -> ApiResult<Json<Visuals>> {
     visuals.check()?;
+    // A rotation can only hold installed presets: ones it names are.
+    crate::milkdrop::install_styles(&state, &visuals.styles).await?;
     state
         .store
         .set_setting(VISUALS, &serde_json::to_string(&visuals)?)

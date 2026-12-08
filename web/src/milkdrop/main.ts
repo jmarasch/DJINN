@@ -3,7 +3,7 @@
 // bundled here; added ones arrive as text and are converted on the spot.
 import butterchurnModule from 'butterchurn'
 import converterModule from 'milkdrop-preset-converter'
-import type { FromMilk, Levels, ToMilk } from './protocol'
+import type { FromMilk, Levels, Textures, ToMilk } from './protocol'
 import { bracketPreset, fixConverted } from './bracket'
 import { Smoother } from '../lib/nodeVisual'
 
@@ -49,7 +49,45 @@ const visualizer = THUMBS
  * beat came (green) in each of the last 128 moments, newest first. They move as DJINN's own styles see them (`Smoother`). */
 interface Renderer {
   gl: WebGL2RenderingContext
-  image: { samplers: Record<string, WebGLTexture | null> }
+  image: {
+    samplers: Record<string, WebGLTexture | null>
+    bindTexture(texture: WebGLTexture | null, data: TexImageSource, width: number, height: number): void
+  }
+}
+
+const rendererOf = (drawer: unknown) => (drawer as { renderer: Renderer }).renderer
+
+/** Each drawer's textures, by sampler name, kept and drawn over again. */
+const madeTextures = new WeakMap<object, Map<string, WebGLTexture | null>>()
+
+/** Hands a drawer the pictures a preset draws with: each sampler its shaders
+ * read gets its texture (one with none keeps Butterchurn's clouds). */
+async function useTextures(drawer: object, textures: Textures | undefined) {
+  if (!textures) return
+  const image = rendererOf(drawer).image
+  let made = madeTextures.get(drawer)
+  if (!made) {
+    made = new Map()
+    madeTextures.set(drawer, made)
+  }
+  for (const [sampler, file] of Object.entries(textures)) {
+    try {
+      const picture = await createImageBitmap(file)
+      let texture = made.get(sampler)
+      if (!texture) {
+        texture = image.samplers[sampler] ?? null
+        // Never a built-in one.
+        if (texture) continue
+        texture = rendererOf(drawer).gl.createTexture()
+        made.set(sampler, texture)
+      }
+      image.bindTexture(texture, picture, picture.width, picture.height)
+      image.samplers[sampler] = texture
+      picture.close()
+    } catch (e) {
+      console.warn(`The texture ${sampler} won't load:`, e)
+    }
+  }
 }
 
 const LEVELS_WIDE = 128
@@ -74,7 +112,7 @@ class DjinnLevels {
   constructor(drawer: unknown) {
     // Butterchurn's own drawer: its graphics context and the textures it
     // hands shaders by sampler name.
-    const renderer = (drawer as { renderer: Renderer }).renderer
+    const renderer = rendererOf(drawer)
     const gl = renderer.gl
     this.gl = gl
     this.texture = gl.createTexture()
@@ -183,11 +221,13 @@ const failed = (id: string, e: unknown) =>
     error: e instanceof Error ? e.message : String(e),
   })
 
-async function show(id: string, text: string | undefined, blend: number) {
+async function show(id: string, text: string | undefined, blend: number, textures?: Textures) {
   if (!visualizer) return
   wanted = id
   try {
     const preset = await convert(id, text)
+    if (wanted !== id) return
+    await useTextures(visualizer, textures)
     if (wanted !== id) return
     visualizer.loadPreset(preset, blend)
     say({ milk: 'shown', id })
@@ -221,6 +261,7 @@ function thumb(m: Extract<ToMilk, { milk: 'thumb' }>) {
         pixelRatio: 1,
         textureRatio: 1,
       })
+      await useTextures(drawer, m.textures)
       drawer.loadPreset(preset, 0)
       const own = new DjinnLevels(drawer)
       for (const [i, moment] of m.frames.entries()) {
@@ -248,7 +289,7 @@ function thumb(m: Extract<ToMilk, { milk: 'thumb' }>) {
 window.addEventListener('message', (e: MessageEvent<ToMilk>) => {
   if (e.source !== window.parent) return
   const m = e.data
-  if (m?.milk === 'preset') void show(m.id, m.text, m.blend)
+  if (m?.milk === 'preset') void show(m.id, m.text, m.blend, m.textures)
   else if (m?.milk === 'sound') {
     hear(m.pcm, m.gain)
     heard = m.levels ?? null

@@ -5,7 +5,8 @@
 import { GlVisual } from './nodeGlVisual'
 import { isGlStyle, ShapeVisual, Smoother, type ShapeStyle, type SoundFrame, type VisualStyle } from './nodeVisual'
 import { t } from './i18n.svelte'
-import { milkId, milkThumbs, OWN_PRESETS } from './milkVisual'
+import { ADDED, milkId, milkThumbs, OWN_PRESETS } from './milkVisual'
+import type { Textures } from '../milkdrop/protocol'
 
 export interface Look {
   /** How strongly it reacts, 0.25 to 3. */
@@ -193,6 +194,12 @@ export class Preview {
 
 const thumbs = new Map<string, Promise<string | null>>()
 
+/** Forgets the added presets' thumbnails drawn on this page (after their
+ * textures changed). */
+export function forgetAddedThumbnails() {
+  for (const key of [...thumbs.keys()]) if (key.startsWith(ADDED)) thumbs.delete(key)
+}
+
 /** Calls off an added preset's thumbnail that hasn't started drawing. */
 export function cancelThumbnail(style: VisualStyle) {
   milkThumbs.cancel(milkId(style))
@@ -211,13 +218,13 @@ function textKey(text: string): string {
 /** A small picture of a style, a few seconds into the made-up song. A
  * MilkDrop preset is drawn in its sealed frame (`text` for an added one):
  * '' if it won't draw, null if `cancelThumbnail` called it off. */
-export function thumbnail(style: VisualStyle, text?: string): Promise<string | null> {
+export function thumbnail(style: VisualStyle, text?: string, textures?: Textures): Promise<string | null> {
   // An added preset replaced by another of its name draws anew.
   const key = text === undefined ? style : `${style}\n${textKey(text)}`
   let made: Promise<string | null> | undefined = thumbs.get(key)
   if (!made && style.startsWith('milk:')) {
     const frames = Array.from({ length: 120 }, (_, i) => ({ pcm: fakePcm(i / 30), levels: fakeSound(i / 30) }))
-    const asked = milkThumbs.make(milkId(style), text, frames)
+    const asked = milkThumbs.make(milkId(style), text, frames, textures)
     made = asked
     thumbs.set(key, asked)
     // One called off is asked for again next time.

@@ -232,7 +232,13 @@ pub struct Node {
     test_builds: bool,
     /// When wrong owner codes were typed lately.
     code_misses: Arc<Mutex<VecDeque<std::time::Instant>>>,
+    /// The MilkDrop presets and textures Main says to keep copies of (None
+    /// until a Main that says so answers).
+    milk_wanted: Arc<Mutex<Option<MilkWanted>>>,
 }
+
+/// Presets, then textures, by name and version.
+type MilkWanted = (Vec<crate::milkdrop::Kept>, Vec<crate::milkdrop::Kept>);
 
 /// After a failed update, how long before trying again.
 const UPDATE_RETRY: Duration = Duration::from_secs(10 * 60);
@@ -375,6 +381,7 @@ impl Node {
             )?),
             test_builds: false,
             code_misses: Arc::default(),
+            milk_wanted: Arc::default(),
         })
     }
 
@@ -777,6 +784,15 @@ impl Node {
             s.visuals = serde_json::from_value(answer["visuals"].clone()).ok();
             s.rooms = serde_json::from_value(answer["rooms"].clone()).unwrap_or_default();
         });
+        if answer.get("milkdrop").is_some() {
+            let wanted = (
+                serde_json::from_value(answer["milkdrop"].clone()).unwrap_or_default(),
+                serde_json::from_value(answer["milkdrop_textures"].clone()).unwrap_or_default(),
+            );
+            if let Ok(mut milk) = self.milk_wanted.lock() {
+                *milk = Some(wanted);
+            }
+        }
         if let Ok(mut page) = MAIN_PAGE.lock() {
             *page = self
                 .status()
@@ -1198,6 +1214,40 @@ impl Node {
                 self.update(|s| s.cached = count);
             }
             tokio::time::sleep(Duration::from_secs(10)).await;
+        }
+    }
+
+    /// Where copies of Main's installed MilkDrop presets and their textures
+    /// are kept (inside the cache, so a kicked node loses them too).
+    fn milk_dir(&self) -> PathBuf {
+        self.cache_dir.join("milkdrop")
+    }
+
+    /// Keeps copies of the MilkDrop presets installed on Main and the
+    /// textures they use, so the screen draws them without asking Main
+    /// (and while Main is away).
+    async fn run_milkdrop(self) {
+        loop {
+            let wanted = self.milk_wanted.lock().ok().and_then(|w| w.clone());
+            if let Some((presets, textures)) = wanted {
+                if let Some((main, client, auth)) = self.main_client(Duration::from_secs(60)).await
+                {
+                    let dir = self.milk_dir();
+                    let fetch = |path: String| {
+                        let request = client
+                            .get(format!("{main}{path}"))
+                            .header("authorization", auth.clone());
+                        async move {
+                            let answer = request.send().await?.error_for_status()?;
+                            anyhow::Ok(answer.bytes().await?.to_vec())
+                        }
+                    };
+                    if let Err(e) = keep_milkdrop(&dir, &presets, &textures, fetch).await {
+                        tracing::debug!(error = %format!("{e:#}"), "couldn't copy MilkDrop presets");
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(15)).await;
         }
     }
 
@@ -1919,6 +1969,8 @@ pub fn router(node: Node) -> Router {
         .route("/api/node/levels", get(levels))
         .route("/api/node/milkdrop", get(milkdrop_list))
         .route("/api/node/milkdrop/{name}", get(milkdrop_text))
+        .route("/api/node/milkdrop-textures", get(milkdrop_textures))
+        .route("/api/node/milkdrop-textures/{name}", get(milkdrop_texture))
         // The AI lyrics helper's worker, passed on to Main.
         .route("/api/ai-work/next", post(crate::node_ai::next))
         .route("/api/ai-work/song/{id}", get(crate::node_ai::song))
@@ -1984,9 +2036,60 @@ async fn levels(
     crate::node_audio::levels_events(node.levels, query.full)
 }
 
-/// The MilkDrop presets added on Main, for the screen settings here.
+/// The MilkDrop presets installed on Main, for the screen settings here
+/// (the copies kept here while Main is away).
 async fn milkdrop_list(State(node): State<Node>) -> axum::response::Response {
-    from_main(&node, "/api/nodes/milkdrop".to_owned()).await
+    let answer = from_main(&node, "/api/nodes/milkdrop".to_owned()).await;
+    if answer.status().is_success() {
+        return answer;
+    }
+    let kept = read_kept(&node.milk_dir());
+    let list: Vec<serde_json::Value> = kept
+        .presets
+        .keys()
+        .map(|name| serde_json::json!({ "name": name, "group": "", "bytes": 0, "installed": true }))
+        .collect();
+    axum::Json(list).into_response()
+}
+
+/// The textures kept here (Main's, until the first copies are made).
+async fn milkdrop_textures(State(node): State<Node>) -> axum::response::Response {
+    let kept = read_kept(&node.milk_dir());
+    if kept.textures.is_empty() {
+        return from_main(&node, "/api/nodes/milkdrop-textures".to_owned()).await;
+    }
+    let list: Vec<serde_json::Value> = kept
+        .textures
+        .iter()
+        .map(|(name, version)| serde_json::json!({ "name": name, "bytes": 0, "version": version }))
+        .collect();
+    axum::Json(list).into_response()
+}
+
+/// A texture: the copy kept here, else Main's.
+async fn milkdrop_texture(
+    State(node): State<Node>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> axum::response::Response {
+    if !crate::milkdrop::name_ok(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let dir = node.milk_dir().join("textures");
+    if let Some((bytes, kind)) = kept_texture(&dir, &name) {
+        return (
+            [
+                (axum::http::header::CONTENT_TYPE, kind),
+                (axum::http::header::CACHE_CONTROL, "no-cache"),
+            ],
+            bytes,
+        )
+            .into_response();
+    }
+    from_main(
+        &node,
+        format!("/api/nodes/milkdrop-textures/{}", url_part(&name)),
+    )
+    .await
 }
 
 /// An added MilkDrop preset's text from Main, for this node's screen.
@@ -1997,16 +2100,165 @@ async fn milkdrop_text(
     if !crate::milkdrop::name_ok(&name) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let name: String = name
-        .bytes()
+    let copy = node.milk_dir().join("presets").join(format!("{name}.milk"));
+    if let Ok(bytes) = std::fs::read(&copy) {
+        return (
+            [
+                (
+                    axum::http::header::CONTENT_TYPE,
+                    "text/plain; charset=utf-8",
+                ),
+                (axum::http::header::CACHE_CONTROL, "no-cache"),
+            ],
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
+            .into_response();
+    }
+    from_main(&node, format!("/api/nodes/milkdrop/{}", url_part(&name))).await
+}
+
+/// A name as one part of an address.
+fn url_part(name: &str) -> String {
+    name.bytes()
         .map(|b| match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 (b as char).to_string()
             }
             _ => format!("%{b:02X}"),
         })
-        .collect();
-    from_main(&node, format!("/api/nodes/milkdrop/{name}")).await
+        .collect()
+}
+
+/// What's kept in the MilkDrop copies' folder: each preset's and texture's
+/// version, as Main gave it.
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+struct KeptMilk {
+    presets: std::collections::BTreeMap<String, String>,
+    textures: std::collections::BTreeMap<String, String>,
+}
+
+const KEPT_MILK: &str = "kept.json";
+/// The biggest copy taken (a texture is at most a few MB).
+const MAX_MILK_COPY: usize = 16 * 1024 * 1024;
+
+fn read_kept(dir: &Path) -> KeptMilk {
+    std::fs::read(dir.join(KEPT_MILK))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_kept(dir: &Path, kept: &KeptMilk) -> std::io::Result<()> {
+    let partial = dir.join(format!("{KEPT_MILK}.part"));
+    std::fs::write(&partial, serde_json::to_vec(kept)?)?;
+    std::fs::rename(partial, dir.join(KEPT_MILK))
+}
+
+/// A kept texture's bytes and type, found by name (any case).
+fn kept_texture(dir: &Path, name: &str) -> Option<(Vec<u8>, &'static str)> {
+    for (ext, kind) in [("png", "image/png"), ("jpg", "image/jpeg")] {
+        let entries = std::fs::read_dir(dir).ok()?;
+        let found = entries.flatten().find(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(|f| f.strip_suffix(&format!(".{ext}")))
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(name))
+        });
+        if let Some(entry) = found {
+            return Some((std::fs::read(entry.path()).ok()?, kind));
+        }
+    }
+    None
+}
+
+/// Brings the copies in line with what Main lists: fetches new and changed
+/// ones with `fetch` (a path on Main to its bytes), and removes the rest.
+async fn keep_milkdrop<F, Fut>(
+    dir: &Path,
+    presets: &[crate::milkdrop::Kept],
+    textures: &[crate::milkdrop::Kept],
+    fetch: F,
+) -> anyhow::Result<()>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<Vec<u8>>>,
+{
+    let preset_dir = dir.join("presets");
+    let texture_dir = dir.join("textures");
+    std::fs::create_dir_all(&preset_dir)?;
+    std::fs::create_dir_all(&texture_dir)?;
+    let mut kept = read_kept(dir);
+    let before = serde_json::to_vec(&kept)?;
+    // Gone from Main's list: removed here.
+    kept.presets.retain(|name, _| {
+        let wanted = presets.iter().any(|p| &p.name == name);
+        if !wanted {
+            let _ = std::fs::remove_file(preset_dir.join(format!("{name}.milk")));
+        }
+        wanted
+    });
+    kept.textures.retain(|name, _| {
+        let wanted = textures.iter().any(|t| &t.name == name);
+        if !wanted {
+            for ext in ["png", "jpg"] {
+                let _ = std::fs::remove_file(texture_dir.join(format!("{name}.{ext}")));
+            }
+        }
+        wanted
+    });
+    for preset in presets {
+        if !crate::milkdrop::name_ok(&preset.name)
+            || kept.presets.get(&preset.name) == Some(&preset.version)
+        {
+            continue;
+        }
+        let bytes = fetch(format!("/api/nodes/milkdrop/{}", url_part(&preset.name))).await?;
+        if bytes.len() > MAX_MILK_COPY {
+            continue;
+        }
+        let partial = preset_dir.join(format!(".{}.part", preset.name));
+        std::fs::write(&partial, &bytes)?;
+        std::fs::rename(&partial, preset_dir.join(format!("{}.milk", preset.name)))?;
+        kept.presets
+            .insert(preset.name.clone(), preset.version.clone());
+        write_kept(dir, &kept)?;
+    }
+    for texture in textures {
+        if !crate::milkdrop::name_ok(&texture.name)
+            || kept.textures.get(&texture.name) == Some(&texture.version)
+        {
+            continue;
+        }
+        let bytes = fetch(format!(
+            "/api/nodes/milkdrop-textures/{}",
+            url_part(&texture.name)
+        ))
+        .await?;
+        if bytes.len() > MAX_MILK_COPY {
+            continue;
+        }
+        let ext = if bytes.starts_with(b"\x89PNG") {
+            "png"
+        } else {
+            "jpg"
+        };
+        for old in ["png", "jpg"] {
+            let _ = std::fs::remove_file(texture_dir.join(format!("{}.{old}", texture.name)));
+        }
+        let partial = texture_dir.join(format!(".{}.part", texture.name));
+        std::fs::write(&partial, &bytes)?;
+        std::fs::rename(
+            &partial,
+            texture_dir.join(format!("{}.{ext}", texture.name)),
+        )?;
+        kept.textures
+            .insert(texture.name.clone(), texture.version.clone());
+        write_kept(dir, &kept)?;
+    }
+    if serde_json::to_vec(&kept)? != before {
+        write_kept(dir, &kept)?;
+    }
+    Ok(())
 }
 
 /// Passes a small read on to Main over the pinned connection.
@@ -2030,7 +2282,7 @@ async fn from_main(node: &Node, path: String) -> axum::response::Response {
         .unwrap_or("text/plain; charset=utf-8")
         .to_owned();
     match answer.bytes().await {
-        Ok(body) if body.len() as u64 <= crate::milkdrop::MAX_PRESET_BYTES * 8 => (
+        Ok(body) if body.len() <= MAX_MILK_COPY => (
             status,
             [
                 (axum::http::header::CONTENT_TYPE, kind),
@@ -2737,6 +2989,7 @@ pub async fn serve(
     tokio::spawn(node.clone().run_clock());
     tokio::spawn(node.clone().run_audio());
     tokio::spawn(node.clone().run_cache());
+    tokio::spawn(node.clone().run_milkdrop());
     tokio::spawn(crate::node_ai::run(node.clone(), node.ai()));
     let (picks, mut picked) = tokio::sync::mpsc::unbounded_channel();
     let _ = ROOM_PICKS.set(picks);
@@ -2807,6 +3060,63 @@ pub fn restart_requested() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn milkdrop_copies_follow_mains_list() {
+        use crate::milkdrop::Kept;
+        let dir = std::env::temp_dir().join(format!("djinn-node-milk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let kept = |name: &str, version: &str| Kept {
+            name: name.into(),
+            version: version.into(),
+        };
+        let asked = std::sync::Mutex::new(Vec::<String>::new());
+        let fetch = |path: String| {
+            asked.lock().unwrap().push(path.clone());
+            async move {
+                if path.contains("textures") {
+                    Ok(b"\x89PNG picture".to_vec())
+                } else {
+                    Ok(format!("preset from {path}").into_bytes())
+                }
+            }
+        };
+        let presets = [kept("Warm Glow", "1"), kept("B", "1")];
+        let textures = [kept("rock", "1")];
+        keep_milkdrop(&dir, &presets, &textures, fetch)
+            .await
+            .unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 3);
+        assert!(asked
+            .lock()
+            .unwrap()
+            .contains(&"/api/nodes/milkdrop/Warm%20Glow".to_owned()));
+        assert!(dir.join("presets/Warm Glow.milk").exists());
+        assert_eq!(
+            kept_texture(&dir.join("textures"), "ROCK").unwrap().1,
+            "image/png"
+        );
+
+        // Nothing new: nothing fetched. One changed and one gone.
+        asked.lock().unwrap().clear();
+        keep_milkdrop(&dir, &presets, &textures, fetch)
+            .await
+            .unwrap();
+        assert!(asked.lock().unwrap().is_empty());
+        keep_milkdrop(&dir, &[kept("B", "2")], &[], fetch)
+            .await
+            .unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["/api/nodes/milkdrop/B"]);
+        assert!(!dir.join("presets/Warm Glow.milk").exists());
+        assert!(kept_texture(&dir.join("textures"), "rock").is_none());
+        let list = read_kept(&dir);
+        assert_eq!(
+            list.presets.into_iter().collect::<Vec<_>>(),
+            [("B".to_owned(), "2".to_owned())]
+        );
+        assert!(list.textures.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn main_page_opens_over_plain_http() {

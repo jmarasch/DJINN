@@ -35,3 +35,41 @@ export async function saveHouseVisuals(next: Visuals) {
     toast(e instanceof Error ? e.message : t('common.save_failed_short'), true)
   }
 }
+
+/** Bumped when the installed MilkDrop presets change, so both tabs list
+ * them again. */
+export const milkInstalls = $state({ changed: 0 })
+
+/** What an install or removal did (`milkdrop.rs` `InstallReport`). */
+export interface InstallReport {
+  changed: string[]
+  already: string[]
+  installed: string[]
+}
+
+/** Installs added presets (offered on the Visualizers tab) or takes them
+ * off; taking off also takes them out of the rotation, so the settings are
+ * fetched again. */
+export async function installMilk(names: string[], install: boolean): Promise<InstallReport | null> {
+  try {
+    const res = await fetch('/api/visuals/milkdrop-installed', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ names, install }),
+    })
+    const data = await res.json().catch(() => null)
+    if (!res.ok) throw new Error(data?.error ?? t('api.failed', { status: res.status }))
+    milkInstalls.changed++
+    if (!install) await reloadHouseVisuals()
+    return data as InstallReport
+  } catch (e) {
+    toast(e instanceof Error ? e.message : String(e), true)
+    return null
+  }
+}
+
+/** Fetches the settings again (after the server changed them). */
+export async function reloadHouseVisuals() {
+  loading = null
+  await loadHouseVisuals()
+}

@@ -114,7 +114,7 @@
       </label>
       {#if visual}
         <p class="small muted">{t('nss.own')}</p>
-        <VisualsEditor value={visual} onchange={(own) => onchange(screen, own)} />
+        <VisualsEditor value={visual} onchange={(own) => onchange(screen, own)} part="styles" />
       {/if}
     {/if}
   {/if}

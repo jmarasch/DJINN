@@ -19,7 +19,7 @@
     type SoundFrame,
     type VisualStyle,
   } from './nodeVisual'
-  import { addedName, decodePcm, DEFAULT_BLEND, levelsOf, milkId, MilkVisual, presetText } from './milkVisual'
+  import { addedName, decodePcm, DEFAULT_BLEND, levelsOf, milkId, MilkVisual, presetText, texturesFor } from './milkVisual'
   import { DEFAULT_VISUALS, lookOf, type Visuals } from './visuals'
 
   let {
@@ -160,8 +160,10 @@
       const blend = untrack(() => settings.blend_secs ?? DEFAULT_BLEND)
       if (added === null) visual.show(milkId(wanted), undefined, blend)
       else
-        presetText(milkdrop, added).then(
-          (text) => style === wanted && visual.show(milkId(wanted), text, blend),
+        presetText(milkdrop, added)
+          .then(async (text) => ({ text, textures: await texturesFor(milkdrop, text) }))
+          .then(
+          ({ text, textures }) => style === wanted && visual.show(milkId(wanted), text, blend, textures),
           (e) => {
             console.warn(e)
             tooMuch = [...tooMuch, wanted]

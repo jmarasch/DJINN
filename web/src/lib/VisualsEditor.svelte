@@ -3,13 +3,26 @@
   // looks: a gallery of thumbnails, and a style's settings with a live
   // preview when one is opened. For the house (Admin > Visualizers) and for
   // a node of its own (its screen settings). MilkDrop presets are listed
-  // apart: DJINN's own, then the ones an admin added (uploaded here on Main;
-  // a node's page lists Main's through the node). Added presets are kept in
-  // groups (a pack and its folders), browsed one group at a time.
+  // apart: DJINN's own, then the added ones installed (a node's page lists
+  // Main's through the node). The MilkDrop library (Admin's second tab) is
+  // every preset added, kept in groups (a pack and its folders) and browsed
+  // one group at a time, from which presets are installed.
   import { t } from './i18n.svelte'
   import { onMount, tick } from 'svelte'
   import { isMilkStyle, type VisualStyle } from './nodeVisual'
-  import { ADDED, addedName, milkId, MilkVisual, presetText } from './milkVisual'
+  import {
+    ADDED,
+    addedName,
+    forgetTextures,
+    milkId,
+    MilkVisual,
+    presetText,
+    texturesFor,
+    texturesMissing,
+    texturesUsed,
+  } from './milkVisual'
+  import { installMilk, milkInstalls, reloadHouseVisuals } from './houseVisuals.svelte'
+  import { toast } from './state.svelte'
   import {
     DEFAULT_LOOK,
     fakePcm,
@@ -19,6 +32,7 @@
     Preview,
     STYLES,
     cancelThumbnail,
+    forgetAddedThumbnails,
     styleInfo,
     thumbnail,
     type Look,
@@ -59,7 +73,13 @@
   /** Added presets shown at a time. */
   const PAGE = 60
   /** Presets an admin added, by name, with the group each is kept in. */
-  let added = $state<{ name: string; group: string; bytes: number; thumb?: number; no_thumb?: boolean }[]>([])
+  let added = $state<
+    { name: string; group: string; bytes: number; thumb?: number; no_thumb?: boolean; installed?: boolean }[]
+  >([])
+  /** The installed ones (a node's page lists only those). */
+  const installed = $derived(added.filter((a) => a.installed))
+  /** Textures kept on Main, for the library. */
+  let textures = $state<{ name: string; bytes: number }[]>([])
   let addedFailed = $state(false)
   let filter = $state('')
   /** The group being looked at: '' for all, `LOOSE` for presets in none. */
@@ -80,12 +100,27 @@
         void thumbnail(style).then((url) => (thumbs[style] = url ?? ''))
       }
     }
-    if (showMilk) void loadAdded()
+    if (showMilk && !onNode) void loadTextures()
   })
+  // Listed again when presets are installed or taken off (on either tab).
+  $effect(() => {
+    void milkInstalls.changed
+    void loadAdded()
+  })
+
+  async function loadTextures() {
+    try {
+      const res = await fetch(`${milkBase}-textures`)
+      if (res.ok) textures = await res.json()
+    } catch {
+      // Shown as none.
+    }
+  }
 
   async function loadAdded() {
     try {
-      const res = await fetch(milkBase)
+      // The styles tab needs only the installed ones.
+      const res = await fetch(showMilk || onNode ? milkBase : `${milkBase}?installed=true`)
       if (!res.ok) throw new Error(String(res.status))
       added = await res.json()
       addedFailed = false
@@ -153,13 +188,12 @@
   }
 
   /** Up and down step through the list with the preview following; Enter
-   * adds to the rotation or takes out. */
+   * installs. */
   async function stepList(e: KeyboardEvent) {
     const at = shownAdded.findIndex((a) => addedStyle(a.name) === open)
     if (e.key === 'Enter' && at >= 0) {
       e.preventDefault()
-      const style = addedStyle(shownAdded[at].name)
-      toggle(style, !value.styles.includes(style))
+      void install([shownAdded[at].name])
       return
     }
     if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return
@@ -197,7 +231,7 @@
     }
     thumbs[style] = ''
     presetText(milkBase, name)
-      .then((text) => (onScreen.has(name) ? thumbnail(style, text) : null))
+      .then(async (text) => (onScreen.has(name) ? thumbnail(style, text, await texturesFor(milkBase, text)) : null))
       .then(
         (url) => {
           if (url === null) {
@@ -260,6 +294,7 @@
     uploadNote = ''
     let count = 0
     let skipped = 0
+    let pictures = 0
     for (const file of Array.from(files)) {
       uploading = file.name
       try {
@@ -269,13 +304,22 @@
         if (!res.ok) throw new Error(data?.error ?? t('api.failed', { status: res.status }))
         count += data.added + data.replaced
         skipped += data.skipped
+        pictures += data.textures ?? 0
       } catch (e) {
         uploadError = `${file.name}: ${e instanceof Error ? e.message : String(e)}`
       }
     }
     uploading = ''
-    uploadNote = t('ve.milk_uploaded', { n: count }) + (skipped ? ` ${t('ve.milk_skipped', { n: skipped })}` : '')
-    // Changed presets draw anew.
+    uploadNote =
+      t('ve.milk_uploaded', { n: count }) +
+      (pictures ? ` ${t('ve.milk_textures_uploaded', { n: pictures })}` : '') +
+      (skipped ? ` ${t('ve.milk_skipped', { n: skipped })}` : '')
+    // Changed presets draw anew, and with new textures.
+    if (pictures) {
+      forgetTextures()
+      forgetAddedThumbnails()
+      await loadTextures()
+    }
     for (const style of Object.keys(thumbs)) if (style.startsWith(ADDED)) delete thumbs[style]
     await loadAdded()
   }
@@ -290,10 +334,64 @@
     }
     open = null
     delete thumbs[style]
-    const styles = value.styles.filter((s) => s !== style)
-    if (styles.length && styles.length !== value.styles.length) save({ styles })
+    // Taken out of the rotation on Main too.
+    await reloadHouseVisuals()
+    milkInstalls.changed++
+  }
+
+  /** Installs presets, saying so when they already were. */
+  async function install(names: string[]) {
+    const report = await installMilk(names, true)
+    if (!report) return
+    if (names.length === 1) {
+      toast(report.changed.length ? t('ve.milk_installed_now', { name: names[0] }) : t('ve.milk_already', { name: names[0] }))
+    } else {
+      toast(t('ve.milk_installed_some', { n: report.changed.length, already: report.already.length }))
+    }
+  }
+
+  /** Takes an added preset off the installed list (and out of the
+   * rotation); it stays in the library. */
+  async function uninstall(style: VisualStyle) {
+    const name = addedName(style)
+    if (name === null || !confirm(t('ve.milk_uninstall_q', { name }))) return
+    if (await installMilk([name], false)) open = null
+  }
+
+  async function removeTextures() {
+    if (!confirm(t('ve.milk_textures_remove_q', { n: textures.length }))) return
+    const res = await fetch(`${milkBase}-textures`, { method: 'DELETE' })
+    if (!res.ok) {
+      uploadError = t('api.failed', { status: res.status })
+      return
+    }
+    forgetTextures()
+    forgetAddedThumbnails()
+    for (const style of Object.keys(thumbs)) if (style.startsWith(ADDED)) delete thumbs[style]
+    await loadTextures()
     await loadAdded()
   }
+
+  /** The open added preset's textures: the ones it draws with, and ones
+   * there are none of. */
+  let openTextures = $state<{ used: string[]; missing: string[] }>({ used: [], missing: [] })
+  $effect(() => {
+    const name = open ? addedName(open) : null
+    openTextures = { used: [], missing: [] }
+    if (name === null) return
+    let current = true
+    presetText(milkBase, name).then(
+      async (text) => {
+        const used = texturesUsed(text)
+        const missing = used.length ? await texturesMissing(milkBase, text) : []
+        if (current) openTextures = { used, missing }
+      },
+      () => {},
+    )
+    return () => {
+      current = false
+    }
+  })
 
   /** Sends a group change; true when it went through. */
   async function groupCall(path: string, init: RequestInit): Promise<unknown> {
@@ -338,21 +436,12 @@
     const gone = new Set((done.removed ?? []).map(addedStyle))
     for (const style of gone) delete thumbs[style]
     if (open && gone.has(open)) open = null
-    const styles = value.styles.filter((s) => !gone.has(s as VisualStyle))
-    if (styles.length && styles.length !== value.styles.length) save({ styles })
     showGroup(group.split('/').slice(0, -1).join('/'))
-    await loadAdded()
+    await reloadHouseVisuals()
+    milkInstalls.changed++
   }
 
-  /** Every matching added preset into the rotation, or out of it. */
-  function allMatching(on: boolean) {
-    const these = matching.map((a) => addedStyle(a.name))
-    const styles = on
-      ? [...value.styles, ...these.filter((s) => !value.styles.includes(s))]
-      : value.styles.filter((s) => !these.includes(s))
-    if (styles.length) save({ styles })
-  }
-  const inRotation = $derived(value.styles.filter(isMilkStyle).length)
+  const installedCount = $derived(added.filter((a) => a.installed).length)
 
   function save(change: Partial<Visuals>) {
     onchange({ ...value, ...change })
@@ -395,7 +484,11 @@
     const visual = new MilkVisual(element)
     const name = addedName(style)
     if (name === null) visual.show(milkId(style))
-    else presetText(milkBase, name).then((text) => visual.show(milkId(style), text), () => {})
+    else
+      presetText(milkBase, name).then(
+        async (text) => visual.show(milkId(style), text, 0, await texturesFor(milkBase, text)),
+        () => {},
+      )
     const start = performance.now()
     const timer = setInterval(() => {
       const at = (performance.now() - start) / 1000
@@ -468,10 +561,12 @@
     {@const at = value.styles.indexOf(style)}
     <div class="tile" class:on={at >= 0} class:open={open === style}>
       <button class="pick" onclick={() => (open = open === style ? null : style)}>
-        {#if thumbs[style]}
+        {#if thumbs[style] === NO_THUMB}
+          <span class="blank none">{t('ve.milk_no_preview')}</span>
+        {:else if thumbs[style]}
           <img src={thumbs[style]} alt="" loading="lazy" />
         {:else}
-          <div class="blank"></div>
+          <div class="blank" class:drawing={thumbs[style] === ''}></div>
         {/if}
         <span class="name">{name}</span>
         {#if milk}<span class="badge">MilkDrop</span>{/if}
@@ -509,6 +604,20 @@
     {/each}
   </div>
 
+  <h3 class="part">{t('ve.milk_installed', { n: installed.length })}</h3>
+  <p class="small muted">{onNode ? t('ve.milk_installed_node') : t('ve.milk_installed_intro')}</p>
+  {#if addedFailed}
+    <p class="small error">{t('ve.milk_list_failed')}</p>
+  {:else if installed.length}
+    <div class="gallery">
+      {#each installed as preset (preset.name)}
+        <div class="seen" use:whenSeen={preset.name}>
+          {@render tile(addedStyle(preset.name), preset.name, true)}
+        </div>
+      {/each}
+    </div>
+  {/if}
+
   {/if}
   {#if showMilk}
   <h3 class="part">{t('ve.milk_added', { n: added.length })}</h3>
@@ -519,7 +628,7 @@
         {uploading ? t('ve.milk_uploading', { name: uploading }) : t('ve.milk_upload')}
         <input
           type="file"
-          accept=".milk,.zip"
+          accept=".milk,.zip,.jpg,.jpeg,.png,.bmp,.tga,.gif,.webp"
           multiple
           disabled={!!uploading}
           onchange={(e) => {
@@ -531,6 +640,12 @@
     </div>
     {#if uploadNote}<p class="small">{uploadNote}</p>{/if}
     {#if uploadError}<p class="small error">{uploadError}</p>{/if}
+    <div class="row textures">
+      <span class="small muted">{t('ve.milk_textures', { n: textures.length })}</span>
+      {#if textures.length}
+        <button class="pill danger" onclick={removeTextures}>{t('ve.milk_textures_remove')}</button>
+      {/if}
+    </div>
   {/if}
   {#if addedFailed}
     <p class="small error">{t('ve.milk_list_failed')}</p>
@@ -559,10 +674,13 @@
           <p class="small muted">{t('ve.milk_into_group', { group })}</p>
         {/if}
         <input type="search" placeholder={t('ve.milk_filter')} bind:value={filter} oninput={() => (showing = PAGE)} />
-        <div class="row">
-          <button class="pill" onclick={() => allMatching(true)}>{t('ve.milk_all_in', { n: matching.length })}</button>
-          <button class="pill" onclick={() => allMatching(false)}>{t('ve.milk_all_out')}</button>
-        </div>
+        {#if !onNode && matching.length}
+          <div class="row">
+            <button class="pill" onclick={() => install(matching.map((a) => a.name))}>
+              {t('ve.milk_install_these', { n: matching.length })}
+            </button>
+          </div>
+        {/if}
         {#if !onNode && matching.length}
           <div class="row move">
             <input list="milk-groups" placeholder={t('ve.milk_group_name')} bind:value={moveTo} />
@@ -571,14 +689,13 @@
             </button>
           </div>
         {/if}
-        <p class="small muted">{t('ve.milk_in_rotation', { n: inRotation })}</p>
+        <p class="small muted">{t('ve.milk_installed_count', { n: installedCount })}</p>
         <div class="list" role="listbox" tabindex="0" aria-label={t('ve.milk_added', { n: matching.length })} bind:this={listEl} onkeydown={stepList}>
           {#each shownAdded as preset (preset.name)}
             {@const style = addedStyle(preset.name)}
-            {@const at = value.styles.indexOf(style)}
             <button
               class="preset"
-              class:on={at >= 0}
+              class:on={preset.installed}
               role="option"
               aria-selected={open === style}
               tabindex="-1"
@@ -596,7 +713,7 @@
                 <span class="title">{preset.name}</span>
                 {#if group === '' && preset.group}<span class="small muted">{preset.group}</span>{/if}
               </span>
-              {#if at >= 0}<span class="number">{at + 1}</span>{/if}
+              {#if preset.installed}<span class="installed">{t('ve.milk_is_installed')}</span>{/if}
             </button>
           {/each}
         </div>
@@ -623,8 +740,8 @@
   {/if}
 
   {/if}
-  {#if showStyles}
-  {#if open && !open.startsWith(ADDED)}
+  {#if showStyles && !showMilk}
+  {#if open}
     <section class="detail">{@render details(open, false)}</section>
   {/if}
   {/if}
@@ -671,12 +788,15 @@
     <div class="settings">
       <h3>{info?.name}</h3>
       {#if side}
-        {@const kept = added.find((a) => a.name === addedName(style))?.group ?? ''}
+        {@const preset = added.find((a) => a.name === addedName(style))}
+        {@const kept = preset?.group ?? ''}
         <p class="small muted">{kept ? t('ve.milk_in_group', { group: kept }) : t('ve.milk_no_group')}</p>
-        <button class="pill" class:primary={at < 0} onclick={() => toggle(style, at < 0)}>
-          {at >= 0 ? t('ve.milk_take_out') : t('ve.milk_add_rotation')}
-        </button>
-        {#if at >= 0}<p class="small muted">{t('ve.rotation_n', { n: at + 1 })}</p>{/if}
+        {#if !onNode}
+          <button class="pill" class:primary={!preset?.installed} onclick={() => install([addedName(style) ?? ''])}>
+            {preset?.installed ? `✓ ${t('ve.milk_is_installed')}` : t('ve.milk_install')}
+          </button>
+          <p class="small muted">{preset?.installed ? t('ve.milk_installed_where') : t('ve.milk_install_note')}</p>
+        {/if}
       {:else}
         <p class="small muted">{info?.about}</p>
         {#if info?.chip && !info.milk}
@@ -689,7 +809,7 @@
           {at >= 0 ? t('ve.rotation_n', { n: at + 1 }) : t('ve.rotation')}
         </label>
       {/if}
-      {#if at >= 0 && value.styles.length > 1}
+      {#if !side && at >= 0 && value.styles.length > 1}
         <div class="moves">
           <button class="pill" disabled={at === 0} onclick={() => move(style, -1)}>{t('ve.earlier')}</button>
           <button class="pill" disabled={at === value.styles.length - 1} onclick={() => move(style, 1)}>{t('ve.later')}</button>
@@ -706,6 +826,12 @@
           onchange={(e) => setLook(style, { intensity: Number(e.currentTarget.value) })}
         />
       </label>
+      {#if openTextures.used.length}
+        <p class="small muted">{t('ve.milk_textures_used', { names: openTextures.used.join(', ') })}</p>
+        {#if openTextures.missing.length}
+          <p class="small warn">{t('ve.milk_textures_missing', { names: openTextures.missing.join(', ') })}</p>
+        {/if}
+      {/if}
       {#if style !== 'spectrogram' && style !== 'vu' && !openMilk}
         <label>
           {t('ve.colors')}
@@ -723,6 +849,9 @@
           </button>
         </div>
         <button class="pill danger" onclick={() => removeAdded(style)}>{t('ve.milk_remove')}</button>
+      {/if}
+      {#if !side && !onNode && addedName(style) !== null}
+        <button class="pill danger" onclick={() => uninstall(style)}>{t('ve.milk_uninstall')}</button>
       {/if}
       {#if !side}<button onclick={() => (open = null)}>{t('common.close')}</button>{/if}
     </div>
@@ -963,7 +1092,7 @@
     object-fit: cover;
   }
 
-  .preset .blank.drawing {
+  .blank.drawing {
     background: linear-gradient(100deg, #000 30%, var(--edge) 50%, #000 70%) 0 0 / 300% 100%;
     animation: drawing 1.4s linear infinite;
   }
@@ -975,12 +1104,12 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .preset .blank.drawing {
+    .blank.drawing {
       animation: none;
     }
   }
 
-  .preset .blank.none {
+  .blank.none {
     display: grid;
     place-items: center;
     color: #fff;
@@ -1004,10 +1133,26 @@
     overflow-wrap: break-word;
   }
 
-  .preset .number {
-    position: static;
+  .preset .installed {
     margin-left: auto;
     flex: none;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    font-size: 0.75rem;
+  }
+
+  .seen {
+    min-width: 0;
+  }
+
+  .warn {
+    color: var(--warn, #f5b942);
+  }
+
+  .textures {
+    align-items: center;
   }
 
   .side iframe.preview {
