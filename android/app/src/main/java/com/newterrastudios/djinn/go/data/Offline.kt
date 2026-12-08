@@ -300,6 +300,10 @@ class Prefs(context: Context, private val scope: () -> String = { "" }) {
     var visuals: Int
         get() = prefs.getInt("visuals", 0)
         set(value) = prefs.edit { putInt("visuals", value) }
+    /** The MilkDrop preset chosen (`own:<name>`, `added:<name>`), or empty for the style. */
+    var visualsMilk: String
+        get() = prefs.getString("visuals_milk", "").orEmpty()
+        set(value) = prefs.edit { putString("visuals_milk", value) }
     /** Full screen moves through the styles by itself. */
     var visualsAuto: Boolean
         get() = prefs.getBoolean("visuals_auto", false)

@@ -76,6 +76,7 @@ import com.newterrastudios.djinn.go.player.SoundReader
 import com.newterrastudios.djinn.go.player.Spectrum
 import com.newterrastudios.djinn.go.player.WAVE_POINTS
 import com.newterrastudios.djinn.go.i18n.t
+import com.newterrastudios.djinn.go.data.MilkStore
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
@@ -119,28 +120,49 @@ enum class VisualStyle {
     }
 }
 
+/**
+ * What a visual shows: one of the app's styles, or a MilkDrop preset
+ * (`own:warp` for DJINN's own, `added:<name>` for one installed on the
+ * server), drawn by the same frame as node screens.
+ */
+data class VisualChoice(val style: VisualStyle, val milk: String? = null) {
+    val label: String
+        get() = when {
+            milk == null -> style.label
+            milk.startsWith("own:") -> t("visual.milk_named", "name" to t("visual.${milk.removePrefix("own:")}"))
+            else -> milk.removePrefix("added:")
+        }
+
+    /** How it's kept among the styles too much for this device. */
+    val key: String get() = milk?.let { "milk:$it" } ?: style.name
+}
+
 /** How long full screen stays on one style when set to change by itself. */
 private const val AUTO_CHANGE_MS = 30_000L
 private const val CONTROLS_MS = 4_000L
 private const val TITLE_MS = 6_000L
 
-/** Any moving style, sized by its caller. A tap reaches `onTap`. */
+/** Any moving style or MilkDrop preset, sized by its caller. A tap reaches `onTap`. */
 @UnstableApi
 @Composable
 fun Visual(
-    style: VisualStyle,
+    choice: VisualChoice,
+    milk: MilkStore,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
     onBlack: Boolean = false,
-    onTooSlow: (VisualStyle) -> Unit = {},
+    onTooSlow: (VisualChoice) -> Unit = {},
 ) {
     DisposableEffect(Unit) {
         Spectrum.watch()
         onDispose { Spectrum.unwatch() }
     }
+    val style = choice.style
     Box(modifier) {
-        if (style.onGraphicsChip) {
-            ChipVisual(style, onTooSlow, Modifier.fillMaxSize())
+        if (choice.milk != null) {
+            MilkVisual(choice.milk, milk, onFailed = { onTooSlow(choice) }, modifier = Modifier.fillMaxSize())
+        } else if (style.onGraphicsChip) {
+            ChipVisual(style, { onTooSlow(VisualChoice(it)) }, Modifier.fillMaxSize())
         } else {
             ShapeVisual(style, onBlack, Modifier.fillMaxSize())
         }
@@ -310,7 +332,7 @@ private fun fullSizeArt(url: String?): String? = url?.substringBefore("?size=")
 @Composable
 fun FullScreen(nav: Nav, cover: Boolean) {
     val player = nav.player
-    var style by remember { mutableStateOf(nav.currentStyle()) }
+    var style by remember { mutableStateOf(nav.currentChoice()) }
     var auto by remember { mutableStateOf(nav.prefs.visualsAuto) }
     var controls by remember { mutableStateOf(true) }
     var touched by remember { mutableIntStateOf(0) }
@@ -331,10 +353,10 @@ fun FullScreen(nav: Nav, cover: Boolean) {
         }
     }
     fun change(by: Int) {
-        val styles = nav.visualStyles
+        val styles = nav.visualChoices
         val next = styles[(styles.indexOf(style) + by + styles.size) % styles.size]
         style = next
-        nav.prefs.visuals = next.ordinal
+        nav.choose(next)
     }
     LaunchedEffect(touched) {
         controls = true
@@ -392,12 +414,13 @@ fun FullScreen(nav: Nav, cover: Boolean) {
         } else {
             Visual(
                 style,
+                nav.milk,
                 onTap = ::tapped,
                 modifier = Modifier.fillMaxSize(),
                 onBlack = true,
                 onTooSlow = { slow ->
-                    nav.styleTooSlow(slow)
-                    if (slow == style) style = nav.currentStyle()
+                    nav.choiceTooSlow(slow)
+                    if (slow == style) style = nav.currentChoice()
                 },
             )
         }

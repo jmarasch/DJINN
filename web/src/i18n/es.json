@@ -525,6 +525,8 @@
   "visual.kaleidoscope": "Caleidoscopio",
   "visual.nebula": "Nebulosa",
   "visual.stars": "Estrellas",
+  "visual.milk_named": "{name} (MilkDrop)",
+  "visual.milk_failed": "{name} no se puede dibujar en este dispositivo, así que se ha quitado. En Ajustes se puede volver a probar.",
   "visual.auto_named": "{name} (cambia solo)",
   "visual.leave": "Salir de pantalla completa",
   "visual.previous_style": "Estilo anterior",

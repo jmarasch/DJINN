@@ -525,6 +525,8 @@
   "visual.kaleidoscope": "Kaleidoskop",
   "visual.nebula": "Nebel",
   "visual.stars": "Sterne",
+  "visual.milk_named": "{name} (MilkDrop)",
+  "visual.milk_failed": "{name} lässt sich auf diesem Gerät nicht zeichnen und wurde weggelassen. In den Einstellungen kannst du es erneut versuchen.",
   "visual.auto_named": "{name} (wechselt selbst)",
   "visual.leave": "Vollbild verlassen",
   "visual.previous_style": "Vorheriger Stil",

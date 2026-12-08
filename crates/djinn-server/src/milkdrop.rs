@@ -1062,6 +1062,51 @@ pub fn router() -> Router<AppState> {
         .route("/visuals/milkdrop-textures/{name}", get(get_texture))
 }
 
+/// DJINN GO's routes (the GO port only, `GoUser`): what the phone apps
+/// keep copies of and draw, as nodes do.
+pub fn go_router() -> Router<AppState> {
+    Router::new()
+        .route("/go/milkdrop", get(go_list))
+        .route("/go/milkdrop/{name}", get(go_text))
+        .route("/go/milkdrop-textures/{name}", get(go_texture))
+}
+
+/// The installed presets and the textures they use, with versions, so a
+/// phone fetches only what changed.
+#[derive(Serialize)]
+struct GoList {
+    presets: Vec<Kept>,
+    textures: Vec<Kept>,
+}
+
+async fn go_list(
+    _: crate::go_library::GoUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<GoList>> {
+    let (presets, textures) = for_nodes(&state).await?;
+    Ok(Json(GoList { presets, textures }))
+}
+
+/// An installed preset's text (only installed ones are a phone's business).
+async fn go_text(
+    _: crate::go_library::GoUser,
+    State(state): State<AppState>,
+    UrlPath(name): UrlPath<String>,
+) -> ApiResult<Response> {
+    if !installed(&state).await?.contains(&name) {
+        return Err(ApiError::not_found());
+    }
+    text_response(&state, name).await
+}
+
+async fn go_texture(
+    _: crate::go_library::GoUser,
+    State(state): State<AppState>,
+    UrlPath(name): UrlPath<String>,
+) -> ApiResult<Response> {
+    texture_response(&state, name).await
+}
+
 async fn in_folder<T: Send + 'static>(
     state: &AppState,
     work: impl FnOnce(PathBuf) -> T + Send + 'static,

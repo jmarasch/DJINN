@@ -18,8 +18,9 @@ export interface Moment {
   levels: Levels
 }
 
-/** A preset's textures (JPEG or PNG files), by sampler name. */
-export type Textures = Record<string, Blob>
+/** A preset's textures (JPEG or PNG files), by sampler name: files, or
+ * base64 text from DJINN GO for Android. */
+export type Textures = Record<string, Blob | string>
 
 /** Screen to frame. */
 export type ToMilk =
@@ -31,7 +32,7 @@ export type ToMilk =
   /** What's heard now: 1024 samples left then 1024 right, 0 to 255 (128 is
    * silence), or null for silence, and DJINN's own `levels` of it. `gain`
    * scales it, for the look's intensity. */
-  | { milk: 'sound'; pcm: Uint8Array | null; gain: number; levels?: Levels | null }
+  | { milk: 'sound'; pcm: Uint8Array | string | null; gain: number; levels?: Levels | null }
   /** A small picture of a preset (in a frame opened with `?thumbs`): drawn
    * frame by frame from `frames` (sound as above, a thirtieth of a second
    * each) and answered with `thumb`. */

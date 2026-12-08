@@ -234,9 +234,10 @@ fun NowPlayingScreen(nav: Nav) {
             ) {
                 if (visuals) {
                     Visual(
-                        nav.currentStyle(),
+                        nav.currentChoice(),
+                        nav.milk,
                         onTap = { nav.push(Screen.Visuals) },
-                        onTooSlow = nav::styleTooSlow,
+                        onTooSlow = nav::choiceTooSlow,
                         modifier = Modifier.size(280.dp),
                     )
                 } else {

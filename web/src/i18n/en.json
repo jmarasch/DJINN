@@ -525,6 +525,8 @@
   "visual.kaleidoscope": "Kaleidoscope",
   "visual.nebula": "Nebula",
   "visual.stars": "Stars",
+  "visual.milk_named": "{name} (MilkDrop)",
+  "visual.milk_failed": "{name} won't draw on this device, so it's been left out. Settings can try it again.",
   "visual.auto_named": "{name} (changes by itself)",
   "visual.leave": "Leave full screen",
   "visual.previous_style": "Previous style",

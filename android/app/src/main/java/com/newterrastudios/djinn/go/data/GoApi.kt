@@ -193,6 +193,18 @@ class GoApi(private val account: Account) {
 
     suspend fun keepRules(): KeepRules = get("/api/go/keep-rules")
 
+    /** The MilkDrop presets installed on the server, and the textures they use. */
+    suspend fun milkdrop(): MilkList = get("/api/go/milkdrop")
+
+    /** A file's bytes from the server. */
+    suspend fun bytes(path: String): ByteArray = withContext(Dispatchers.IO) {
+        val server = account.server ?: throw ApiException(0, "No server chosen")
+        http.newCall(Request.Builder().url(server + path).build()).execute().use { response ->
+            if (!response.isSuccessful) throw ApiException(response.code, "The server answered ${response.code}")
+            response.body.bytes()
+        }
+    }
+
     suspend fun language(): HouseLanguage = get("/api/language")
 
     /** The app this server carries, if it does and says so. */

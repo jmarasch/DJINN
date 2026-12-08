@@ -42,6 +42,9 @@ import com.newterrastudios.djinn.go.ui.ConnectScreen
 import com.newterrastudios.djinn.go.ui.DjinnTheme
 import com.newterrastudios.djinn.go.ui.MainScreen
 import com.newterrastudios.djinn.go.ui.Nav
+import com.newterrastudios.djinn.go.ui.hasMilkDrop
+import com.newterrastudios.djinn.go.ui.ownMilkPresets
+import com.newterrastudios.djinn.go.data.MilkStore
 import com.newterrastudios.djinn.go.ui.SignInScreen
 import com.newterrastudios.djinn.go.i18n.t
 import kotlinx.coroutines.CompletableDeferred
@@ -134,6 +137,9 @@ class MainActivity : ComponentActivity() {
                 securityCode = account.pin?.let(::securityCode),
                 serverName = account.serverName,
                 updater = app.updater,
+                milk = MilkStore(app.filesDir, api, account.scope.orEmpty()),
+                milkDrop = hasMilkDrop(app),
+                ownMilk = ownMilkPresets(app),
                 switchServer = {
                     player.stop()
                     account.leave()

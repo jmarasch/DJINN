@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import com.newterrastudios.djinn.go.data.GoApi
+import com.newterrastudios.djinn.go.data.MilkStore
 import com.newterrastudios.djinn.go.data.OfflineStore
 import com.newterrastudios.djinn.go.data.Prefs
 import com.newterrastudios.djinn.go.player.CastState
@@ -95,6 +96,11 @@ class Nav(
     val encrypted: Boolean,
     val securityCode: String?,
     val updater: AppUpdater,
+    /** MilkDrop presets installed on the server, kept here. */
+    val milk: MilkStore,
+    /** The app carries the MilkDrop frame, and DJINN's own presets' names. */
+    private val milkDrop: Boolean,
+    private val ownMilk: List<String>,
     serverName: String?,
     /** Back to choosing a server, still signed in to this one. */
     val switchServer: () -> Unit,
@@ -125,6 +131,17 @@ class Nav(
     var slowStyles by mutableStateOf(prefs.visualsTooSlow)
     /** The styles to offer here. Shapes are never slow, so it's never empty. */
     val visualStyles get() = VisualStyle.moving.filter { it.name !in slowStyles }
+    /** The installed MilkDrop presets kept here. */
+    var milkPresets by mutableStateOf(milk.presets.value)
+    /** Everything to offer: the styles, then DJINN's own MilkDrop presets and
+     * the server's installed ones (when the app carries MilkDrop). */
+    val visualChoices: List<VisualChoice>
+        get() {
+            val styles = visualStyles.map { VisualChoice(it) }
+            if (!milkDrop) return styles
+            val presets = ownMilk.map { "own:$it" } + milkPresets.map { "added:$it" }
+            return styles + presets.map { VisualChoice(VisualStyle.Warp, it) }.filter { it.key !in slowStyles }
+        }
     /** The role lets this account keep songs on the phone. */
     var canKeepSongs by mutableStateOf(false)
     /** The role lets this account share its playlists. */
@@ -171,6 +188,25 @@ class Nav(
         }
     }
 
+    /** The choice last made, or the style it falls back to. */
+    fun currentChoice(): VisualChoice {
+        val chosen = prefs.visualsMilk
+        if (chosen.isNotEmpty()) visualChoices.firstOrNull { it.milk == chosen }?.let { return it }
+        return VisualChoice(currentStyle())
+    }
+
+    fun choose(choice: VisualChoice) {
+        if (choice.milk == null) prefs.visuals = choice.style.ordinal
+        prefs.visualsMilk = choice.milk.orEmpty()
+    }
+
+    fun choiceTooSlow(choice: VisualChoice) {
+        if (choice.milk == null) return styleTooSlow(choice.style)
+        slowStyles = slowStyles + choice.key
+        prefs.visualsTooSlow = slowStyles
+        message = t("visual.milk_failed", "name" to choice.label)
+    }
+
     fun styleTooSlow(style: VisualStyle) {
         slowStyles = slowStyles + style.name
         prefs.visualsTooSlow = slowStyles
@@ -204,6 +240,11 @@ fun MainScreen(nav: Nav) {
     if (top == Screen.Visuals || top == Screen.Cover) {
         FullScreen(nav, cover = top == Screen.Cover)
         return
+    }
+    // The server's installed MilkDrop presets, kept here.
+    LaunchedEffect(Unit) {
+        nav.milk.sync()
+        nav.milkPresets = nav.milk.presets.value
     }
     // The house's own background picture, over the page's backdrop.
     LaunchedEffect(Unit) {

@@ -72,7 +72,7 @@ async function useTextures(drawer: object, textures: Textures | undefined) {
   }
   for (const [sampler, file] of Object.entries(textures)) {
     try {
-      const picture = await createImageBitmap(file)
+      const picture = await createImageBitmap(typeof file === 'string' ? new Blob([fromBase64(file)]) : file)
       let texture = made.get(sampler)
       if (!texture) {
         texture = image.samplers[sampler] ?? null
@@ -184,6 +184,14 @@ let heardAt = 0
 let heardGain = 1
 const levels = visualizer ? new DjinnLevels(visualizer) : null
 
+/** Bytes from base64 text. */
+function fromBase64(text: string): Uint8Array<ArrayBuffer> {
+  const raw = atob(text)
+  const bytes = new Uint8Array(raw.length)
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+  return bytes
+}
+
 function hear(pcm: Uint8Array | null, gain: number) {
   for (let i = 0; i < SAMPLES; i++) {
     const l = pcm ? 128 + (pcm[i] - 128) * gain : 128
@@ -194,7 +202,15 @@ function hear(pcm: Uint8Array | null, gain: number) {
   }
 }
 
-const say = (message: FromMilk) => window.parent.postMessage(message, '*')
+/** DJINN GO for Android, when the frame runs in its web view (`?app`):
+ * what it's told comes through `window.milk`, and what it says goes back
+ * through this. */
+const app = (window as unknown as { djinnApp?: { say(json: string): void } }).djinnApp
+
+const say = (message: FromMilk) => {
+  if (app) app.say(JSON.stringify(message))
+  else window.parent.postMessage(message, '*')
+}
 
 /** Converted presets, kept: converting takes a moment. */
 const converted = new Map<string, object>()
@@ -286,18 +302,25 @@ function thumb(m: Extract<ToMilk, { milk: 'thumb' }>) {
   })
 }
 
-window.addEventListener('message', (e: MessageEvent<ToMilk>) => {
-  if (e.source !== window.parent) return
-  const m = e.data
+function told(m: ToMilk) {
   if (m?.milk === 'preset') void show(m.id, m.text, m.blend, m.textures)
   else if (m?.milk === 'sound') {
-    hear(m.pcm, m.gain)
+    hear(typeof m.pcm === 'string' ? fromBase64(m.pcm) : m.pcm, m.gain)
     heard = m.levels ?? null
     heardAt = performance.now()
     heardGain = m.gain
   }
   else if (m?.milk === 'thumb' && THUMBS) thumb(m)
-})
+}
+
+if (app) {
+  // Only the app's web view itself calls this; nothing else reaches it.
+  ;(window as unknown as { milk: (m: ToMilk) => void }).milk = told
+} else {
+  window.addEventListener('message', (e: MessageEvent<ToMilk>) => {
+    if (e.source === window.parent) told(e.data)
+  })
+}
 
 if (visualizer) {
   const fit = () => {
