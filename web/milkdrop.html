@@ -12,8 +12,12 @@
         overflow: hidden;
         background: #000;
       }
+      /* Pinned to the window: a web view that starts with no height
+         (DJINN GO's) leaves percentage heights at nothing. */
       canvas {
         display: block;
+        position: fixed;
+        inset: 0;
         width: 100%;
         height: 100%;
       }

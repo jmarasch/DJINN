@@ -25,7 +25,10 @@ const THUMBS = new URLSearchParams(location.search).has('thumbs')
 const canvas = document.getElementById('milk') as HTMLCanvasElement
 const audio = new AudioContext()
 const scale = Math.min(window.devicePixelRatio || 1, 2)
-// Butterchurn draws at the canvas's own size, which the page sets.
+// Butterchurn draws at the canvas's own size, which the page sets. It is
+// given the size in the screen's pixels: it draws its last step at the width
+// and height it's given, without the pixel ratio, so on a phone (or a scaled
+// screen) the picture would fill only a corner.
 const sizeCanvas = () => {
   canvas.width = Math.max(1, Math.round(window.innerWidth * scale))
   canvas.height = Math.max(1, Math.round(window.innerHeight * scale))
@@ -34,9 +37,9 @@ sizeCanvas()
 const visualizer = THUMBS
   ? null
   : butterchurn.createVisualizer(audio, canvas, {
-      width: window.innerWidth,
-      height: window.innerHeight,
-      pixelRatio: scale,
+      width: canvas.width,
+      height: canvas.height,
+      pixelRatio: 1,
       textureRatio: 1,
     })
 
@@ -325,7 +328,7 @@ if (app) {
 if (visualizer) {
   const fit = () => {
     sizeCanvas()
-    visualizer.setRendererSize(window.innerWidth, window.innerHeight)
+    visualizer.setRendererSize(canvas.width, canvas.height)
   }
   window.addEventListener('resize', fit)
   const loop = () => {
