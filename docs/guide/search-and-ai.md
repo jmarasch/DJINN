@@ -113,5 +113,9 @@ from GitHub with NVIDIA's CUDA libraries, so nothing else needs installing),
 then switch on **Use the graphics card**. If the card ever fails, DJINN goes
 back to the processor by itself.
 
+Each version of DJINN has its own pack. After an update DJINN gets the new
+version's pack by itself before the reader starts (keeping the old one when
+nothing in it changed) and removes the old version's.
+
 The GPU pack needs an RTX 30-series or newer card. Older cards use the
 processor.

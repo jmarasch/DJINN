@@ -229,38 +229,68 @@ async fn download_gpu(_: AdminUser, State(state): State<AppState>) -> ApiResult<
     if crate::gpu::installed(&reader.gpu_dir) {
         return Ok(StatusCode::NO_CONTENT);
     }
-    if !reader.gpu_fetch.begin(crate::gpu::PACK_ESTIMATE) {
-        return Ok(StatusCode::ACCEPTED);
-    }
     let task_state = state.clone();
     tokio::spawn(async move {
-        let reader = &task_state.ai.reader;
-        let progress_state = task_state.clone();
-        let result = crate::gpu::download(&reader.gpu_dir, &reader.gpu_fetch, move || {
-            let state = progress_state.clone();
-            Box::pin(async move { broadcast(&state).await })
-        })
-        .await;
-        reader.gpu_fetch.set_progress(None);
-        if result.is_err() {
-            // Nothing half done stays behind.
-            let _ = tokio::fs::remove_dir_all(&reader.gpu_dir).await;
+        if fetch_gpu_pack(&task_state).await {
+            reload(&task_state);
+            broadcast(&task_state).await;
         }
-        match result {
-            Ok(()) => {
-                tracing::info!("GPU pack installed");
-                reload(&task_state);
-            }
-            Err(_) if reader.gpu_fetch.cancelled() => tracing::info!("GPU pack download stopped"),
-            Err(e) => {
-                tracing::warn!(error = %e, "GPU pack download failed");
-                reader.gpu_fetch.set_error(Some(e));
-            }
-        }
-        broadcast(&task_state).await;
     });
-    broadcast(&state).await;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// Fetches this version's GPU pack (or keeps the last version's when the
+/// release's is the same), then deletes other versions' packs. True if it
+/// was installed by this call; false if it failed or another fetch is
+/// already running.
+async fn fetch_gpu_pack(state: &AppState) -> bool {
+    let reader = &state.ai.reader;
+    if !reader.gpu_fetch.begin(crate::gpu::PACK_ESTIMATE) {
+        return false;
+    }
+    broadcast(state).await;
+    let progress_state = state.clone();
+    let result = crate::gpu::download(&reader.gpu_dir, &reader.gpu_fetch, move || {
+        let state = progress_state.clone();
+        Box::pin(async move { broadcast(&state).await })
+    })
+    .await;
+    reader.gpu_fetch.set_progress(None);
+    if result.is_err() {
+        // Nothing half done stays behind.
+        let _ = tokio::fs::remove_dir_all(&reader.gpu_dir).await;
+    }
+    let installed = match result {
+        Ok(()) => {
+            tracing::info!("GPU pack installed");
+            crate::gpu::remove_other_packs(&reader.gpu_dir).await;
+            true
+        }
+        Err(_) if reader.gpu_fetch.cancelled() => {
+            tracing::info!("GPU pack download stopped");
+            false
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "GPU pack download failed");
+            reader.gpu_fetch.set_error(Some(e));
+            false
+        }
+    };
+    broadcast(state).await;
+    installed
+}
+
+/// After an update the GPU pack the admin installed belongs to the old
+/// version, and the reader would quietly fall back to the processor: true
+/// when this version's should be fetched in its place.
+async fn gpu_pack_outdated(state: &AppState) -> bool {
+    let dir = &state.ai.reader.gpu_dir;
+    gpu_enabled(state).await.unwrap_or(true)
+        && crate::gpu::nvidia_present()
+        && !crate::gpu::installed(dir)
+        && crate::gpu::other_packs(dir)
+            .iter()
+            .any(|old| crate::gpu::installed(old))
 }
 
 async fn cancel_gpu_download(_: AdminUser, State(state): State<AppState>) -> StatusCode {
@@ -275,6 +305,8 @@ async fn remove_gpu(_: AdminUser, State(state): State<AppState>) -> ApiResult<St
     if reader.gpu_dir.exists() {
         tokio::fs::remove_dir_all(&reader.gpu_dir).await?;
     }
+    // Older versions' too, so it isn't fetched again at the next update.
+    crate::gpu::remove_other_packs(&reader.gpu_dir).await;
     reader.set_gpu_note(None);
     reload(&state);
     broadcast(&state).await;
@@ -337,6 +369,12 @@ pub fn start(state: &AppState) {
             || reader.loading.swap(true, Ordering::AcqRel)
         {
             return;
+        }
+        // Before loading, so the reader doesn't take the processor's memory
+        // while its pack comes; searches go without it meanwhile.
+        if gpu_pack_outdated(&state).await {
+            tracing::info!("the GPU pack is an older version's: fetching this version's");
+            fetch_gpu_pack(&state).await;
         }
         broadcast(&state).await;
         let dir = reader.dir.clone();
