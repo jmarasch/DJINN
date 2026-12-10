@@ -436,6 +436,90 @@ impl Store {
         .await?)
     }
 
+    /// Lets go of songs waiting with their vocals separated, or for a second
+    /// opinion, that no listener would take any more: removed from the
+    /// library, or given lyrics another way. Without this they stay counted
+    /// as lined up for good. Returns how many it let go.
+    pub async fn ai_drop_stale(&self) -> Result<u64> {
+        let mut tx = self.write().await?;
+        let prepared = sqlx::query(
+            "DELETE FROM ai_jobs WHERE status = 'prepared' AND track_id NOT IN (
+               SELECT t.id FROM tracks t JOIN lyrics l ON l.track_id = t.id
+               JOIN ai_jobs j ON j.track_id = t.id
+               WHERE j.status = 'prepared' AND t.removed_at IS NULL
+                 AND ((j.kind = 'listen' AND l.source = 'none')
+                      OR (j.kind = 'sync' AND l.ai = 0 AND l.synced IS NULL
+                          AND l.plain IS NOT NULL)))",
+        )
+        .execute(&mut *tx)
+        .await?;
+        let seconds = sqlx::query(
+            "UPDATE ai_jobs SET second_opinion = 0
+             WHERE second_opinion = 1 AND status = 'failed' AND track_id NOT IN (
+               SELECT t.id FROM tracks t JOIN lyrics l ON l.track_id = t.id
+               JOIN ai_jobs j ON j.track_id = t.id
+               WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL
+                 AND ((j.kind = 'listen' AND l.source = 'none')
+                      OR (j.kind = 'sync' AND l.ai = 0 AND l.synced IS NULL
+                          AND l.plain IS NOT NULL)))",
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(prepared.rows_affected() + seconds.rows_affected())
+    }
+
+    /// True if any song is there for this computer's listener to take, with
+    /// the same choices as [`Store::ai_claim`], and songs separated or
+    /// waiting for a second opinion when `background` work may run: when
+    /// there's none, the listener can rest.
+    pub async fn ai_has_work(
+        &self,
+        listen: bool,
+        sync: bool,
+        lookups_off: bool,
+        background: bool,
+        lease_ms: i64,
+        skip: &[i64],
+    ) -> Result<bool> {
+        let cut = now_ms() - lease_ms;
+        Ok(sqlx::query_scalar(concat!(
+            "SELECT EXISTS (SELECT 1 FROM ai_asked q JOIN tracks t ON t.id = q.track_id
+                 LEFT JOIN lyrics l ON l.track_id = t.id
+                 WHERE t.removed_at IS NULL
+                   AND ((q.kind = 'listen' AND (l.track_id IS NULL OR (l.source = 'none' AND l.instrumental = 0)))
+                        OR (q.kind = 'sync' AND l.synced IS NULL AND l.plain IS NOT NULL
+                            AND l.instrumental = 0))
+                   AND NOT EXISTS (SELECT 1 FROM ai_jobs j WHERE j.track_id = t.id
+                       AND ((j.status IN ('working', 'prepared') AND j.taken_at > ?1)
+                            OR (j.status = 'failed' AND j.attempts >= 3 AND j.kind = q.kind))))
+             OR (?4 AND EXISTS (SELECT 1 FROM lyrics l JOIN tracks t ON t.id = l.track_id
+                 WHERE ",
+            listen_where!(),
+            " AND ",
+            free!(),
+            " AND t.id NOT IN (SELECT value FROM json_each(?3))))
+             OR (?5 AND EXISTS (SELECT 1 FROM lyrics l JOIN tracks t ON t.id = l.track_id
+                 WHERE ",
+            sync_where!(),
+            " AND ",
+            free!(),
+            " AND t.id NOT IN (SELECT value FROM json_each(?3))))
+             OR (?6 AND EXISTS (SELECT 1 FROM ai_jobs j JOIN tracks t ON t.id = j.track_id
+                 WHERE j.status = 'prepared' AND t.removed_at IS NULL))
+             OR (?6 AND EXISTS (SELECT 1 FROM ai_jobs j JOIN tracks t ON t.id = j.track_id
+                 WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL))"
+        ))
+        .bind(cut)
+        .bind(lookups_off)
+        .bind(crate::library::json_ids(skip))
+        .bind(listen)
+        .bind(sync)
+        .bind(background)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Gives failed songs another go.
     pub async fn ai_retry_failed(&self) -> Result<u64> {
         let done = sqlx::query("DELETE FROM ai_jobs WHERE status = 'failed'")
@@ -592,6 +676,61 @@ mod tests {
             .unwrap();
         let counts = store.ai_counts(true, lease, &[]).await.unwrap();
         assert_eq!((counts.done, counts.low_score, counts.failed), (1, 1, 0));
+    }
+
+    #[tokio::test]
+    async fn removed_songs_stop_waiting_and_the_work_runs_out() {
+        let store = Store::open_in_memory().await.unwrap();
+        let song = |t: &str| ScannedTrack {
+            path: format!("/m/{t}.flac"),
+            title: t.into(),
+            artist: Some("Band".into()),
+            duration_ms: Some(200_000),
+            ..Default::default()
+        };
+        store
+            .save_scanned(&[song("Separated"), song("Unsure")])
+            .await
+            .unwrap();
+        let ids: Vec<i64> = store
+            .compare_rows()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        for &id in &ids {
+            store
+                .save_read_lyrics(id, 1, &NewLyrics::NONE)
+                .await
+                .unwrap();
+            store.save_looked_up_lyrics(id, None).await.unwrap();
+        }
+        let lease = 30 * 60 * 1000;
+        let has_work = || store.ai_has_work(true, false, false, true, lease, &[]);
+        assert!(has_work().await.unwrap());
+        store
+            .ai_claim("this computer", true, false, false, 10, lease, &[])
+            .await
+            .unwrap();
+        // Both held: nothing left for anyone else to take.
+        assert!(!has_work().await.unwrap());
+        store.ai_prepared(ids[0]).await.unwrap();
+        store
+            .ai_second_opinion(ids[1], Some("scored too low (72%, under 85%)"))
+            .await
+            .unwrap();
+        assert!(has_work().await.unwrap());
+        assert_eq!(store.ai_drop_stale().await.unwrap(), 0, "both still wanted");
+
+        store.mark_removed(&ids).await.unwrap();
+        assert!(!has_work().await.unwrap(), "removed songs are no work");
+        assert_eq!(store.ai_drop_stale().await.unwrap(), 2);
+        assert_eq!(store.ai_prepared_count().await.unwrap(), 0);
+        assert_eq!(store.ai_second_count().await.unwrap(), 0);
+        assert!(store.ai_open_jobs().await.unwrap().is_empty());
+        let counts = store.ai_counts(false, lease, &[]).await.unwrap();
+        assert_eq!((counts.prepared, counts.low_score), (0, 1));
     }
 
     #[tokio::test]

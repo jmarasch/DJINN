@@ -113,6 +113,9 @@ are marked as AI-made and rank below every other source.
    - **Songs with no lyrics** (after LRCLIB has been asked).
    - **Time plain lyrics** (a person's words, timed by the AI).
 5. **Start it with DJINN** keeps it running after a restart.
+6. **Rest when there's nothing to work on** (on by default) stops the
+   listener once it has had nothing to do for two minutes, freeing its memory
+   and the graphics card, and starts it again by itself when a song needs it.
 
 It takes one song at a time, and only while
 [heavy work](your-library.md#when-heavy-work-runs) is allowed; the card says

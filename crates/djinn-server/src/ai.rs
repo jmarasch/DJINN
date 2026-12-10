@@ -237,6 +237,13 @@ pub struct AiOptions {
     /// Who the AI reader reads searches for: "everyone", "users" (not
     /// guests), or "admins".
     reader_for: String,
+    /// Minutes with no searches before the reader rests; 0 never.
+    #[serde(default = "rest_minutes_default")]
+    reader_rest_minutes: i64,
+}
+
+fn rest_minutes_default() -> i64 {
+    crate::reader::REST_MINUTES_DEFAULT
 }
 
 /// What this computer has, to compare with what the models need.
@@ -271,6 +278,12 @@ pub async fn options(state: &AppState) -> ApiResult<AiOptions> {
         listen_speed: text(LISTEN_SPEED, "normal").await?,
         genre_tags: settings::flag(&state.store, GENRE_TAGS, true).await?,
         reader_for: text(crate::reader::READER_FOR, "everyone").await?,
+        reader_rest_minutes: settings::number(
+            &state.store,
+            crate::reader::REST_MINUTES,
+            crate::reader::REST_MINUTES_DEFAULT,
+        )
+        .await?,
     })
 }
 
@@ -294,6 +307,13 @@ async fn set_options(
     state
         .store
         .set_setting(crate::reader::READER_FOR, &body.reader_for)
+        .await?;
+    state
+        .store
+        .set_setting(
+            crate::reader::REST_MINUTES,
+            &body.reader_rest_minutes.clamp(0, 24 * 60).to_string(),
+        )
         .await?;
     if tags_changed {
         crate::smart::refresh(&state).await;

@@ -72,6 +72,11 @@ pub const DEFAULTS: &[(&str, Default)] = &[
         Default::Number(crate::ai_listener::STRIPPERS_DEFAULT),
     ),
     (crate::genre_groups::GENRE_CONTAINERS, Default::Flag(false)),
+    (crate::ai_listener::REST, Default::Flag(true)),
+    (
+        crate::reader::REST_MINUTES,
+        Default::Number(crate::reader::REST_MINUTES_DEFAULT),
+    ),
     (
         crate::ai_work::MIN_MATCH,
         Default::Number(crate::ai_work::MIN_MATCH_DEFAULT),

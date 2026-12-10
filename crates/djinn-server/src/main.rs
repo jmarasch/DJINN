@@ -506,6 +506,8 @@ async fn run() -> anyhow::Result<()> {
     mp3_check::start(&state);
     genre_groups::reload(&state).await;
     ai_listener::resume(&state).await;
+    ai_listener::watch(state.clone());
+    reader::watch(state.clone());
     update::start(&state);
     if let Err(e) = convert::apply(&state).await {
         tracing::error!(error = %format!("{e:#}"), "couldn't read the converting settings");

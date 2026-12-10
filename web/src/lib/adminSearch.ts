@@ -200,6 +200,18 @@ export const adminEntries: AdminEntry[] = [
   { label: 'Read searches with AI', text: 'ai.reader_on', tab: 'ai', keywords: 'ai reader qwen search' },
   { label: 'Use the graphics card', text: 'ai.use_gpu', tab: 'ai', keywords: 'gpu nvidia cuda' },
   {
+    label: 'Rest after no searches for', text: 'ai.rest_after',
+    tab: 'ai',
+    keywords: 'ai reader memory unload idle rest gpu',
+    key: 'ai_reader_rest_minutes',
+  },
+  {
+    label: "Rest when there's nothing to work on", text: 'aw.rest',
+    tab: 'ai',
+    keywords: 'ai lyrics listener memory unload idle rest gpu whisper',
+    key: 'ai_listener_rest',
+  },
+  {
     label: 'Isolate the vocals here for nodes that help', text: 'aw.vocals_nodes',
     tab: 'ai',
     keywords: 'ai lyrics nodes vocals demucs',

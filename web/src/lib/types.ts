@@ -1190,6 +1190,8 @@ export interface AiOptions {
   genre_tags: boolean
   /** Whose searches the AI reader reads. */
   reader_for: 'everyone' | 'users' | 'admins'
+  /** Minutes with no searches before the reader rests; 0 never. */
+  reader_rest_minutes: number
 }
 
 /** What this computer has. */
@@ -1286,6 +1288,8 @@ export interface ReaderStatus {
   gpu_error: string | null
   /** Why the reader runs on the processor although it could use the graphics card. */
   gpu_note: string | null
+  /** Resting after going unused; loads again with the next search. */
+  resting: boolean
 }
 
 export interface IdentifyStatus {
@@ -1859,6 +1863,10 @@ export interface AiListenerStatus {
   strippers: number
   /** The vocal stripper is running beside the listener. */
   stripping: boolean
+  /** Stopped while there's nothing to do; starts again by itself. */
+  resting: boolean
+  /** Rest while there's nothing to do (the setting). */
+  rest: boolean
   error: string | null
   log: string[]
 }

@@ -53,6 +53,14 @@ pub const STRIPPERS: &str = "ai_listener_strippers";
 pub const STRIPPERS_DEFAULT: i64 = 2;
 const STRIPPERS_MOST: i64 = 3;
 pub const LOCAL_KEY_NAME: &str = "this computer";
+/// Setting key: the listener rests (its programs stopped, which frees the
+/// memory and graphics card they hold) while there's nothing for it to do,
+/// and starts again by itself when there is.
+pub const REST: &str = "ai_listener_rest";
+/// How long the listener has had nothing to do before it rests.
+const REST_AFTER: std::time::Duration = std::time::Duration::from_secs(120);
+/// How often [`watch`] looks.
+const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 /// The pack's version: a new one is written over the old on install.
 const PACK_VERSION: &str = "1";
 
@@ -126,6 +134,10 @@ struct Inner {
     /// stripped ahead.
     strippers: Vec<Child>,
     error: Option<String>,
+    /// Stopped for having nothing to do: [`watch`] starts it again.
+    resting: bool,
+    /// Since when it has had nothing to do, while running.
+    idle_since: Option<std::time::Instant>,
 }
 
 static INNER: Mutex<Option<Inner>> = Mutex::new(None);
@@ -290,18 +302,23 @@ struct Status {
     strippers: i64,
     /// The vocal stripper is running beside the listener.
     stripping: bool,
+    /// Stopped while there's nothing to do; starts again by itself.
+    resting: bool,
+    /// Rest while there's nothing to do (the setting).
+    rest: bool,
     error: Option<String>,
     log: Vec<String>,
 }
 
 async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Status>> {
     let d = dir(&state);
-    let (installing, running, stripping, error, log) = with(|i| {
+    let (installing, running, stripping, resting, error, log) = with(|i| {
         let running = child_running(i) || stripper_alive(i);
         (
             i.installing,
             running,
             stripper_alive(i),
+            i.resting && !running,
             i.error.clone(),
             i.log.clone(),
         )
@@ -325,6 +342,8 @@ async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<S
         listen_on: listen_on(&state).await?,
         strippers: strippers(&state).await?,
         stripping,
+        resting,
+        rest: crate::settings::flag(&state.store, REST, true).await?,
         error,
         log: lines,
     }))
@@ -339,6 +358,8 @@ struct Choices {
     listen_on: Option<String>,
     #[serde(default)]
     strippers: Option<i64>,
+    #[serde(default)]
+    rest: Option<bool>,
 }
 
 async fn strippers(state: &AppState) -> anyhow::Result<i64> {
@@ -389,6 +410,9 @@ async fn put_settings(
             return Err(ApiError::bad_request("listen on gpu or cpu"));
         }
         state.store.set_setting(LISTEN_ON, on).await?;
+    }
+    if let Some(rest) = body.rest {
+        crate::settings::set_flag(&state.store, REST, rest).await?;
     }
     if let Some(n) = body.strippers {
         state
@@ -750,12 +774,16 @@ pub async fn start_worker(state: &AppState) -> anyhow::Result<()> {
     with(|i| {
         i.child = Some(child);
         i.strippers = strip_children;
+        i.resting = false;
+        i.idle_since = None;
     });
     tracing::info!("lyrics listener started");
     Ok(())
 }
 
 async fn stop(_: AdminUser) -> StatusCode {
+    // Stopped by hand: it doesn't start again by itself.
+    with(|i| i.resting = false);
     stop_worker().await;
     StatusCode::NO_CONTENT
 }
@@ -782,9 +810,77 @@ pub async fn resume(state: &AppState) {
         && crate::settings::flag(&state.store, crate::ai_work::WORK_ON, false)
             .await
             .unwrap_or(false);
-    if wanted {
-        if let Err(e) = start_worker(state).await {
-            tracing::warn!(error = %e, "couldn't start the lyrics listener");
-        }
+    if !wanted {
+        return;
     }
+    // Nothing to do: rest from the start rather than load the models.
+    let rest = crate::settings::flag(&state.store, REST, true)
+        .await
+        .unwrap_or(true);
+    if rest
+        && !crate::ai_work::local_work_waiting(state)
+            .await
+            .unwrap_or(true)
+    {
+        with(|i| i.resting = true);
+        tracing::info!("lyrics listener resting: nothing to work on");
+        return;
+    }
+    if let Err(e) = start_worker(state).await {
+        tracing::warn!(error = %e, "couldn't start the lyrics listener");
+    }
+}
+
+/// Runs for as long as DJINN does: rests this computer's listener once it
+/// has had nothing to do for [`REST_AFTER`] (music playing outside the
+/// hours rule counts as nothing to do), and starts it again when a song
+/// comes up. Also lets go of lined-up songs that were removed.
+pub fn watch(state: AppState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(WATCH_EVERY);
+        loop {
+            tick.tick().await;
+            if let Err(e) = watch_once(&state).await {
+                tracing::debug!(error = %e, "checking on the lyrics listener failed");
+            }
+        }
+    });
+}
+
+async fn watch_once(state: &AppState) -> anyhow::Result<()> {
+    if state.store.ai_drop_stale().await? > 0 {
+        crate::ai_work::sweep_vocals(state).await?;
+    }
+    if !installed(&dir(state)) {
+        return Ok(());
+    }
+    let rest = crate::settings::flag(&state.store, REST, true).await?;
+    let resting = with(|i| i.resting);
+    if is_running() {
+        let idle = rest
+            && !crate::ai_work::local_busy(state).await
+            && !crate::ai_work::local_work_waiting(state).await?;
+        let since = with(|i| {
+            if idle {
+                Some(*i.idle_since.get_or_insert_with(std::time::Instant::now))
+            } else {
+                i.idle_since = None;
+                None
+            }
+        });
+        if since.is_some_and(|s| s.elapsed() >= REST_AFTER) {
+            stop_worker().await;
+            with(|i| {
+                i.resting = true;
+                i.idle_since = None;
+            });
+            note("Resting: nothing to work on. Starts again by itself when there is.");
+            tracing::info!("lyrics listener resting: nothing to work on");
+        }
+    } else if resting && (!rest || crate::ai_work::local_work_waiting(state).await?) {
+        note("Songs to work on: starting again.");
+        tracing::info!("lyrics listener back from resting");
+        start_worker(state).await?;
+    }
+    Ok(())
 }

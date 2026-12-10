@@ -319,6 +319,7 @@ export const api = {
     auto_start: boolean
     listen_on: 'gpu' | 'cpu'
     strippers: number
+    rest: boolean
   }) =>
     put<void>('/ai-listener/settings', s),
   installAiListener: () => post<void>('/ai-listener/install'),

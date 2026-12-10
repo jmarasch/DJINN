@@ -227,6 +227,8 @@ async fn end_party(
     for jukebox in state.all_jukeboxes() {
         jukebox.lock().await.end_party().await?;
     }
+    // Nobody's searching now: free the AI reader's memory until someone does.
+    crate::reader::rest(&state, "the party ended").await;
     Ok(StatusCode::NO_CONTENT)
 }
 

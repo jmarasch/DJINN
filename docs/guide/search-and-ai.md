@@ -105,6 +105,11 @@ you stop typing. Matches it found are marked **read by AI**. A new search takes
 about 2 to 10 seconds on the processor; searches it has read before are
 instant.
 
+The reader rests when nobody has searched for a while (an hour unless you
+change **Rest after no searches for**) and when you end the party, which frees
+the memory it holds. The next search loads it again and takes a few seconds
+longer.
+
 ### NVIDIA graphics cards
 
 If this computer has an NVIDIA graphics card, the AI reader can use it: each

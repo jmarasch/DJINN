@@ -332,6 +332,34 @@ async fn second_opinions(state: &AppState) -> anyhow::Result<bool> {
         && crate::ai_listener::installed(&crate::ai_listener::dir(state)))
 }
 
+/// True if there's a song this computer's listener would be given now:
+/// one an admin asked for, or, while background work may run, one that
+/// needs lyrics, has its vocals separated or waits for a second opinion.
+/// When there's none it can rest (see `ai_listener::watch`).
+pub async fn local_work_waiting(state: &AppState) -> anyhow::Result<bool> {
+    let background = settings::flag(&state.store, WORK_ON, false).await?
+        && crate::background::held(state).await.is_none();
+    let listen = background && settings::flag(&state.store, WORK_NEW, true).await?;
+    let sync = background && settings::flag(&state.store, WORK_SYNC, false).await?;
+    let more = background && second_opinions(state).await?;
+    Ok(state
+        .store
+        .ai_has_work(
+            listen,
+            sync,
+            lookups_off(state).await?,
+            more,
+            LEASE_MS,
+            &skipped_songs(state).await?,
+        )
+        .await?)
+}
+
+/// This computer's listener holds a song (or an import's file).
+pub async fn local_busy(state: &AppState) -> bool {
+    worker_busy(state, crate::ai_listener::LOCAL_KEY_NAME).await
+}
+
 // --- Admin ---
 
 #[derive(Serialize)]
@@ -394,6 +422,8 @@ async fn lookups_off(state: &AppState) -> anyhow::Result<bool> {
 const LINED_UP_SHOWN: i64 = 50;
 
 async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Status>> {
+    // Songs removed or given lyrics meanwhile aren't lined up any more.
+    state.store.ai_drop_stale().await?;
     let mut workers: Vec<WorkerView> = WORKERS
         .lock()
         .ok()
@@ -727,7 +757,7 @@ fn vocals_file(state: &AppState, id: i64) -> std::path::PathBuf {
 }
 
 /// Removes isolated vocals no job wants any more.
-async fn sweep_vocals(state: &AppState) -> anyhow::Result<()> {
+pub(crate) async fn sweep_vocals(state: &AppState) -> anyhow::Result<()> {
     let Ok(mut entries) = tokio::fs::read_dir(vocals_dir(state)).await else {
         return Ok(());
     };
@@ -1112,7 +1142,7 @@ async fn hand_out(state: &AppState, name: &str, asker: Asker, body: Next) -> Api
             "given"
         } else if !work_on {
             "work_off"
-        } else if stripping {
+        } else if stripping && local_work_waiting(state).await? {
             "waiting_vocals"
         } else {
             "no_songs"
