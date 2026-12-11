@@ -59,6 +59,9 @@ pub struct Catalog {
     heard: HashMap<i64, Vec<f32>>,
     /// Each song's artists and genres, for learning from parties.
     links: std::sync::Arc<SongLinks>,
+    /// Each song's own tag's and album's genres, with tags that run several
+    /// together ("Death Metal / R&B") taken apart, for GO's taste and blocks.
+    taste_genres: std::sync::Arc<HashMap<i64, Vec<String>>>,
 }
 
 /// Genres the AI hears in a song with none of its own: the best two, if
@@ -254,27 +257,15 @@ pub fn personal_radio(
     )
 }
 
-/// Each song's genres for someone's taste: its own genre tag's and its
-/// album's (normalized), never what the AI heard, so blocking or liking a
-/// genre goes by what the music says it is.
-pub fn taste_genres(state: &AppState) -> HashMap<i64, Vec<String>> {
-    let Ok(catalog) = state.catalog.read() else {
-        return HashMap::new();
-    };
-    catalog
-        .songs
-        .iter()
-        .filter(|s| !s.own_genres.is_empty() || !s.album_genres.is_empty())
-        .map(|s| {
-            let mut genres: Vec<String> = s.own_genres.clone();
-            for g in &s.album_genres {
-                if !genres.contains(g) {
-                    genres.push(g.clone());
-                }
-            }
-            (s.id, genres)
-        })
-        .collect()
+/// Each song's genres for someone's taste and blocks: its own genre tag's
+/// and its album's (normalized, run-together tags taken apart), never what
+/// the AI heard, so liking or blocking a genre goes by what the music says.
+pub fn taste_genres(state: &AppState) -> std::sync::Arc<HashMap<i64, Vec<String>>> {
+    state
+        .catalog
+        .read()
+        .map(|catalog| std::sync::Arc::clone(&catalog.taste_genres))
+        .unwrap_or_default()
 }
 
 /// Songs radio considers at a time.
@@ -721,6 +712,25 @@ pub async fn refresh(state: &AppState) {
             .collect();
         let lead = leads(&led);
         let eras = eras(&facts, &lead);
+        let parts = |genres: &str| -> Vec<String> {
+            genres
+                .split([',', ';', '|', '/', '\\'])
+                .map(vibe::normalize)
+                .filter(|g| !g.is_empty())
+                .collect()
+        };
+        let taste_genres: HashMap<i64, Vec<String>> = facts
+            .iter()
+            .filter_map(|f| {
+                let mut genres = parts(&f.own_genres);
+                for genre in parts(&f.album_genres) {
+                    if !genres.contains(&genre) {
+                        genres.push(genre);
+                    }
+                }
+                (!genres.is_empty()).then_some((f.id, genres))
+            })
+            .collect();
         let index = SoundIndex::build(rows);
         let feelings = moods.map(|m| song_moods(&heard, &m)).unwrap_or_default();
         // Each artist's own genres, most voted first; for artists
@@ -875,6 +885,7 @@ pub async fn refresh(state: &AppState) {
                 artist_songs,
                 heard,
                 links,
+                taste_genres: std::sync::Arc::new(taste_genres),
             },
         )
     })

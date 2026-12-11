@@ -496,6 +496,11 @@ const ROUTES: &[(Method, &str, Access)] = &[
     ),
     (Method::GET, "/api/go/radio/*", Access::Listener),
     (Method::GET, "/api/go/wild", Access::Listener),
+    (Method::PUT, "/api/go/genre-likes/*", Access::Listener),
+    (Method::DELETE, "/api/go/genre-likes/*", Access::Listener),
+    (Method::GET, "/api/go/blocks", Access::Listener),
+    (Method::PUT, "/api/go/blocks/*/*", Access::Listener),
+    (Method::DELETE, "/api/go/blocks/*/*", Access::Listener),
     (Method::POST, "/api/go/party/*", Access::Listener),
     (Method::GET, "/api/go/submissions", Access::Listener),
     (Method::POST, "/api/go/submissions", Access::Listener),
@@ -2798,6 +2803,62 @@ mod tests {
         assert!(!wild.is_empty());
         assert!(!wild.contains(&ids[0]), "heard just now");
         assert!(!wild.contains(&ids[1]), "lined up");
+
+        // Never play this artist: wild play and radio leave them out until
+        // unblocked, and the list says so under their name.
+        let band = state
+            .store
+            .track(ids[0])
+            .await
+            .unwrap()
+            .unwrap()
+            .artist_id
+            .unwrap();
+        let (status, _, _) = call(Method::PUT, format!("/api/go/blocks/artist/{band}"), None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, text, _) = call(Method::GET, "/api/go/blocks".into(), None).await;
+        assert!(
+            text.contains(r#""kind":"artist""#) && text.contains(r#""name":"Band""#),
+            "{text}"
+        );
+        let (_, text, _) = call(Method::GET, "/api/go/wild".into(), None).await;
+        assert_eq!(text, "[]", "only the blocked artist's songs");
+        let (_, text, _) = call(Method::GET, format!("/api/go/radio/{}", ids[3]), None).await;
+        let radio: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        assert_eq!(radio.len(), 1, "only the song it started from: {text}");
+        let (status, _, _) = call(Method::PUT, "/api/go/blocks/artist/999999".into(), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, _) = call(
+            Method::DELETE,
+            format!("/api/go/blocks/artist/{band}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, text, _) = call(Method::GET, "/api/go/wild".into(), None).await;
+        assert_ne!(text, "[]");
+        // A genre, by name, with odd characters.
+        let genre = "/api/go/blocks/genre/Death%20Metal%20%2F%20R%26B";
+        let (status, _, _) = call(Method::PUT, genre.into(), None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, text, _) = call(Method::GET, "/api/go/blocks".into(), None).await;
+        assert!(text.contains(r#""name":"Death Metal / R&B""#), "{text}");
+        call(Method::DELETE, genre.into(), None).await;
+
+        // Hearts on genres.
+        let (status, _, _) =
+            call(Method::PUT, "/api/go/genre-likes/Synth%20Pop".into(), None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, text, _) = call(Method::GET, "/api/go/likes/ids".into(), None).await;
+        assert!(text.contains(r#""genres":["synth pop"]"#), "{text}");
+        let (_, text, _) = call(Method::GET, "/api/go/likes".into(), None).await;
+        assert!(text.contains(r#""name":"Synth Pop""#), "{text}");
+        call(
+            Method::DELETE,
+            "/api/go/genre-likes/Synth%20Pop".into(),
+            None,
+        )
+        .await;
 
         // Away from home (tests have no address), the party is out of reach.
         let (status, _, _) = call(Method::POST, format!("/api/go/party/{}", ids[1]), None).await;

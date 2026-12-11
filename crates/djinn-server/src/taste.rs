@@ -183,6 +183,46 @@ pub struct Hearts {
     pub genres: HashSet<String>,
 }
 
+/// What someone never wants GO to pick for them.
+#[derive(Clone, Debug, Default)]
+pub struct Blocks {
+    pub artists: HashSet<i64>,
+    pub albums: HashSet<i64>,
+    /// Normalized names.
+    pub genres: HashSet<String>,
+}
+
+impl Blocks {
+    pub fn from_list(list: &[djinn_store::Block]) -> Self {
+        let mut blocks = Self::default();
+        for block in list {
+            match block.kind {
+                djinn_store::BlockKind::Artist => {
+                    blocks.artists.extend(block.reference.parse::<i64>().ok());
+                }
+                djinn_store::BlockKind::Album => {
+                    blocks.albums.extend(block.reference.parse::<i64>().ok());
+                }
+                djinn_store::BlockKind::Genre => {
+                    blocks.genres.insert(block.reference.clone());
+                }
+            }
+        }
+        blocks
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.artists.is_empty() && self.albums.is_empty() && self.genres.is_empty()
+    }
+
+    /// True if GO must never pick this song for them.
+    pub fn covers(&self, place: &Place) -> bool {
+        place.artist.is_some_and(|a| self.artists.contains(&a))
+            || place.album.is_some_and(|a| self.albums.contains(&a))
+            || place.genres.iter().any(|g| self.genres.contains(g))
+    }
+}
+
 /// Someone's taste, worked out once per draw.
 #[derive(Debug, Default)]
 pub struct Taste {
@@ -191,6 +231,7 @@ pub struct Taste {
     artist: HashMap<i64, f32>,
     genre: HashMap<String, f32>,
     settings: Option<Settings>,
+    pub blocks: Blocks,
 }
 
 impl Taste {
@@ -250,6 +291,12 @@ impl Taste {
         }
     }
 
+    /// True if GO must never pick this song for them. Leave such songs out
+    /// of a draw altogether rather than weighing them 0.
+    pub fn blocked(&self, place: &Place) -> bool {
+        self.blocks.covers(place)
+    }
+
     /// How much a song weighs: 1 for an ordinary one, more for what you
     /// like, less for what you don't, within the limits.
     pub fn factor(&self, track: i64, place: &Place) -> f32 {
@@ -285,7 +332,7 @@ impl Taste {
 /// Where every playable song belongs, for weighing a whole library.
 pub struct Library {
     pub songs: Vec<(i64, Option<i64>, Option<i64>)>,
-    genres: HashMap<i64, Vec<String>>,
+    genres: std::sync::Arc<HashMap<i64, Vec<String>>>,
     at: HashMap<i64, usize>,
 }
 
@@ -350,15 +397,23 @@ pub async fn load(
         tracks: liked.tracks.into_iter().collect(),
         albums: liked.albums.into_iter().collect(),
         artists: liked.artists.into_iter().collect(),
-        genres: HashSet::new(),
+        genres: state
+            .store
+            .liked_genres(user_id)
+            .await?
+            .into_iter()
+            .map(|g| g.genre)
+            .collect(),
     };
-    Ok(Taste::build(
+    let mut taste = Taste::build(
         &events,
         &hearts,
         |t| library.place(t),
         djinn_store::now_ms(),
         settings,
-    ))
+    );
+    taste.blocks = Blocks::from_list(&state.store.blocks(user_id).await?);
+    Ok(taste)
 }
 
 #[cfg(test)]
@@ -506,6 +561,27 @@ mod tests {
         assert!(o > f, "{o} {f}");
         // Half as much: the score halves, so the factor is the square root.
         assert!((o - f.sqrt()).abs() < 0.02, "{o} {f}");
+    }
+
+    #[test]
+    fn blocks_cover_artists_albums_and_genres() {
+        let mut taste = build(&[], &Hearts::default());
+        assert!(!taste.blocked(&place(1)));
+        taste.blocks.genres.insert("rock".to_owned());
+        assert!(taste.blocked(&place(600)));
+        assert!(!taste.blocked(&place(1)));
+        taste.blocks = Blocks {
+            artists: [1].into(),
+            ..Blocks::default()
+        };
+        assert!(taste.blocked(&place(300)));
+        let list = [djinn_store::Block {
+            kind: djinn_store::BlockKind::Album,
+            reference: "2".to_owned(),
+            name: "B".to_owned(),
+            at: 0,
+        }];
+        assert!(Blocks::from_list(&list).covers(&place(700)));
     }
 
     #[test]

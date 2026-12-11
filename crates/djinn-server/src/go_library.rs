@@ -10,8 +10,8 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use djinn_store::{
-    GoPlaylist, GoPlaylistDetail, GoPrefs, LikeKind, Liked, LikedIds, Played, RadioWander,
-    RequestOrigin, Resume, Track, User,
+    Block, BlockKind, GoPlaylist, GoPlaylistDetail, GoPrefs, LikeKind, Liked, LikedIds, Played,
+    RadioWander, RequestOrigin, Resume, Track, User,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -42,6 +42,12 @@ pub fn router() -> Router<AppState> {
         .route("/go/likes", get(liked))
         .route("/go/likes/ids", get(liked_ids))
         .route("/go/likes/{kind}/{id}", put(like).delete(unlike))
+        .route(
+            "/go/genre-likes/{name}",
+            put(like_genre).delete(unlike_genre),
+        )
+        .route("/go/blocks", get(blocks))
+        .route("/go/blocks/{kind}/{reference}", put(block).delete(unblock))
         .route("/go/plays", post(played))
         .route("/go/offline/versions", post(offline_versions))
         .route("/go/offline-suggested", get(offline_suggested))
@@ -123,6 +129,108 @@ async fn liked(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<Like
     Ok(Json(state.store.liked(me.user.id).await?))
 }
 
+/// A genre as songs' genres are matched, from how a page names it.
+pub fn genre_key(name: &str) -> ApiResult<String> {
+    let key = djinn_library::vibe::normalize(name);
+    if key.is_empty() || key.chars().count() > MAX_GENRE {
+        return Err(ApiError::bad_request("that isn't a genre"));
+    }
+    Ok(key)
+}
+
+/// Longest genre name a heart or block takes.
+const MAX_GENRE: usize = 100;
+
+async fn like_genre(
+    me: GoUser,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<StatusCode> {
+    let key = genre_key(&name)?;
+    state
+        .store
+        .set_genre_like(me.user.id, &key, name.trim(), true)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unlike_genre(
+    me: GoUser,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<StatusCode> {
+    let key = genre_key(&name)?;
+    state
+        .store
+        .set_genre_like(me.user.id, &key, "", false)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// What you never want GO to pick for you.
+async fn blocks(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<Vec<Block>>> {
+    Ok(Json(state.store.blocks(me.user.id).await?))
+}
+
+/// The reference a block is kept under, and the name to show: an
+/// artist's or album's id (which must exist), or a genre's key.
+async fn block_target(
+    state: &AppState,
+    kind: BlockKind,
+    reference: &str,
+) -> ApiResult<(String, String)> {
+    let id = || reference.parse::<i64>().map_err(|_| ApiError::not_found());
+    match kind {
+        BlockKind::Artist => {
+            let artist = state
+                .store
+                .artist(id()?)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+            Ok((artist.artist.id.to_string(), artist.artist.name))
+        }
+        BlockKind::Album => {
+            let album = state
+                .store
+                .album(id()?)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+            Ok((album.album.id.to_string(), album.album.title))
+        }
+        BlockKind::Genre => Ok((genre_key(reference)?, reference.trim().to_owned())),
+    }
+}
+
+async fn block(
+    me: GoUser,
+    State(state): State<AppState>,
+    Path((kind, reference)): Path<(BlockKind, String)>,
+) -> ApiResult<StatusCode> {
+    let (key, name) = block_target(&state, kind, &reference).await?;
+    state
+        .store
+        .set_block(me.user.id, kind, &key, &name, true)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Unblocking works even for an artist or album since removed.
+async fn unblock(
+    me: GoUser,
+    State(state): State<AppState>,
+    Path((kind, reference)): Path<(BlockKind, String)>,
+) -> ApiResult<StatusCode> {
+    let key = match kind {
+        BlockKind::Genre => genre_key(&reference)?,
+        _ => reference.trim().to_owned(),
+    };
+    state
+        .store
+        .set_block(me.user.id, kind, &key, "", false)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn liked_ids(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<LikedIds>> {
     Ok(Json(state.store.liked_ids(me.user.id).await?))
 }
@@ -184,12 +292,23 @@ async fn offline_suggested(
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<Track>>> {
     downloads_allowed(&state, &me).await?;
-    Ok(Json(
-        state
-            .store
-            .worth_keeping(me.user.id, OFFLINE_SUGGESTIONS)
-            .await?,
-    ))
+    let mut songs = state
+        .store
+        .worth_keeping(me.user.id, OFFLINE_SUGGESTIONS)
+        .await?;
+    // Never what you blocked.
+    let blocks = crate::taste::Blocks::from_list(&state.store.blocks(me.user.id).await?);
+    if !blocks.is_empty() {
+        let genres = crate::smart::taste_genres(&state);
+        songs.retain(|t| {
+            !blocks.covers(&crate::taste::Place {
+                album: t.album_id,
+                artist: t.artist_id,
+                genres: genres.get(&t.id).map_or(&[], Vec::as_slice),
+            })
+        });
+    }
+    Ok(Json(songs))
 }
 
 async fn downloads_allowed(state: &AppState, me: &GoUser) -> ApiResult<()> {
@@ -485,17 +604,15 @@ async fn radio(
             .into_iter()
             .filter(|(t, _)| !heard.contains(t))
             .collect();
-    let ranked = if ranked.is_empty() {
-        ranked
-    } else {
-        let songs = crate::taste::Library::load(&state).await?;
-        let taste = crate::taste::load(&state, me.user.id, &songs).await?;
-        let share = crate::taste::radio_share(&state.store).await?;
-        ranked
-            .into_iter()
-            .map(|(t, w)| (t, w * taste.factor(t, &songs.place(t)).powf(share)))
-            .collect()
-    };
+    // Never what you blocked; the rest lightly by your taste.
+    let songs = crate::taste::Library::load(&state).await?;
+    let taste = crate::taste::load(&state, me.user.id, &songs).await?;
+    let share = crate::taste::radio_share(&state.store).await?;
+    let ranked: Vec<(i64, f32)> = ranked
+        .into_iter()
+        .filter(|(t, _)| !taste.blocked(&songs.place(*t)))
+        .map(|(t, w)| (t, w * taste.factor(t, &songs.place(t)).powf(share)))
+        .collect();
     let mut ids = if ranked.is_empty() {
         fallback_radio(&state, &seed).await?
     } else {
@@ -529,7 +646,7 @@ async fn radio(
         // Skipped songs are out of the draw; better last than a radio that stops.
         ids.extend(skipped_list.iter().copied().filter(|t| !heard.contains(t)));
     }
-    ids.retain(|t| !heard.contains(t));
+    ids.retain(|t| !heard.contains(t) && !taste.blocked(&songs.place(*t)));
     // Stable: keeps the drawn order within "not skipped" and "skipped".
     ids.sort_by_key(|t| skipped.contains(t));
     ids.truncate(RADIO_SONGS);
@@ -569,6 +686,7 @@ async fn wild(
     let taste = crate::taste::load(&state, me.user.id, &songs).await?;
     let weighted: Vec<(i64, f32)> = library
         .iter()
+        .filter(|&&id| !taste.blocked(&songs.place(id)))
         .map(|&id| (id, taste.factor(id, &songs.place(id))))
         .collect();
     let artist_of = |id: i64| songs.artist(id);

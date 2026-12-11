@@ -26,6 +26,8 @@ pub struct LikedIds {
     pub tracks: Vec<i64>,
     pub albums: Vec<i64>,
     pub artists: Vec<i64>,
+    /// Hearted genres, normalized.
+    pub genres: Vec<String>,
 }
 
 /// Everything a person likes, newest first.
@@ -34,6 +36,7 @@ pub struct Liked {
     pub tracks: Vec<Track>,
     pub albums: Vec<Album>,
     pub artists: Vec<ArtistSummary>,
+    pub genres: Vec<crate::LikedGenre>,
 }
 
 /// A song from someone's history.
@@ -206,6 +209,12 @@ impl Store {
             tracks: self.like_ids(user_id, LikeKind::Track).await?,
             albums: self.like_ids(user_id, LikeKind::Album).await?,
             artists: self.like_ids(user_id, LikeKind::Artist).await?,
+            genres: self
+                .liked_genres(user_id)
+                .await?
+                .into_iter()
+                .map(|g| g.genre)
+                .collect(),
         })
     }
 
@@ -225,6 +234,7 @@ impl Store {
             tracks: self.tracks_by_ids(&ids.tracks).await?,
             albums,
             artists: self.artists_by_ids(&ids.artists).await?,
+            genres: self.liked_genres(user_id).await?,
         })
     }
 
