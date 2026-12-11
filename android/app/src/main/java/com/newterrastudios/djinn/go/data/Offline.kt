@@ -262,6 +262,11 @@ class Prefs(context: Context, private val scope: () -> String = { "" }) {
         set(value) = prefs.edit { putLong("update_declined", value) }
 
     /** Genres as a map rather than a list. */
+    /** "Are you sure?" before never playing something, on this phone. */
+    var askBeforeBlocking: Boolean
+        get() = prefs.getBoolean("ask_before_blocking", true)
+        set(value) = prefs.edit { putBoolean("ask_before_blocking", value) }
+
     var genreCloud: Boolean
         get() = prefs.getBoolean("genre_cloud", false)
         set(value) = prefs.edit { putBoolean("genre_cloud", value) }

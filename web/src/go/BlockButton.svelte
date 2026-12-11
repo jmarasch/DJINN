@@ -4,8 +4,7 @@
   import { t } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
   import type { BlockKind } from '../lib/types'
-  import { isBlocked, setBlock } from './player.svelte'
-  import { ui } from './ui.svelte'
+  import { askToBlock, isBlocked, setBlock } from './player.svelte'
 
   let { kind, ref, name, size = 22 }: { kind: BlockKind; ref: string | number; name: string; size?: number } = $props()
 
@@ -22,7 +21,7 @@
     e.preventDefault()
     e.stopPropagation()
     if (blocked) setBlock(kind, ref, false)
-    else ui.blocking = { kind, ref, name }
+    else askToBlock(kind, ref, name)
   }}
 >
   <Icon name="heart-off" {size} />

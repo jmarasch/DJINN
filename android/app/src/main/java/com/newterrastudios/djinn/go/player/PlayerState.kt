@@ -335,6 +335,29 @@ class PlayerState(private val api: GoApi) {
         controller?.sendCustomCommand(SKIP_PLAY_LESS, android.os.Bundle.EMPTY)
     }
 
+    /**
+     * Never this song again (or its album or artist): everything in the queue
+     * that [matches] goes, and the song playing is skipped as "play less" and
+     * then taken out too.
+     */
+    fun dropAndSkip(matches: (MediaItem) -> Boolean) {
+        val player = controller ?: return
+        val playing = player.currentMediaItemIndex
+        for (i in player.mediaItemCount - 1 downTo 0) {
+            if (i != playing && matches(player.getMediaItemAt(i))) player.removeMediaItem(i)
+        }
+        val at = player.currentMediaItemIndex
+        val gone = player.currentMediaItem?.mediaId ?: return
+        val sent = player.sendCustomCommand(SKIP_PLAY_LESS, android.os.Bundle.EMPTY)
+        scope.launch {
+            runCatching { sent.await() }
+            val now = controller ?: return@launch
+            if (at < now.mediaItemCount && now.currentMediaItemIndex != at && now.getMediaItemAt(at).mediaId == gone) {
+                now.removeMediaItem(at)
+            }
+        }
+    }
+
     /** To the song's start, or the song before if just begun. */
     fun previous() {
         controller?.seekToPrevious()

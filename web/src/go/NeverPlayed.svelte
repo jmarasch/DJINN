@@ -1,11 +1,11 @@
 <script lang="ts">
-  // Your account's list of artists, albums and genres DJINN GO never plays
-  // for you, each with a way to play it again.
+  // Your account's list of songs, artists, albums and genres DJINN GO never
+  // plays for you, each with a way to play it again, and whether to ask first.
   import { api } from '../lib/api'
   import { t } from '../lib/i18n.svelte'
   import Icon from '../lib/Icon.svelte'
   import type { GoBlock } from '../lib/types'
-  import { blockId, blocks, setBlock } from './player.svelte'
+  import { blockAsk, blockId, blocks, setBlock, setBlockAsk } from './player.svelte'
 
   let list = $state<GoBlock[] | null>(null)
 
@@ -32,11 +32,15 @@
   {#each shown as block (block.kind + block.ref)}
     <div class="never-row">
       <Icon name="heart-off" size={18} />
-      <a href={href(block)}>{block.name}</a>
+      {#if block.kind === 'track'}<span class="name">{block.name}</span>{:else}<a href={href(block)}>{block.name}</a>{/if}
       <span class="muted small">{t(`gb.kind_${block.kind}`)}</span>
       <button onclick={() => setBlock(block.kind, block.ref, false)}>{t('gb.unblock')}</button>
     </div>
   {/each}
+  <label class="switch ask">
+    <input type="checkbox" checked={blockAsk.on} onchange={(e) => setBlockAsk(e.currentTarget.checked)} />
+    {t('gb.ask_setting')}
+  </label>
 </section>
 
 <style>
@@ -55,7 +59,11 @@
     border: 1px solid var(--edge);
   }
 
-  .never-row a {
+  .ask {
+    margin-top: 10px;
+  }
+
+  .never-row a, .never-row .name {
     flex: 1;
     min-width: 0;
     overflow: hidden;

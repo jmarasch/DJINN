@@ -147,7 +147,7 @@ export interface Liked {
   genres?: LikedGenre[]
 }
 
-export type BlockKind = 'artist' | 'album' | 'genre'
+export type BlockKind = 'artist' | 'album' | 'genre' | 'track'
 
 /** Something you asked DJINN GO never to play for you. */
 export interface GoBlock {

@@ -3,13 +3,15 @@
   import Art from '../lib/Art.svelte'
   import Icon from '../lib/Icon.svelte'
   import type { Track } from '../lib/types'
-  import { current, likes, toggleLike } from './player.svelte'
+  import { current, isBlocked, likes, setBlock, toggleLike } from './player.svelte'
+  import { t } from '../lib/i18n.svelte'
   import { ui } from './ui.svelte'
 
   let { track, onplay }: { track: Track; onplay: () => void } = $props()
 
   const playing = $derived(current()?.id === track.id)
   const liked = $derived(likes.track.has(track.id))
+  const blocked = $derived(isBlocked('track', track.id))
 </script>
 
 <div class="tile" class:playing>
@@ -19,6 +21,16 @@
   <div class="text">
     <button class="title ellipsis" onclick={onplay}>{track.title}</button>
     <div class="actions">
+      {#if blocked}
+      <button
+        class="icon"
+        aria-label={t('gb.unblock_named', { name: track.title })}
+        title={t('gb.unblock_named', { name: track.title })}
+        onclick={() => setBlock('track', track.id, false)}
+      >
+        <Icon name="heart-off" size={18} />
+      </button>
+      {:else}
       <button
         class="icon"
         class:liked
@@ -28,6 +40,7 @@
       >
         <Icon name={liked ? 'heart' : 'heart-outline'} size={18} />
       </button>
+      {/if}
       <button class="icon" aria-label="More for {track.title}" onclick={() => (ui.menu = track)}>
         <Icon name="more" size={18} />
       </button>

@@ -198,6 +198,14 @@ async fn block_target(
             Ok((album.album.id.to_string(), album.album.title))
         }
         BlockKind::Genre => Ok((genre_key(reference)?, reference.trim().to_owned())),
+        BlockKind::Track => {
+            let track = state
+                .store
+                .track(id()?)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+            Ok((track.id.to_string(), track.title))
+        }
     }
 }
 
@@ -302,6 +310,7 @@ async fn offline_suggested(
         let genres = crate::smart::taste_genres(&state);
         songs.retain(|t| {
             !blocks.covers(&crate::taste::Place {
+                song: t.id,
                 album: t.album_id,
                 artist: t.artist_id,
                 genres: genres.get(&t.id).map_or(&[], Vec::as_slice),

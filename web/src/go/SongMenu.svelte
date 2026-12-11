@@ -6,7 +6,7 @@
   import Sheet from '../lib/Sheet.svelte'
   import { app, toast } from '../lib/state.svelte'
   import Icon from '../lib/Icon.svelte'
-  import { addToEnd, isBlocked, likes, playNext, setBlock, startRadio, toggleLike } from './player.svelte'
+  import { addToEnd, askToBlock, isBlocked, likes, playNext, setBlock, startRadio, toggleLike } from './player.svelte'
   import { ui } from './ui.svelte'
 
   const track = $derived(ui.menu)
@@ -60,6 +60,7 @@
       <button onclick={() => act(() => (ui.adding = [song]))}>{t('menu.add_to_playlist')}</button>
       {#if song.album_id}<a class="button" href="#/album/{song.album_id}" onclick={close}>{t('menu.go_to_album')}</a>{/if}
       {#if song.artist_id}<a class="button" href="#/artist/{song.artist_id}" onclick={close}>{t('menu.go_to_artist')}</a>{/if}
+      {@render never('track', song.id, song.title)}
       {#if song.artist_id && song.artist}{@render never('artist', song.artist_id, song.artist)}{/if}
       {#if song.album_id && song.album}{@render never('album', song.album_id, song.album)}{/if}
       <button onclick={sendToParty}>{t('menu.send_to_party')}</button>
@@ -68,11 +69,11 @@
     </div>
   </Sheet>
 {/if}
-{#snippet never(kind: 'artist' | 'album', id: number, name: string)}
+{#snippet never(kind: 'track' | 'artist' | 'album', id: number, name: string)}
   {#if isBlocked(kind, id)}
     <button onclick={() => act(() => setBlock(kind, id, false))}><Icon name="heart-off" /> {t(`gb.unblock_${kind}`)}</button>
   {:else}
-    <button onclick={() => act(() => (ui.blocking = { kind, ref: id, name }))}><Icon name="heart-off" /> {t(`gb.block_${kind}`)}</button>
+    <button onclick={() => act(() => askToBlock(kind, id, name))}><Icon name="heart-off" /> {t(`gb.block_${kind}`)}</button>
   {/if}
 {/snippet}
 {#if reporting}

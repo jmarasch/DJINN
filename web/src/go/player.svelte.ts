@@ -14,6 +14,7 @@ import { api } from '../lib/api'
 import { toast } from '../lib/state.svelte'
 import type { BlockKind, GoBlock, GoPrefs, LikeKind, PlayLinks, Track } from '../lib/types'
 import { genreKey } from '../lib/format'
+import { ui } from './ui.svelte'
 
 export type Repeat = 'off' | 'all' | 'one'
 
@@ -127,6 +128,75 @@ export async function setBlock(kind: BlockKind, ref: string | number, on: boolea
     else blocks.add(id)
     toast(e instanceof Error ? e.message : t('gp2.save_failed'), true)
   }
+}
+
+const ASK_KEY = 'djinn.go.ask-before-never'
+
+function readAsk(): boolean {
+  try {
+    return localStorage.getItem(ASK_KEY) !== 'no'
+  } catch {
+    return true
+  }
+}
+
+/** Whether "Never play" asks "Are you sure?" first, on this device. */
+export const blockAsk = $state({ on: readAsk() })
+
+export function setBlockAsk(on: boolean) {
+  blockAsk.on = on
+  try {
+    localStorage.setItem(ASK_KEY, on ? 'yes' : 'no')
+  } catch {
+    // Not remembered.
+  }
+}
+
+/** Never play this: asks first unless told not to on this device. */
+export function askToBlock(kind: BlockKind, ref: string | number, name: string) {
+  if (blockAsk.on) ui.blocking = { kind, ref, name }
+  else setBlock(kind, ref, true)
+}
+
+/** Never play the song playing, its album or its artist again: it stops,
+ * everything in the queue that matches goes, and the next song plays. */
+export async function neverPlayCurrent(kind: 'track' | 'album' | 'artist') {
+  const song = current()
+  if (!song) return
+  const ref = kind === 'track' ? song.id : kind === 'album' ? song.album_id : song.artist_id
+  if (ref === null || ref === undefined) return
+  const saved = setBlock(kind, ref, true)
+  const matches = (t: Track) =>
+    kind === 'track' ? t.id === song.id : kind === 'album' ? t.album_id === ref : t.artist_id === ref
+  // Counts against it, like "play less".
+  if (heardMs <= 0) heardMs = 1
+  report(true)
+  decks[active].pause()
+  const here = player.index
+  for (const t of player.queue) {
+    if (matches(t)) {
+      added.delete(t)
+      addedToEnd.delete(t)
+    }
+  }
+  const before = player.queue.slice(0, here).filter((t) => !matches(t))
+  const rest = player.queue.slice(here + 1).filter((t) => !matches(t))
+  player.queue = [...before, ...rest]
+  unshuffled = unshuffled.filter((t) => !matches(t))
+  preloaded = null
+  let at = before.length
+  if (at >= player.queue.length && player.radio && player.queue.length) {
+    // Radio and wild play find more, now without what was just blocked.
+    await saved
+    await extendRadio()
+  }
+  if (at >= player.queue.length) at = player.repeat === 'all' && player.queue.length ? 0 : -1
+  if (at < 0) {
+    stop()
+    return
+  }
+  player.index = at
+  start(at)
 }
 
 export async function toggleLike(kind: LikeKind, id: number) {

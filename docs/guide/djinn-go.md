@@ -76,15 +76,21 @@ listeners. Tailscale addresses count as home.
   starts. Nobody else's listening changes yours, and yours never changes the
   party's. Genre pages have a heart too, which lifts the genre's songs like a
   heart on an artist.
-- **Never play an artist, album or genre.** The crossed-out heart on an
-  artist's, album's or genre's page (or **Never Play This Artist** and
-  **Never Play This Album** in a song's menu) asks if you're sure, then wild
-  play, radio and the phone's suggested downloads leave all of its songs out.
-  A genre counts by the song's own genre tag and its album's. You can still
-  find and play them yourself, and search marks them. Tap the lit mark to
-  play it again, or see everything in **Your account > Never played for you**
-  (in the Android app, **Settings**). Only you are affected; the party plays
-  as before.
+- **Never play a song, artist, album or genre.** The crossed-out heart on an
+  artist's, album's or genre's page (or **Never Play This Song**, **Never
+  Play This Artist** and **Never Play This Album** in a song's menu) asks if
+  you're sure, then wild play, radio and the phone's suggested downloads leave
+  all of its songs out. Tick **Don't ask me again** to skip the question on
+  that device (turn it back on under **Never played for you**). On the player,
+  the crossed-out heart sits at the far end of the buttons below the song, so
+  it isn't hit by accident: it pauses the song and asks whether to never play
+  the song, its album or its artist again; choosing one stops the song, takes
+  everything that matches out of your queue and plays the next song. A genre
+  counts by the song's own genre tag and its album's. You can still find and
+  play them yourself, and lists and search show the crossed-out heart in
+  place of the heart. Tap it to play it again, or see everything in **Your
+  account > Never played for you** (in the Android app, **Settings**). Only
+  you are affected; the party plays as before.
 - **Your music:** your liked songs, albums, artists and genres (the heart), your
   playlists, and your history. Share a playlist with other GO listeners if
   your role allows it.

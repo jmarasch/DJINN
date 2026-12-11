@@ -896,7 +896,7 @@ fun LibraryScreen(nav: Nav) {
                             title = artist.name,
                             subtitle = (listOfNotNull(if (artist.albums > 0) "${artist.albums} albums" else null, "${artist.trackCount} songs")).joinToString(" · "),
                             onClick = { nav.push(Screen.Artist(artist.id)) },
-                            corner = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav) },
+                            corner = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
                         )
                     },
                 ) { artist ->
@@ -910,7 +910,7 @@ fun LibraryScreen(nav: Nav) {
                             .joinToString(" · "),
                         art = { Art(nav.api.artUrl(artist.artHash), 52.dp, CircleShape) },
                         onClick = { nav.push(Screen.Artist(artist.id)) },
-                        end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav) },
+                        end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
                     )
                 }
             }
@@ -935,7 +935,7 @@ fun LibraryScreen(nav: Nav) {
                             title = album.title,
                             subtitle = listOfNotNull(album.artist, album.year?.toString()).joinToString(" · "),
                             onClick = { nav.push(Screen.Album(album.id)) },
-                            corner = { LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav) },
+                            corner = { LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav, "album") },
                         )
                     },
                 ) { album ->
@@ -957,6 +957,10 @@ fun LibraryScreen(nav: Nav) {
                             subtitle = song.artist,
                             onClick = { nav.startRadio(song) },
                             corner = {
+                                if (nav.isBlocked("track", song.id.toString())) {
+                                    UnblockHeart("track", song.id.toString(), song.title, nav, 20.dp, Modifier.size(36.dp))
+                                    return@Tile
+                                }
                                 val liked = song.id in nav.liked
                                 IconButton(onClick = { nav.scope.launch { nav.setLiked(song.id, !liked) } }, modifier = Modifier.size(36.dp)) {
                                     Icon(
@@ -1032,7 +1036,7 @@ private fun LikedTab(nav: Nav) {
                         subtitle = "${artist.trackCount} songs",
                         art = { Art(nav.api.artUrl(artist.artHash), 44.dp, CircleShape) },
                         onClick = { nav.push(Screen.Artist(artist.id)) },
-                        end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav) },
+                        end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
                     )
                 }
             }
@@ -1177,10 +1181,15 @@ val SONG_SORTS = listOf(
     "oldest" to "library.oldest",
 )
 
-/** A heart for an album or artist. Shows at once, and goes back if the server can't be told. */
+/** A heart for an album or artist (or the crossed-out heart if never played). Shows at once, and goes back if the server can't be told. */
 @UnstableApi
 @Composable
-internal fun LikeHeart(id: Long, likes: MutableList<Long>, name: String, set: suspend (Long, Boolean) -> Unit, nav: Nav) {
+internal fun LikeHeart(id: Long, likes: MutableList<Long>, name: String, set: suspend (Long, Boolean) -> Unit, nav: Nav, kind: String) {
+    // Never played for you: the crossed-out heart instead, and a tap plays it again.
+    if (nav.isBlocked(kind, id.toString())) {
+        UnblockHeart(kind, id.toString(), name, nav)
+        return
+    }
     val liked = id in likes
     IconButton(onClick = {
         val on = !liked
@@ -1229,7 +1238,7 @@ private fun AlbumRow(album: Album, nav: Nav) {
             .joinToString(" · "),
         art = { Art(nav.api.artUrl(album.artHash, 256), 68.dp, RoundedCornerShape(14.dp)) },
         onClick = { nav.push(Screen.Album(album.id)) },
-        end = { LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav) },
+        end = { LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav, "album") },
     )
 }
 
@@ -1271,7 +1280,7 @@ fun AlbumScreen(id: Long, nav: Nav) {
                                 Text(t("go.radio"), Modifier.padding(start = 6.dp))
                             }
                         }
-                        LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav)
+                        LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav, "album")
                         BlockButton("album", album.id.toString(), album.title, nav)
                     }
                     if (album.tracks.isNotEmpty()) {
@@ -1345,7 +1354,7 @@ fun ArtistScreen(id: Long, nav: Nav) {
                                 Text(t("go.radio"), Modifier.padding(start = 6.dp))
                             }
                         }
-                        LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav)
+                        LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist")
                         BlockButton("artist", artist.id.toString(), artist.name, nav)
                     }
                     artist.bio?.let {
@@ -1395,7 +1404,7 @@ fun ArtistScreen(id: Long, nav: Nav) {
                         subtitle = listOfNotNull(other.genres?.split(",")?.take(3)?.joinToString(", ") { it.trim() }).firstOrNull(),
                         art = { Art(nav.api.artUrl(other.artHash), 52.dp, CircleShape) },
                         onClick = { nav.push(Screen.Artist(other.id)) },
-                        end = { LikeHeart(other.id, nav.likedArtists, other.name, nav.api::setArtistLike, nav) },
+                        end = { LikeHeart(other.id, nav.likedArtists, other.name, nav.api::setArtistLike, nav, "artist") },
                     )
                 }
             }
@@ -1602,7 +1611,7 @@ private fun GenreArtists(name: String, page: GenrePage, nav: Nav) {
                             .background(Color.Black.copy(alpha = 0.45f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav)
+                        LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist")
                     }
                 }
                 Text(
@@ -2005,7 +2014,7 @@ fun SearchScreen(nav: Nav) {
                         subtitle = null,
                         art = { Art(nav.api.artUrl(artist.artHash), 44.dp, CircleShape) },
                         onClick = { nav.push(Screen.Artist(artist.id)) },
-                        end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav) },
+                        end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
                     )
                 }
             }
@@ -2182,6 +2191,10 @@ private fun SongShelfTile(song: Track, nav: Nav) {
             subtitle = song.artist,
             onClick = { nav.startRadio(song) },
             corner = {
+                if (nav.isBlocked("track", song.id.toString())) {
+                    UnblockHeart("track", song.id.toString(), song.title, nav, 20.dp, Modifier.size(34.dp))
+                    return@Tile
+                }
                 val liked = song.id in nav.liked
                 IconButton(onClick = { nav.scope.launch { nav.setLiked(song.id, !liked) } }, modifier = Modifier.size(34.dp)) {
                     Icon(
@@ -2205,7 +2218,7 @@ private fun AlbumShelfTile(album: Album, nav: Nav) {
             title = album.title,
             subtitle = listOfNotNull(album.artist, album.year?.toString()).joinToString(" · "),
             onClick = { nav.push(Screen.Album(album.id)) },
-            corner = { LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav) },
+            corner = { LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav, "album") },
         )
     }
 }
@@ -2219,7 +2232,7 @@ private fun ArtistShelfTile(artist: ArtistSummary, nav: Nav) {
             title = artist.name,
             subtitle = "${artist.trackCount} songs",
             onClick = { nav.push(Screen.Artist(artist.id)) },
-            corner = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav) },
+            corner = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
         )
     }
 }

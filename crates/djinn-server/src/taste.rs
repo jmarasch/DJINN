@@ -168,6 +168,7 @@ pub struct Event {
 /// What a song belongs to.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Place<'a> {
+    pub song: i64,
     pub album: Option<i64>,
     pub artist: Option<i64>,
     /// Its own genre tag's genres and its album's; never what the AI heard.
@@ -186,6 +187,7 @@ pub struct Hearts {
 /// What someone never wants GO to pick for them.
 #[derive(Clone, Debug, Default)]
 pub struct Blocks {
+    pub songs: HashSet<i64>,
     pub artists: HashSet<i64>,
     pub albums: HashSet<i64>,
     /// Normalized names.
@@ -206,18 +208,25 @@ impl Blocks {
                 djinn_store::BlockKind::Genre => {
                     blocks.genres.insert(block.reference.clone());
                 }
+                djinn_store::BlockKind::Track => {
+                    blocks.songs.extend(block.reference.parse::<i64>().ok());
+                }
             }
         }
         blocks
     }
 
     pub fn is_empty(&self) -> bool {
-        self.artists.is_empty() && self.albums.is_empty() && self.genres.is_empty()
+        self.songs.is_empty()
+            && self.artists.is_empty()
+            && self.albums.is_empty()
+            && self.genres.is_empty()
     }
 
     /// True if GO must never pick this song for them.
     pub fn covers(&self, place: &Place) -> bool {
-        place.artist.is_some_and(|a| self.artists.contains(&a))
+        self.songs.contains(&place.song)
+            || place.artist.is_some_and(|a| self.artists.contains(&a))
             || place.album.is_some_and(|a| self.albums.contains(&a))
             || place.genres.iter().any(|g| self.genres.contains(g))
     }
@@ -357,6 +366,7 @@ impl Library {
             .get(&track)
             .map_or((None, None), |&i| (self.songs[i].1, self.songs[i].2));
         Place {
+            song: track,
             album,
             artist,
             genres: self.genres.get(&track).map_or(&[], Vec::as_slice),
@@ -439,12 +449,14 @@ mod tests {
             std::sync::LazyLock::new(|| vec!["rock".to_owned()]);
         if track <= 500 {
             Place {
+                song: track,
                 album: Some(1),
                 artist: Some(1),
                 genres: &POP,
             }
         } else {
             Place {
+                song: track,
                 album: Some(2),
                 artist: Some(2),
                 genres: &ROCK,
@@ -582,6 +594,15 @@ mod tests {
             at: 0,
         }];
         assert!(Blocks::from_list(&list).covers(&place(700)));
+        let list = [djinn_store::Block {
+            kind: djinn_store::BlockKind::Track,
+            reference: "7".to_owned(),
+            name: "A Song".to_owned(),
+            at: 0,
+        }];
+        let blocks = Blocks::from_list(&list);
+        assert!(blocks.covers(&place(7)));
+        assert!(!blocks.covers(&place(8)));
     }
 
     #[test]

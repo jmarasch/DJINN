@@ -7,7 +7,8 @@
   import Icon from '../lib/Icon.svelte'
   import LyricsMark from '../lib/LyricsMark.svelte'
   import type { Track } from '../lib/types'
-  import { current, likes, toggleLike } from './player.svelte'
+  import { current, isBlocked, likes, setBlock, toggleLike } from './player.svelte'
+  import { t } from '../lib/i18n.svelte'
   import { ui } from './ui.svelte'
 
   let {
@@ -19,6 +20,8 @@
 
   const playing = $derived(current()?.id === track.id)
   const liked = $derived(likes.track.has(track.id))
+  /** Never played for you: the crossed-out heart, and a tap plays it again. */
+  const blocked = $derived(isBlocked('track', track.id))
   /** Taps on the heart since this row showed, so its count follows without a reload. */
   let delta = $state(0)
   const shown = $derived(Math.max(0, (track.likes ?? 0) + delta))
@@ -50,6 +53,16 @@
       <a class="genre-chip" href="#/genre/{encodeURIComponent(genre)}">{genre}</a>
     {/each}
   </span>
+  {#if blocked}
+  <button
+    class="icon heart never"
+    aria-label={t('gb.unblock_named', { name: track.title })}
+    title={t('gb.unblock_named', { name: track.title })}
+    onclick={() => setBlock('track', track.id, false)}
+  >
+    <Icon name="heart-off" size={20} />
+  </button>
+  {:else}
   <button
     class="icon heart"
     class:liked
@@ -63,6 +76,7 @@
     <Icon name={liked ? 'heart' : 'heart-outline'} size={20} />
     <span class="count">{shown.toLocaleString()}</span>
   </button>
+  {/if}
   <button class="icon" aria-label="More for {track.title}" onclick={() => (ui.menu = track)}>
     <Icon name="more" size={20} />
   </button>

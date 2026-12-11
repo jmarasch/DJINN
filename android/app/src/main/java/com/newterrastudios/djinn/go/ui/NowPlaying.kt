@@ -21,6 +21,7 @@ import com.newterrastudios.djinn.go.player.albumId
 import com.newterrastudios.djinn.go.player.artistId
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.zIndex
 import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Arrangement
@@ -329,7 +330,9 @@ fun NowPlayingScreen(nav: Nav) {
                 }
                 if (id != null) {
                     val liked = id in nav.liked
-                    Row {
+                    var asking by remember { mutableStateOf<Boolean?>(null) }
+                    Box(Modifier.fillMaxWidth()) {
+                    Row(Modifier.align(Alignment.Center)) {
                         IconButton(onClick = {
                             scope.launch { nav.setLiked(id, !liked) }
                         }) {
@@ -355,6 +358,40 @@ fun NowPlayingScreen(nav: Nav) {
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                        }
+                    }
+                    if (casting == null) {
+                        // Off at the far side, away from the others, so it isn't hit by accident.
+                        val lit = nav.isBlocked("track", id.toString()) ||
+                            item.albumId?.let { nav.isBlocked("album", it.toString()) } == true ||
+                            item.artistId?.let { nav.isBlocked("artist", it.toString()) } == true
+                        val label = t("gb.now_button")
+                        IconButton(
+                            onClick = {
+                                val resume = player.playing
+                                if (resume) player.toggle()
+                                asking = resume
+                            },
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .semantics { contentDescription = label },
+                        ) {
+                            NeverIcon(lit = lit)
+                        }
+                    }
+                    }
+                    asking?.let { wasPlaying ->
+                        NeverPlayNow(
+                            song = item.mediaMetadata.title?.toString() ?: "",
+                            songId = id,
+                            album = item.mediaMetadata.albumTitle?.toString(),
+                            albumId = item.albumId,
+                            artist = item.mediaMetadata.artist?.toString(),
+                            artistId = item.artistId,
+                            nav = nav,
+                        ) { resume ->
+                            asking = null
+                            if (resume && wasPlaying) player.toggle()
                         }
                     }
                 }
@@ -572,13 +609,18 @@ fun SongMenu(track: Track, nav: Nav) {
         track.artistId?.let { artist ->
             MenuRow(t("menu.go_to_artist"), Icons.Default.Person) { then { nav.goTo(Screen.Artist(artist)) } }
         }
+        if (nav.isBlocked("track", track.id.toString())) {
+            MenuRow(t("gb.unblock_track"), Icons.Default.Block) { then { nav.setBlocked("track", track.id.toString(), false) } }
+        } else {
+            MenuRow(t("gb.block_track"), Icons.Default.Block) { then { nav.askToBlock("track", track.id.toString(), track.title) } }
+        }
         track.artistId?.let { artist ->
             val name = track.artist ?: return@let
             if (nav.isBlocked("artist", artist.toString())) {
                 MenuRow(t("gb.unblock_artist"), Icons.Default.Block) { then { nav.setBlocked("artist", artist.toString(), false) } }
             } else {
                 MenuRow(t("gb.block_artist"), Icons.Default.Block) {
-                    then { nav.blocking = com.newterrastudios.djinn.go.data.GoBlock("artist", artist.toString(), name) }
+                    then { nav.askToBlock("artist", artist.toString(), name) }
                 }
             }
         }
@@ -588,7 +630,7 @@ fun SongMenu(track: Track, nav: Nav) {
                 MenuRow(t("gb.unblock_album"), Icons.Default.Block) { then { nav.setBlocked("album", album.toString(), false) } }
             } else {
                 MenuRow(t("gb.block_album"), Icons.Default.Block) {
-                    then { nav.blocking = com.newterrastudios.djinn.go.data.GoBlock("album", album.toString(), name) }
+                    then { nav.askToBlock("album", album.toString(), name) }
                 }
             }
         }

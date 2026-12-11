@@ -1,5 +1,5 @@
-//! DJINN GO: hearts on genres, and "never play" on artists, albums and
-//! genres (migration 82). Each person's own; the party never reads them.
+//! DJINN GO: hearts on genres, and "never play" on artists, albums,
+//! genres (migration 82) and single songs (migration 83). Each person's own; the party never reads them.
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
@@ -14,13 +14,14 @@ pub enum BlockKind {
     Artist,
     Album,
     Genre,
+    Track,
 }
 
 /// Something someone never wants GO to pick for them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, FromRow)]
 pub struct Block {
     pub kind: BlockKind,
-    /// The artist's or album's id, or the genre's normalized name.
+    /// The artist's, album's or song's id, or the genre's normalized name.
     #[sqlx(rename = "ref")]
     #[serde(rename = "ref")]
     pub reference: String,
@@ -79,6 +80,7 @@ impl Store {
                  CASE b.kind
                      WHEN 'artist' THEN (SELECT name FROM artists WHERE id = CAST(b.ref AS INTEGER))
                      WHEN 'album' THEN (SELECT title FROM albums WHERE id = CAST(b.ref AS INTEGER))
+                     WHEN 'track' THEN (SELECT title FROM tracks WHERE id = CAST(b.ref AS INTEGER))
                  END, b.name) AS name, b.at
              FROM go_blocks b WHERE b.user_id = ? ORDER BY b.at DESC",
         )
@@ -148,13 +150,17 @@ mod tests {
             .set_block(kim, BlockKind::Artist, "77", "Gone Artist", true)
             .await
             .unwrap();
+        store
+            .set_block(kim, BlockKind::Track, "5", "A Song", true)
+            .await
+            .unwrap();
         // Twice is fine.
         store
             .set_block(kim, BlockKind::Artist, "77", "Gone Artist", true)
             .await
             .unwrap();
         let blocks = store.blocks(kim).await.unwrap();
-        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks.len(), 3);
         assert!(blocks
             .iter()
             .any(|b| b.kind == BlockKind::Artist && b.name == "Gone Artist"));
@@ -163,8 +169,9 @@ mod tests {
             .await
             .unwrap();
         let blocks = store.blocks(kim).await.unwrap();
-        assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0].reference, "death metal");
+        assert_eq!(blocks.len(), 2);
+        assert!(blocks.iter().any(|b| b.kind == BlockKind::Track));
+        assert!(blocks.iter().any(|b| b.reference == "death metal"));
     }
 
     #[tokio::test]

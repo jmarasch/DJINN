@@ -12,6 +12,7 @@
     cycleRepeat,
     isAdded,
     jumpTo,
+    isBlocked,
     likes,
     next,
     nextPlayLess,
@@ -28,8 +29,23 @@
   import { api } from '../../lib/api'
   import LyricsView from '../../lib/LyricsView.svelte'
   import type { Lyrics } from '../../lib/types'
+  import NeverPlayNow from '../NeverPlayNow.svelte'
 
   const song = $derived(current())
+
+  // Never play this again: the song waits while the question is open.
+  let asking = $state<{ resume: boolean } | null>(null)
+  function askNever() {
+    const resume = player.playing
+    if (resume) toggle()
+    asking = { resume }
+  }
+  const neverLit = $derived(
+    !!song &&
+      (isBlocked('track', song.id) ||
+        (song.album_id !== null && isBlocked('album', song.album_id)) ||
+        (song.artist_id !== null && isBlocked('artist', song.artist_id))),
+  )
 
   // Lyrics under the controls, opened or closed on this device.
   // Narrow screens open the lyrics full screen, and don't start that way.
@@ -203,7 +219,20 @@
         </button>
         <button class="small-button" onclick={() => (ui.menu = song)}>{t('gnp.more')}</button>
         {#if player.downloadUrl}<a class="button small-button" href={player.downloadUrl} download>{t('menu.download')}</a>{/if}
+        <!-- Off at the far side, away from the others, so it isn't hit by accident. -->
+        <button
+          class="small-button never"
+          class:lit={neverLit}
+          aria-label={t('gb.now_button')}
+          title={t('gb.now_button')}
+          onclick={askNever}
+        >
+          <Icon name="heart-off" size={18} />
+        </button>
       </div>
+      {#if asking}
+        <NeverPlayNow {song} resume={asking.resume} onclose={() => (asking = null)} />
+      {/if}
       {#if lyricsOpen && !narrow}
         <div class="lyrics-card"><LyricsView {lyrics} position={livePosition} {song} /></div>
       {/if}
@@ -306,6 +335,25 @@
     justify-content: center;
     flex-wrap: wrap;
     gap: 8px;
+  }
+
+  /* Pushed to the row's far end, wherever the row wraps. */
+  .extras {
+    position: relative;
+  }
+
+  .extras .never {
+    margin-left: auto;
+    color: var(--muted);
+  }
+
+  .extras .never:not(.lit) :global(.ban) {
+    fill: currentColor;
+  }
+
+  .extras .never.lit {
+    color: var(--text);
+    border-color: var(--bad);
   }
 
   .icon {
