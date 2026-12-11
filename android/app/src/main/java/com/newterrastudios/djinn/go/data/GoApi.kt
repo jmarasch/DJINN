@@ -268,6 +268,9 @@ class GoApi(private val account: Account) {
     suspend fun search(query: String): SearchResults =
         get("/api/search?q=${URLEncoder.encode(query, "UTF-8")}")
 
+    /** When search boxes search (Admin's "When to search"). */
+    suspend fun searchWait(): SearchWait = get("/api/search/wait")
+
     /** The search read by the server's AI reader, which takes a few seconds. Null if it can't. */
     suspend fun ask(query: String): Described? =
         get("/api/search/ask?q=${URLEncoder.encode(query, "UTF-8")}")

@@ -64,6 +64,7 @@ export const adminEntries: AdminEntry[] = [
   { label: 'Clear this history', text: 'st.clear_title', tab: 'stats', keywords: 'delete plays requests forget' },
   { label: 'Searches', text: 'sw.title', tab: 'stats', keywords: 'search history nothing found shopping list' },
   { label: 'Keep a history of searches', text: 'sw.keep', tab: 'stats', keywords: 'search log privacy', key: 'search_history' },
+  { label: 'When to search', text: 'sw.when', tab: 'stats', keywords: 'search typing enter wait delay pause timer', key: 'search_wait_ms' },
   { label: 'Wishlist', text: 'sw.wishlist', tab: 'stats', keywords: 'wishes not in the library ask missing songs' },
   {
     label: 'Let everyone ask for songs that are not in the library', text: 'sw.everyone',

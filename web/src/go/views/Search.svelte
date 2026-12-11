@@ -21,6 +21,7 @@
   import SearchMode from '../../lib/SearchMode.svelte'
   import LyricQuote from '../../lib/LyricQuote.svelte'
   import { LyricSearch, rememberedMode, rememberMode } from '../../lib/lyricSearch.svelte'
+  import { askDelay, SearchEntry } from '../../lib/searchWait.svelte'
 
   let searchBar = $state<HTMLElement>()
 
@@ -39,6 +40,10 @@
     }
   }
 
+  /** What has waited long enough (or had Enter) to be searched. */
+  const entry = new SearchEntry(remembered())
+  $effect(() => entry.typed(query))
+
   /** Everything, or only songs' words. */
   let mode = $state(rememberedMode('go-search-mode'))
   const lyricSearch = new LyricSearch()
@@ -46,35 +51,37 @@
   $effect(() => {
     rememberMode('go-search-mode', mode)
     if (mode !== 'lyrics') return
-    const q = query.trim()
-    const timer = setTimeout(() => lyricSearch.find(q), 250)
-    return () => clearTimeout(timer)
+    lyricSearch.find(entry.ready)
   })
 
   $effect(() => {
-    const q = query.trim()
     try {
       sessionStorage.setItem('go-search', query)
     } catch {
       // Private browsing: the search just isn't remembered.
     }
+  })
+
+  $effect(() => {
+    const q = entry.ready
     if (!q || mode === 'lyrics') {
       results = null
       return
     }
     const id = ++latest
     thinking = false
-    const timer = setTimeout(async () => {
+    void (async () => {
       try {
         const found = await api.search(q)
         if (id !== latest) return
         results = found
         error = ''
         if (!found.ask) return
-        // Words the phrase reader didn't know: once typing stops, let the
-        // AI reader have a go (a few seconds).
+        // Words the phrase reader didn't know: let the AI reader have a go
+        // (a few seconds).
         thinking = true
-        await new Promise((resolve) => setTimeout(resolve, 600))
+        const extra = askDelay()
+        if (extra) await new Promise((resolve) => setTimeout(resolve, extra))
         if (id !== latest) return
         const read = await api.ask(q)
         if (id === latest && read && results) results = { ...results, described: read }
@@ -83,8 +90,7 @@
       } finally {
         if (id === latest) thinking = false
       }
-    }, 250)
-    return () => clearTimeout(timer)
+    })()
   })
 
   const described = $derived(results?.described ?? null)
@@ -153,9 +159,15 @@
     autocomplete="off"
     autocapitalize="none"
     enterkeyhint="search"
+    onkeydown={(e) => {
+      if (e.key === 'Enter') entry.now(query)
+    }}
   />
   <SearchMode bind:mode />
 </div>
+{#if entry.waiting(query)}
+  <button class="link press-enter" onclick={() => entry.now(query)}>{t('search.press_enter')}</button>
+{/if}
 {#if error}<p class="error">{error}</p>{/if}
 
 {#if mode === 'lyrics'}
@@ -178,8 +190,8 @@
     {/if}
   {:else if lyricSearch.error}
     <p class="error">{lyricSearch.error}</p>
-  {:else if !lyricSearch.loading && lyricSearch.query === query.trim()}
-    <p class="muted">{t('search.no_lyric_matches', { query: query.trim() })}</p>
+  {:else if !lyricSearch.loading && entry.ready && lyricSearch.query === entry.ready}
+    <p class="muted">{t('search.no_lyric_matches', { query: entry.ready })}</p>
   {/if}
 {:else if !query.trim()}
   <Browse progress={false} stuckBelow={searchBar}>
@@ -228,7 +240,7 @@
     <h2>{t('library.songs')}</h2>
     <div class="actions">
       <button onclick={() => results && playList(results.tracks)}>{t('go.play_all')}</button>
-      <button onclick={() => results && savePlaylist(query, results.tracks)}>{t('search.save_playlist')}</button>
+      <button onclick={() => results && savePlaylist(entry.ready, results.tracks)}>{t('search.save_playlist')}</button>
     </div>
     <SongList tracks={results.tracks} />
   {:else if !described?.tracks.length && !results.lyrics?.length && !thinking}
@@ -242,7 +254,7 @@
         track={hit.track}
         onplay={() => tapSong(hit.track, () => playList(results?.lyrics?.map((h) => h.track) ?? [hit.track], results?.lyrics?.indexOf(hit) ?? 0))}
       />
-      <LyricQuote line={hit.line} query={query.trim()} how={hit.how} />
+      <LyricQuote line={hit.line} query={entry.ready} how={hit.how} />
     {/each}
     <button class="link" onclick={() => (mode = 'lyrics')}>{t('search.more_in_lyrics')}</button>
   {/if}

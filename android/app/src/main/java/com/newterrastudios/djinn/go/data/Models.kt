@@ -154,6 +154,14 @@ data class LyricHit(
     val how: String = "words",
 )
 
+/** How long search boxes wait after typing before searching; 0 searches
+ * only on the keyboard's Search key (the house's Admin setting). */
+@Serializable
+data class SearchWait(@SerialName("wait_ms") val waitMs: Long = SEARCH_WAIT_FALLBACK_MS)
+
+/** The wait until the server says, and from servers without the setting. */
+const val SEARCH_WAIT_FALLBACK_MS = 1000L
+
 /** A search in lyrics only: songs by their words, and whether more match. */
 @Serializable
 data class LyricsFound(val hits: List<LyricHit> = emptyList(), val more: Boolean = false)

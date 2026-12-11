@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.foundation.layout.size
+import com.newterrastudios.djinn.go.data.SEARCH_WAIT_FALLBACK_MS
 import com.newterrastudios.djinn.go.data.Liked
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -72,6 +73,11 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -1820,6 +1826,9 @@ fun PlaylistScreen(id: Long, nav: Nav) {
 /** Songs a lyrics search asks for at first, and each Show more adds. */
 private const val LYRIC_PAGE = 50
 
+/** With a shorter wait than this, the AI reader is asked this long after typing stops. */
+private const val ASK_AFTER_MS = 750L
+
 @UnstableApi
 @Composable
 fun SearchScreen(nav: Nav) {
@@ -1831,15 +1840,41 @@ fun SearchScreen(nav: Nav) {
     /** Searching only songs' words. */
     var lyricsMode by rememberSaveable { mutableStateOf(false) }
     var lyricHits by remember { mutableStateOf<LyricsFound?>(null) }
-    var lyricLimit by remember(query) { mutableStateOf(LYRIC_PAGE) }
-    LaunchedEffect(query, lyricsMode, lyricLimit) {
-        if (!lyricsMode || query.isBlank()) {
+    /** The house's wait after typing; 0 is only on the Search key. */
+    var waitMs by remember { mutableLongStateOf(SEARCH_WAIT_FALLBACK_MS) }
+    /** What has waited long enough (or had the Search key) to be searched. */
+    var ready by rememberSaveable { mutableStateOf(query.trim()) }
+    LaunchedEffect(Unit) {
+        try {
+            waitMs = nav.api.searchWait().waitMs
+        } catch (_: IOException) {
+            // Older server or away: the usual wait.
+        }
+    }
+    LaunchedEffect(query, waitMs) {
+        val q = query.trim()
+        when {
+            q.isEmpty() -> ready = ""
+            q == ready || waitMs <= 0 -> Unit
+            else -> {
+                delay(waitMs)
+                ready = q
+            }
+        }
+    }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val searchNow = {
+        ready = query.trim()
+        keyboard?.hide()
+    }
+    var lyricLimit by remember(ready) { mutableStateOf(LYRIC_PAGE) }
+    LaunchedEffect(ready, lyricsMode, lyricLimit) {
+        if (!lyricsMode || ready.isEmpty()) {
             lyricHits = null
             return@LaunchedEffect
         }
-        delay(250)
         lyricHits = try {
-            nav.api.searchLyrics(query.trim(), lyricLimit)
+            nav.api.searchLyrics(ready, lyricLimit)
         } catch (_: IOException) {
             failed = true
             null
@@ -1852,35 +1887,33 @@ fun SearchScreen(nav: Nav) {
             false
         }
     }
-    LaunchedEffect(query, lyricsMode) {
+    LaunchedEffect(ready, lyricsMode) {
         failed = false
         thinking = false
-        if (query.isBlank() || lyricsMode) {
+        if (ready.isEmpty() || lyricsMode) {
             results = null
             return@LaunchedEffect
         }
-        // Wait for typing to stop.
-        delay(250)
         val found = try {
-            nav.api.search(query.trim())
+            nav.api.search(ready)
         } catch (e: ApiException) {
             failed = true
             return@LaunchedEffect
         } catch (_: IOException) {
             // Away from the server: what's on this phone.
             results = SearchResults(
-                tracks = nav.offline.dao.search(nav.server, "%${query.trim()}%").map { it.toTrack() },
+                tracks = nav.offline.dao.search(nav.server, "%$ready%").map { it.toTrack() },
             )
             return@LaunchedEffect
         }
         results = found
         if (!found.ask) return@LaunchedEffect
         // Words only the server's AI reader might know: it takes a few
-        // seconds, so wait a little longer for typing to stop.
+        // seconds, so with a short wait, wait a little longer for typing to stop.
         thinking = true
         try {
-            delay(600)
-            nav.api.ask(query.trim())?.let { results = found.copy(described = it) }
+            if (waitMs in 1 until ASK_AFTER_MS) delay(ASK_AFTER_MS - waitMs)
+            nav.api.ask(ready)?.let { results = found.copy(described = it) }
         } catch (_: IOException) {
             // Keep what was found.
         } finally {
@@ -1894,14 +1927,21 @@ fun SearchScreen(nav: Nav) {
             singleLine = true,
             placeholder = { Text(t(if (lyricsMode) "search.lyrics_placeholder" else "search.placeholder")) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { searchNow() }),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 12.dp, end = 12.dp, top = 12.dp),
         )
         SearchModeChips(lyricsMode) { lyricsMode = it }
+        if (waitMs <= 0 && query.isNotBlank() && query.trim() != ready) {
+            TextButton(onClick = { searchNow() }, modifier = Modifier.padding(horizontal = 4.dp)) {
+                Text(t("search.press_search"))
+            }
+        }
         if (failed) Note(t("common.no_server"))
         if (lyricsMode) {
-            val words = query.trim()
+            val words = ready
             val got = lyricHits
             when {
                 words.isEmpty() -> Note(t("search.lyrics_hint"))
@@ -1957,14 +1997,14 @@ fun SearchScreen(nav: Nav) {
                 item { Heading(t("library.albums")) }
                 items(found.albums) { AlbumRow(it, nav) }
             }
-            songSection(t("library.songs"), found.tracks, nav, saveAs = query)
+            songSection(t("library.songs"), found.tracks, nav, saveAs = ready)
             if (found.lyrics.isNotEmpty()) {
                 item { Heading(t("search.lyric_matches")) }
                 val songs = found.lyrics.map { it.track }
                 itemsIndexed(found.lyrics) { index, hit ->
                     Column {
                         SongRow(hit.track, nav) { nav.player.play(songs, index) }
-                        LyricQuote(hit.line, query.trim(), hit.how)
+                        LyricQuote(hit.line, ready, hit.how)
                     }
                 }
                 item {
@@ -1974,7 +2014,7 @@ fun SearchScreen(nav: Nav) {
                 }
             }
             found.described?.let { songSection(it.summary.joinToString(", "), it.tracks, nav, saveAs = it.summary.joinToString(" ")) }
-            if (canWish) item { AskForSong(query.trim(), nav) }
+            if (canWish) item { AskForSong(ready, nav) }
         }
     }
 }

@@ -14,11 +14,15 @@
   import SearchMode from '../lib/SearchMode.svelte'
   import LyricQuote from '../lib/LyricQuote.svelte'
   import { LyricSearch, rememberedMode, rememberMode } from '../lib/lyricSearch.svelte'
+  import { askDelay, SearchEntry } from '../lib/searchWait.svelte'
 
   let searchBox = $state<HTMLElement>()
 
   // Remember the last search when coming back from an album or artist.
   let query = $state(sessionStorage.getItem('djinn-search') ?? '')
+  /** What has waited long enough (or had Enter) to be searched. */
+  const entry = new SearchEntry(sessionStorage.getItem('djinn-search') ?? '')
+  $effect(() => entry.typed(query))
   let input = $state<HTMLInputElement>()
   let results = $state<SearchResults | null>(null)
   let loading = $state(false)
@@ -56,21 +60,22 @@
   $effect(() => {
     rememberMode('djinn-search-mode', mode)
     if (mode !== 'lyrics') return
-    const q = query.trim()
-    const timer = setTimeout(() => lyricSearch.find(q), 200)
-    return () => clearTimeout(timer)
+    lyricSearch.find(entry.ready)
   })
 
   $effect(() => {
-    const q = query.trim()
     sessionStorage.setItem('djinn-search', query)
+  })
+
+  $effect(() => {
+    const q = entry.ready
     if (!q || mode === 'lyrics') {
       results = null
       return
     }
     const id = ++latest
     thinking = false
-    const timer = setTimeout(async () => {
+    void (async () => {
       loading = true
       try {
         const found = await api.search(q)
@@ -78,10 +83,11 @@
         results = found
         loading = false
         if (!found.ask) return
-        // Words the phrase reader didn't know: once typing stops, let the
-        // AI reader have a go (a few seconds).
+        // Words the phrase reader didn't know: let the AI reader have a go
+        // (a few seconds).
         thinking = true
-        await new Promise((resolve) => setTimeout(resolve, 600))
+        const extra = askDelay()
+        if (extra) await new Promise((resolve) => setTimeout(resolve, extra))
         if (id !== latest) return
         const read = await api.ask(q)
         if (id === latest && read && results) results = { ...results, described: read }
@@ -93,8 +99,7 @@
           thinking = false
         }
       }
-    }, 150)
-    return () => clearTimeout(timer)
+    })()
   })
 
   const described = $derived(results?.described ?? null)
@@ -170,6 +175,9 @@
       autocomplete="off"
       autocapitalize="none"
       enterkeyhint="search"
+      onkeydown={(e) => {
+        if (e.key === 'Enter') entry.now(query)
+      }}
     />
     {#if query}
       <button
@@ -186,6 +194,9 @@
   </div>
 </div>
 <div class="mode-row"><SearchMode bind:mode /></div>
+{#if entry.waiting(query)}
+  <button class="link small press-enter" onclick={() => entry.now(query)}>{t('search.press_enter')}</button>
+{/if}
 
 {#if mode === 'lyrics'}
   {#if query.trim()}
@@ -199,10 +210,10 @@
       {#if lyricSearch.more}
         <button class="more" disabled={lyricSearch.loading} onclick={() => lyricSearch.showMore()}>{t('search.show_more')}</button>
       {/if}
-    {:else if !lyricSearch.loading && lyricSearch.query === query.trim()}
+    {:else if !lyricSearch.loading && entry.ready && lyricSearch.query === entry.ready}
       <div class="nothing">
         <img src="/images/nothing-found.webp" alt="" />
-        <p class="muted">{t('search.no_lyric_matches', { query: query.trim() })}</p>
+        <p class="muted">{t('search.no_lyric_matches', { query: entry.ready })}</p>
       </div>
     {/if}
   {:else}
@@ -211,7 +222,7 @@
 {:else if empty && !loading && !thinking && !described}
   <div class="nothing">
     <img src="/images/nothing-found.webp" alt="" />
-    <p class="muted">{t('search.no_matches', { query: query.trim() })}</p>
+    <p class="muted">{t('search.no_matches', { query: entry.ready })}</p>
   </div>
 {/if}
 

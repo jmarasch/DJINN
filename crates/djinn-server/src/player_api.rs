@@ -345,6 +345,9 @@ struct Settings {
     /// Everyone gets "Not in the library?", not just admins.
     #[serde(default)]
     wishlist_everyone: bool,
+    /// How long search boxes wait after typing; 0 only on Enter.
+    #[serde(default = "default_search_wait")]
+    search_wait_ms: i64,
     per_user_limit: i64,
     /// Most songs the whole queue may hold; 0 means no cap.
     max_queue: i64,
@@ -428,6 +431,10 @@ fn default_play_count_percent() -> i64 {
     crate::library_api::PLAY_COUNT_PERCENT_DEFAULT
 }
 
+fn default_search_wait() -> i64 {
+    crate::wishes_api::SEARCH_WAIT_DEFAULT
+}
+
 fn default_true() -> bool {
     true
 }
@@ -445,6 +452,7 @@ async fn settings(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json
         search_history: settings::flag(store, crate::wishes_api::SEARCH_HISTORY, true).await?,
         wishlist_everyone: settings::flag(store, crate::wishes_api::WISHLIST_EVERYONE, false)
             .await?,
+        search_wait_ms: crate::wishes_api::search_wait_ms(&state).await?,
         per_user_limit: settings::number(
             store,
             jukebox::PER_USER_LIMIT,
@@ -594,6 +602,12 @@ async fn update_settings(
         body.wishlist_everyone,
     )
     .await?;
+    store
+        .set_setting(
+            crate::wishes_api::SEARCH_WAIT,
+            &crate::wishes_api::tidy_search_wait(body.search_wait_ms).to_string(),
+        )
+        .await?;
     store
         .set_setting(jukebox::PER_USER_LIMIT, &body.per_user_limit.to_string())
         .await?;

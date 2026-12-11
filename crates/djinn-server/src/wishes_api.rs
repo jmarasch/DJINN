@@ -18,6 +18,14 @@ use crate::state::AppState;
 /// everyone use "Not in the library?" (otherwise admins only).
 pub const SEARCH_HISTORY: &str = "search_history";
 pub const WISHLIST_EVERYONE: &str = "wishlist_everyone";
+/// Setting key: how long the search boxes wait after the last key before
+/// searching, in milliseconds; 0 searches only on Enter or the Search
+/// button. Slow typers otherwise send every half-typed word.
+pub const SEARCH_WAIT: &str = "search_wait_ms";
+pub const SEARCH_WAIT_DEFAULT: i64 = 1000;
+/// "As you type": the wait before this setting existed.
+const SEARCH_WAIT_LEAST: i64 = 150;
+const SEARCH_WAIT_MOST: i64 = 5000;
 const MAX_FIELD: usize = 200;
 const SEARCH_ROWS: i64 = 100;
 const STATUSES: [&str; 3] = ["open", "got", "ignored"];
@@ -27,6 +35,7 @@ pub fn router() -> Router<AppState> {
         .route("/stats/searches", get(searches).delete(clear_searches))
         .route("/wishes", get(list).post(add))
         .route("/wishes/enabled", get(enabled))
+        .route("/search/wait", get(search_wait))
         .route("/wishes/{id}", put(update).delete(remove))
 }
 
@@ -119,6 +128,38 @@ async fn enabled(
     Ok(Json(allowed(&state, &user).await?))
 }
 
+/// The search wait in milliseconds, kept to what the apps can use: 0 (only
+/// on Enter) or between "as you type" and five seconds.
+pub fn tidy_search_wait(ms: i64) -> i64 {
+    if ms <= 0 {
+        0
+    } else {
+        ms.clamp(SEARCH_WAIT_LEAST, SEARCH_WAIT_MOST)
+    }
+}
+
+pub async fn search_wait_ms(state: &AppState) -> anyhow::Result<i64> {
+    Ok(tidy_search_wait(
+        settings::number(&state.store, SEARCH_WAIT, SEARCH_WAIT_DEFAULT).await?,
+    ))
+}
+
+#[derive(Serialize)]
+struct SearchWait {
+    /// 0: search only on Enter or the Search button.
+    wait_ms: i64,
+}
+
+/// When the search boxes search, for every app (GO's port too).
+async fn search_wait(
+    CurrentUser(_): CurrentUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<SearchWait>> {
+    Ok(Json(SearchWait {
+        wait_ms: search_wait_ms(&state).await?,
+    }))
+}
+
 #[derive(Deserialize)]
 struct NewWish {
     artist: String,
@@ -198,6 +239,22 @@ mod tests {
     use crate::test_util::{call, get_body, session};
     use axum::http::Method;
     use djinn_store::{Role, ScannedTrack};
+
+    #[tokio::test]
+    async fn the_search_wait_reaches_listeners_and_stays_sensible() {
+        let state = AppState::for_tests().await;
+        let listener = session(&state, "lu", Role::User).await;
+        let (_, body) = get_body(&state, "/api/search/wait", &listener).await;
+        assert_eq!(body, r#"{"wait_ms":1000}"#);
+        state.store.set_setting(SEARCH_WAIT, "0").await.unwrap();
+        let (_, body) = get_body(&state, "/api/search/wait", &listener).await;
+        assert_eq!(body, r#"{"wait_ms":0}"#);
+        state.store.set_setting(SEARCH_WAIT, "20").await.unwrap();
+        let (_, body) = get_body(&state, "/api/search/wait", &listener).await;
+        assert_eq!(body, r#"{"wait_ms":150}"#);
+        assert_eq!(tidy_search_wait(-5), 0);
+        assert_eq!(tidy_search_wait(60_000), 5000);
+    }
 
     #[tokio::test]
     async fn wishes_need_permission_and_get_granted() {

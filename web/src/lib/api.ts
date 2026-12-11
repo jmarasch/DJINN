@@ -289,6 +289,7 @@ export const api = {
 
   search: (q: string) => get<SearchResults>(`/search?q=${encodeURIComponent(q)}`),
   /** The query read by the AI reader; takes a few seconds. */
+  searchWait: () => get<{ wait_ms: number }>('/search/wait'),
   ask: (q: string) => get<Described | null>(`/search/ask?q=${encodeURIComponent(q)}`),
   searchLyrics: (q: string, limit: number) =>
     get<{ hits: LyricHit[]; more: boolean }>(`/search/lyrics?q=${encodeURIComponent(q)}&limit=${limit}`),

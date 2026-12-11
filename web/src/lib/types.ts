@@ -686,6 +686,8 @@ export interface Settings {
   /** A copy of a song that played recently counts as played. */
   avoid_copies: boolean
   search_history: boolean
+  /** How long search boxes wait after typing; 0 only on Enter. */
+  search_wait_ms: number
   wishlist_everyone: boolean
   per_user_limit: number
   /** 0 means no cap. */

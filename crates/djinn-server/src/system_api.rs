@@ -67,6 +67,7 @@ const RESET_SETTINGS: &[&str] = &[
     "replaygain_preamp_db",
     "scheduled_check",
     "search_history",
+    "search_wait_ms",
     "scheduled_check_hour",
     "skip_votes",
     "smart_play",

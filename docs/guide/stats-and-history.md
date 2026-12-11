@@ -50,6 +50,14 @@ The **Searches** card shows what people searched for in the last 90 days
 **Keep a history of searches** is on by default. **Clear the Search History**
 empties it.
 
+**When to search** (Advanced) sets when every search box searches: the
+party app, DJINN GO and the phone app. **As you type** searches almost at
+once. **After a pause** (half a second, 1 second or 2 seconds; 1 second is
+the default) waits until typing stops. **Only on Enter or the Search button**
+waits for Enter, the keyboard's Search key, or the line that appears under
+the box. Waiting keeps half-typed words out of the search history and away
+from the AI reader.
+
 ## The wishlist
 
 Under search results, **Not in the library?** > **Ask for it** lets people

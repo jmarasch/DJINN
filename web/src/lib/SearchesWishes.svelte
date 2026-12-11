@@ -90,6 +90,20 @@
       <input type="checkbox" bind:checked={settings.search_history} onchange={saveSetting} />
       {t('sw.keep')}
     </label>
+    <label class="wait" data-advanced>
+      <span>{t('sw.when')}</span>
+      <select bind:value={settings.search_wait_ms} onchange={saveSetting}>
+        <option value={150}>{t('sw.when_typing')}</option>
+        {#each [500, 1000, 2000] as ms (ms)}
+          <option value={ms}>{t('sw.when_pause', { n: ms / 1000 })}</option>
+        {/each}
+        {#if ![0, 150, 500, 1000, 2000].includes(settings.search_wait_ms)}
+          <option value={settings.search_wait_ms}>{t('sw.when_pause', { n: settings.search_wait_ms / 1000 })}</option>
+        {/if}
+        <option value={0}>{t('sw.when_enter')}</option>
+      </select>
+      <span class="small muted">{t('sw.when_note')}</span>
+    </label>
   {/if}
   <div class="chips" role="group" aria-label={t('sw.which')}>
     <button class:active={nothingFound} aria-pressed={nothingFound} onclick={() => (nothingFound = true)}>{t('sw.found_nothing')}</button>
@@ -152,6 +166,12 @@
 </section>
 
 <style>
+  .wait {
+    display: grid;
+    gap: 4px;
+    margin: 0 0 12px;
+  }
+
   .chips {
     display: flex;
     flex-wrap: wrap;
