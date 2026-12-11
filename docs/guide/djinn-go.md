@@ -74,8 +74,18 @@ listeners. Tailscale addresses count as home.
   and all their songs come up more. Older listening counts less as time goes
   on. Radio uses the same taste, more lightly, since you chose where it
   starts. Nobody else's listening changes yours, and yours never changes the
-  party's.
-- **Your music:** your liked songs, albums and artists (the heart), your
+  party's. Genre pages have a heart too, which lifts the genre's songs like a
+  heart on an artist.
+- **Never play an artist, album or genre.** The crossed-out heart on an
+  artist's, album's or genre's page (or **Never Play This Artist** and
+  **Never Play This Album** in a song's menu) asks if you're sure, then wild
+  play, radio and the phone's suggested downloads leave all of its songs out.
+  A genre counts by the song's own genre tag and its album's. You can still
+  find and play them yourself, and search marks them. Tap the lit mark to
+  play it again, or see everything in **Your account > Never played for you**
+  (in the Android app, **Settings**). Only you are affected; the party plays
+  as before.
+- **Your music:** your liked songs, albums, artists and genres (the heart), your
   playlists, and your history. Share a playlist with other GO listeners if
   your role allows it.
 - **Send to the party** requests the song at the party, like the party app

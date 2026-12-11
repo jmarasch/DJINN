@@ -23,7 +23,7 @@
       .catch((e) => toast(e instanceof Error ? e.message : t('fv.load_failed'), true))
   })
 
-  const empty = $derived(liked && !liked.artists.length && !liked.albums.length && !liked.tracks.length)
+  const empty = $derived(liked && !liked.artists.length && !liked.albums.length && !liked.tracks.length && !liked.genres?.length)
 </script>
 
 <PageTitle title={t('nav.favorites')} subtitle={t('favorites.subtitle')} />
@@ -86,6 +86,16 @@
       {:else}
         <ScrollRow gap={12}>{#each liked.albums.slice(0, FEW) as album (album.id)}{@render albumTile(album)}{/each}</ScrollRow>
       {/if}
+    </section>
+  {/if}
+  {#if liked.genres?.length}
+    <section class="panel">
+      <h2>{t('library.genres')}</h2>
+      <div class="chips">
+        {#each liked.genres as genre (genre.genre)}
+          <a class="chip" href="#/genre/{encodeURIComponent(genre.name)}">{genre.name}</a>
+        {/each}
+      </div>
     </section>
   {/if}
   {#if liked.tracks.length}

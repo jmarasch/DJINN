@@ -54,3 +54,16 @@ export function playlistName(search: string): string {
   const name = search.trim().replace(/\s+/g, ' ').slice(0, 60)
   return name.charAt(0).toLocaleUpperCase() + name.slice(1)
 }
+
+/** A genre as the server matches it: lowercase, curly quotes straight,
+ * dashes, underscores and slashes as spaces, single spaces. The same as
+ * `vibe::normalize` on the server. */
+export function genreKey(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[’‘`]/g, "'")
+    .replace(/[-_/]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(' ')
+}

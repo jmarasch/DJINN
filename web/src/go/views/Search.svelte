@@ -10,7 +10,8 @@
   import ScrollRow from '../../lib/ScrollRow.svelte'
   import type { SearchResults, Track } from '../../lib/types'
   import Browse from '../../screens/Browse.svelte'
-  import { playList, playRadio, tapSong } from '../player.svelte'
+  import { isBlocked, playList, playRadio, tapSong } from '../player.svelte'
+  import Icon from '../../lib/Icon.svelte'
   import SongList from '../SongList.svelte'
   import SongRow from '../SongRow.svelte'
   import LikeButton from '../LikeButton.svelte'
@@ -214,7 +215,7 @@
         <div class="tile-wrap">
           <a class="tile" href="#/artist/{artist.id}">
             <Art hash={artist.art_hash} size={88} round={999} letter={artist.name[0]} />
-            <span class="small">{artist.name}</span>
+            <span class="small">{#if isBlocked('artist', artist.id)}<span class="never" title={t('gb.never_mark')}><Icon name="heart-off" size={14} /></span>{/if}{artist.name}</span>
           </a>
           <div class="corner"><LikeButton kind="artist" id={artist.id} name={artist.name} size={18} /></div>
         </div>
@@ -228,7 +229,7 @@
         <div class="tile-wrap">
           <a class="tile" href="#/album/{album.id}">
             <Art hash={album.art_hash} size={88} />
-            <span class="small">{album.title}</span>
+            <span class="small">{#if isBlocked('album', album.id)}<span class="never" title={t('gb.never_mark')}><Icon name="heart-off" size={14} /></span>{/if}{album.title}</span>
             <span class="muted small">{album.artist}</span>
           </a>
           <div class="corner"><LikeButton kind="album" id={album.id} name={album.title} size={18} /></div>
@@ -263,6 +264,12 @@
 {/if}
 
 <style>
+  .never {
+    display: inline-flex;
+    vertical-align: -2px;
+    margin-right: 4px;
+  }
+
   .more {
     display: block;
     margin: 12px auto;

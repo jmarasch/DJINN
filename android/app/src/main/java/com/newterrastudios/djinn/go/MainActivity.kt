@@ -42,6 +42,7 @@ import com.newterrastudios.djinn.go.ui.ConnectScreen
 import com.newterrastudios.djinn.go.ui.DjinnTheme
 import com.newterrastudios.djinn.go.ui.MainScreen
 import com.newterrastudios.djinn.go.ui.Nav
+import com.newterrastudios.djinn.go.ui.blockId
 import com.newterrastudios.djinn.go.ui.hasMilkDrop
 import com.newterrastudios.djinn.go.ui.ownMilkPresets
 import com.newterrastudios.djinn.go.data.MilkStore
@@ -192,6 +193,17 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(Unit) {
+            nav.blocked.addAll(app.prefs.blocked)
+            try {
+                val blocks = api.blocks().map { blockId(it.kind, it.ref) }
+                nav.blocked.clear()
+                nav.blocked.addAll(blocks)
+                app.prefs.blocked = blocks.toSet()
+            } catch (_: IOException) {
+                // Kept as last seen.
+            }
+        }
+        LaunchedEffect(Unit) {
             nav.liked.addAll(app.prefs.likedIds)
             try {
                 val ids = api.likedIds()
@@ -203,6 +215,8 @@ class MainActivity : ComponentActivity() {
                 nav.likedAlbums.addAll(ids.albums)
                 nav.likedArtists.clear()
                 nav.likedArtists.addAll(ids.artists)
+                nav.likedGenres.clear()
+                nav.likedGenres.addAll(ids.genres)
             } catch (_: IOException) {
                 // Hearts stay as they were last seen.
             }

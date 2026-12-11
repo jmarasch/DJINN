@@ -163,6 +163,12 @@ class Nav(
     val liked = mutableStateListOf<Long>()
     val likedAlbums = mutableStateListOf<Long>()
     val likedArtists = mutableStateListOf<Long>()
+    /** Liked genres by key ([com.newterrastudios.djinn.go.data.genreKey]). */
+    val likedGenres = mutableStateListOf<String>()
+    /** What GO never plays for you, as `kind:ref` ([blockId]). */
+    val blocked = mutableStateListOf<String>()
+    /** Waiting for "Are you sure?" before it's never played. */
+    var blocking by mutableStateOf<com.newterrastudios.djinn.go.data.GoBlock?>(null)
     /** Library lists show only what you like. */
     /** The update you've been asked about since opening the app. */
     var askedAboutUpdate by mutableStateOf(false)
@@ -370,6 +376,7 @@ fun MainScreen(nav: Nav) {
         }
     }
     nav.menuFor?.let { SongMenu(it, nav) }
+    nav.blocking?.let { BlockConfirm(it, nav) }
     UpdatePrompt(nav)
 }
 

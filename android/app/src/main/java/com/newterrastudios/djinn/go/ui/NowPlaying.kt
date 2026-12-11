@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Download
@@ -570,6 +571,26 @@ fun SongMenu(track: Track, nav: Nav) {
         }
         track.artistId?.let { artist ->
             MenuRow(t("menu.go_to_artist"), Icons.Default.Person) { then { nav.goTo(Screen.Artist(artist)) } }
+        }
+        track.artistId?.let { artist ->
+            val name = track.artist ?: return@let
+            if (nav.isBlocked("artist", artist.toString())) {
+                MenuRow(t("gb.unblock_artist"), Icons.Default.Block) { then { nav.setBlocked("artist", artist.toString(), false) } }
+            } else {
+                MenuRow(t("gb.block_artist"), Icons.Default.Block) {
+                    then { nav.blocking = com.newterrastudios.djinn.go.data.GoBlock("artist", artist.toString(), name) }
+                }
+            }
+        }
+        track.albumId?.let { album ->
+            val name = track.album ?: return@let
+            if (nav.isBlocked("album", album.toString())) {
+                MenuRow(t("gb.unblock_album"), Icons.Default.Block) { then { nav.setBlocked("album", album.toString(), false) } }
+            } else {
+                MenuRow(t("gb.block_album"), Icons.Default.Block) {
+                    then { nav.blocking = com.newterrastudios.djinn.go.data.GoBlock("album", album.toString(), name) }
+                }
+            }
         }
         MenuRow(t("menu.report"), Icons.Default.Flag) { reporting = true }
     }

@@ -182,6 +182,7 @@ fun SettingsScreen(nav: Nav) {
         }
         item { TapSettings(nav) }
         item { WanderSettings(nav) }
+        item { NeverPlayedSettings(nav) }
         item { TalkOverSettings(nav) }
         item { VisualsSettings(nav) }
         item { EqualizerSettings(nav) }

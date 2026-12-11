@@ -8,7 +8,9 @@
   import InfiniteList from '../../lib/InfiniteList.svelte'
   import ScrollRow from '../../lib/ScrollRow.svelte'
   import type { ArtistSummary, GenrePage, Track } from '../../lib/types'
-  import { playList, setShuffle, tapSong } from '../player.svelte'
+  import { likes, playList, setShuffle, tapSong, toggleGenreLike } from '../player.svelte'
+  import BlockButton from '../BlockButton.svelte'
+  import { genreKey } from '../../lib/format'
   import SongRow from '../SongRow.svelte'
   import LikeButton from '../LikeButton.svelte'
 
@@ -80,6 +82,16 @@
       <Icon name="play" /> {t('pl.play')}
     </button>
     <button onclick={shuffleAll} disabled={!page.tracks.length}><Icon name="shuffle" /> {t('player.shuffle')}</button>
+    <button
+      class="icon"
+      class:liked={likes.genre.has(genreKey(name))}
+      aria-pressed={likes.genre.has(genreKey(name))}
+      aria-label={t('gb.like_genre')}
+      onclick={() => toggleGenreLike(name)}
+    >
+      <Icon name={likes.genre.has(genreKey(name)) ? 'heart' : 'heart-outline'} />
+    </button>
+    <BlockButton kind="genre" ref={name} name={title} />
   </div>
   {#if page.related.length}
     <h2>{t('gen.related')}</h2>
@@ -118,6 +130,10 @@
   h2 {
     margin: 18px 0 8px;
     font-size: 1.05rem;
+  }
+
+  .icon.liked {
+    color: var(--accent);
   }
 
   .buttons {

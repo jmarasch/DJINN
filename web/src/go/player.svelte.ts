@@ -12,7 +12,8 @@ import { SvelteSet } from 'svelte/reactivity'
 import { attachEqualizer, wakeEqualizer } from './equalizer.svelte'
 import { api } from '../lib/api'
 import { toast } from '../lib/state.svelte'
-import type { GoPrefs, LikeKind, PlayLinks, Track } from '../lib/types'
+import type { BlockKind, GoBlock, GoPrefs, LikeKind, PlayLinks, Track } from '../lib/types'
+import { genreKey } from '../lib/format'
 
 export type Repeat = 'off' | 'all' | 'one'
 
@@ -73,16 +74,59 @@ export const likes = {
   track: new SvelteSet<number>(),
   album: new SvelteSet<number>(),
   artist: new SvelteSet<number>(),
+  /** Genre keys (`genreKey`). */
+  genre: new SvelteSet<string>(),
 }
 
 export async function loadLikes() {
-  const ids = await api.goLikedIds()
+  const [ids, blocked] = await Promise.all([api.goLikedIds(), api.goBlocks().catch(() => [] as GoBlock[])])
   likes.track.clear()
   likes.album.clear()
   likes.artist.clear()
+  likes.genre.clear()
   ids.tracks.forEach((id) => likes.track.add(id))
   ids.albums.forEach((id) => likes.album.add(id))
   ids.artists.forEach((id) => likes.artist.add(id))
+  ids.genres?.forEach((key) => likes.genre.add(key))
+  blocks.clear()
+  blocked.forEach((b) => blocks.add(blockId(b.kind, b.ref)))
+}
+
+export async function toggleGenreLike(name: string) {
+  const key = genreKey(name)
+  const on = !likes.genre.has(key)
+  if (on) likes.genre.add(key)
+  else likes.genre.delete(key)
+  try {
+    await api.goGenreLike(name, on)
+  } catch (e) {
+    if (on) likes.genre.delete(key)
+    else likes.genre.add(key)
+    toast(e instanceof Error ? e.message : t('gp2.save_failed'), true)
+  }
+}
+
+/** What you asked never to hear in wild play, radio and suggested
+ * downloads, as `kind:ref` (a genre by its key). */
+export const blocks = new SvelteSet<string>()
+
+export const blockId = (kind: BlockKind, ref: string | number) =>
+  `${kind}:${kind === 'genre' ? genreKey(String(ref)) : ref}`
+
+export const isBlocked = (kind: BlockKind, ref: string | number) => blocks.has(blockId(kind, ref))
+
+/** Blocks or unblocks; `ref` is an id, or a genre's name. */
+export async function setBlock(kind: BlockKind, ref: string | number, on: boolean) {
+  const id = blockId(kind, ref)
+  if (on) blocks.add(id)
+  else blocks.delete(id)
+  try {
+    await api.setGoBlock(kind, String(ref), on)
+  } catch (e) {
+    if (on) blocks.delete(id)
+    else blocks.add(id)
+    toast(e instanceof Error ? e.message : t('gp2.save_failed'), true)
+  }
 }
 
 export async function toggleLike(kind: LikeKind, id: number) {

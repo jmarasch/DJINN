@@ -293,6 +293,10 @@ class Prefs(context: Context, private val scope: () -> String = { "" }) {
     var likedIds: Set<Long>
         get() = prefs.getStringSet(own("liked"), emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
         set(value) = prefs.edit { putStringSet(own("liked"), value.map { it.toString() }.toSet()) }
+    /** What you asked never to hear, as `kind:ref`, for shuffling kept songs offline. */
+    var blocked: Set<String>
+        get() = prefs.getStringSet(own("blocked"), emptySet()).orEmpty()
+        set(value) = prefs.edit { putStringSet(own("blocked"), value) }
     /** The playlists as last seen, for adding to while offline. */
     var playlists: String?
         get() = prefs.getString(own("playlists"), null)

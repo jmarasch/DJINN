@@ -466,7 +466,14 @@ private fun KeptSongs(nav: Nav, wild: Boolean = false) {
                     title = t("pls.wild"),
                     subtitle = t("gh.wild_note_kept"),
                     art = { Icon(Icons.Default.Shuffle, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary) },
-                    onClick = { nav.player.playShuffled(songs) },
+                    onClick = {
+                        nav.player.playShuffled(
+                            songs.filter { song ->
+                                song.artistId?.let { nav.isBlocked("artist", it.toString()) } != true &&
+                                    song.albumId?.let { nav.isBlocked("album", it.toString()) } != true
+                            }.ifEmpty { songs },
+                        )
+                    },
                     end = { Icon(Icons.Default.PlayArrow, contentDescription = t("pls.wild")) },
                 )
             }
@@ -1012,8 +1019,9 @@ private fun LikedTab(nav: Nav) {
         val artists = liked.artists.filter { it.id in nav.likedArtists }
         val albums = liked.albums.filter { it.id in nav.likedAlbums }
         val songs = liked.tracks.filter { it.id in nav.liked }
+        val genres = liked.genres.filter { it.genre in nav.likedGenres }
         LazyColumn(Modifier.fillMaxSize()) {
-            if (artists.isEmpty() && albums.isEmpty() && songs.isEmpty()) {
+            if (artists.isEmpty() && albums.isEmpty() && songs.isEmpty() && genres.isEmpty()) {
                 item { Note(t("go.liked_empty")) }
             }
             if (artists.isNotEmpty()) {
@@ -1031,6 +1039,10 @@ private fun LikedTab(nav: Nav) {
             if (albums.isNotEmpty()) {
                 item { Heading(t("library.albums")) }
                 items(albums, key = { "album-${it.id}" }) { AlbumRow(it, nav) }
+            }
+            if (genres.isNotEmpty()) {
+                item { Heading(t("library.genres")) }
+                item { Chips(genres.map { genreTitle(it.name) to { nav.push(Screen.Genre(it.name)) } }) }
             }
             if (songs.isNotEmpty()) {
                 item {
@@ -1260,6 +1272,7 @@ fun AlbumScreen(id: Long, nav: Nav) {
                             }
                         }
                         LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav)
+                        BlockButton("album", album.id.toString(), album.title, nav)
                     }
                     if (album.tracks.isNotEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1333,6 +1346,7 @@ fun ArtistScreen(id: Long, nav: Nav) {
                             }
                         }
                         LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav)
+                        BlockButton("artist", artist.id.toString(), artist.name, nav)
                     }
                     artist.bio?.let {
                         Text(
@@ -1654,6 +1668,8 @@ fun GenreScreen(name: String, nav: Nav) {
                             Icon(Icons.Default.Shuffle, contentDescription = null)
                             Text(t("player.shuffle"), modifier = Modifier.padding(start = 8.dp))
                         }
+                        GenreHeart(name, nav)
+                        BlockButton("genre", name, genreTitle(name), nav)
                     }
                 }
             }
@@ -1685,7 +1701,7 @@ fun GenreScreen(name: String, nav: Nav) {
 
 /** Names that open something, wrapping onto as many lines as they need. */
 @Composable
-private fun Chips(chips: List<Pair<String, () -> Unit>>) {
+internal fun Chips(chips: List<Pair<String, () -> Unit>>) {
     FlowRow(
         Modifier.padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

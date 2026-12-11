@@ -129,12 +129,33 @@ export interface LikedIds {
   tracks: number[]
   albums: number[]
   artists: number[]
+  /** Liked genres, as genre keys (`genreKey`). Older servers send none. */
+  genres?: string[]
+}
+
+export interface LikedGenre {
+  /** The genre key, lowercase with spaces. */
+  genre: string
+  /** The name as it was shown when it was liked. */
+  name: string
 }
 
 export interface Liked {
   tracks: Track[]
   albums: Album[]
   artists: ArtistSummary[]
+  genres?: LikedGenre[]
+}
+
+export type BlockKind = 'artist' | 'album' | 'genre'
+
+/** Something you asked DJINN GO never to play for you. */
+export interface GoBlock {
+  kind: BlockKind
+  /** The artist's or album's id, or the genre key. */
+  ref: string
+  name: string
+  at: number
 }
 
 export interface Played extends Track {

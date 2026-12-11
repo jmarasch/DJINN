@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BlockButton from '../BlockButton.svelte'
   import { t } from '../../lib/i18n.svelte'
   import { api } from '../../lib/api'
   import Art from '../../lib/Art.svelte'
@@ -47,6 +48,7 @@
     >
       <Icon name={likes.album.has(album.id) ? 'heart' : 'heart-outline'} />
     </button>
+    <BlockButton kind="album" ref={album.id} name={album.title} />
   </div>
   <SongList tracks={album.tracks} numbered />
 {/if}

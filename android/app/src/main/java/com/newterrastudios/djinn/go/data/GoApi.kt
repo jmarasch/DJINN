@@ -292,6 +292,23 @@ class GoApi(private val account: Account) {
         send(if (on) "PUT" else "DELETE", "/api/go/likes/artist/$id")
         Unit
     }
+    suspend fun setGenreLike(name: String, on: Boolean) = withContext(Dispatchers.IO) {
+        send(if (on) "PUT" else "DELETE", "/api/go/genre-likes/${pathPart(name)}")
+        Unit
+    }
+
+    /** What you asked never to hear in wild play, radio and suggested downloads. */
+    suspend fun blocks(): List<GoBlock> = get("/api/go/blocks")
+
+    /** [ref] is an artist's or album's id, or a genre's name. */
+    suspend fun setBlock(kind: String, ref: String, on: Boolean) = withContext(Dispatchers.IO) {
+        send(if (on) "PUT" else "DELETE", "/api/go/blocks/$kind/${pathPart(ref)}")
+        Unit
+    }
+
+    /** One part of a path: spaces as %20, not +. */
+    private fun pathPart(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
     suspend fun setLike(id: Long, on: Boolean) = withContext(Dispatchers.IO) {
         send(if (on) "PUT" else "DELETE", "/api/go/likes/track/$id")
         Unit

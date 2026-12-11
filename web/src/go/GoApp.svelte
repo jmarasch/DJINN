@@ -27,6 +27,8 @@
   import PlayerBar from './PlayerBar.svelte'
   import NowPlaying from './views/NowPlaying.svelte'
   import SongMenu from './SongMenu.svelte'
+  import BlockConfirm from './BlockConfirm.svelte'
+  import NeverPlayed from './NeverPlayed.svelte'
   import Album from './views/Album.svelte'
   import Genre from './views/Genre.svelte'
   import Artist from './views/Artist.svelte'
@@ -282,6 +284,7 @@
         </label>
         <p class="small muted">{t('goa.wander_note')}</p>
       </section>
+      <NeverPlayed />
       {#if player.canConvert}
         <section class="card">
           <h2>{t('goa.this_device')}</h2>
@@ -303,6 +306,7 @@
   </main>
   <PlayerBar />
   <SongMenu />
+  <BlockConfirm />
   <AddToPlaylist />
 {/if}
 

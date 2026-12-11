@@ -324,7 +324,13 @@ data class LikedIds(
     val tracks: List<Long> = emptyList(),
     val albums: List<Long> = emptyList(),
     val artists: List<Long> = emptyList(),
+    /** Liked genres by their key ([genreKey]). */
+    val genres: List<String> = emptyList(),
 )
+
+/** A liked genre: its key and the name it was liked by. */
+@Serializable
+data class LikedGenre(val genre: String, val name: String)
 
 /** Everything you like, newest first. */
 @Serializable
@@ -332,7 +338,20 @@ data class Liked(
     val tracks: List<Track> = emptyList(),
     val albums: List<Album> = emptyList(),
     val artists: List<ArtistSummary> = emptyList(),
+    val genres: List<LikedGenre> = emptyList(),
 )
+
+/** An artist, album or genre GO never plays for you: [ref] is the id, or the genre's key. */
+@Serializable
+data class GoBlock(val kind: String, val ref: String, val name: String, val at: Long = 0)
+
+/** A genre as the server matches it: lowercase, dashes, underscores and
+ * slashes as spaces, single spaces (the server's `vibe::normalize`). */
+fun genreKey(name: String): String =
+    name.lowercase()
+        .replace('\u2019', '\'').replace('\u2018', '\'').replace('`', '\'')
+        .replace('-', ' ').replace('_', ' ').replace('/', ' ')
+        .split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
 
 @Serializable
 data class PlayLinks(
