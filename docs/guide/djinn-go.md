@@ -62,6 +62,15 @@ listeners. Tailscale addresses count as home.
   lines up after the current song and anything you added. It leaves out songs you heard in the last few hours and puts ones
   you skipped lately at the end. Without sound analysis, it plays the same
   artist and genre.
+- **Wild play learns your taste.** What you do counts for the song, its
+  album, its artist and its genres: a heart lifts them, a song played through
+  lifts it a little, an early skip (under 30 seconds) lowers it a little, and
+  **Skip, play less** lowers it a lot. Skip a lot of one artist's songs and
+  all their songs come up less, even ones you never heard; heart an artist
+  and all their songs come up more. Older listening counts less as time goes
+  on. Radio uses the same taste, more lightly, since you chose where it
+  starts. Nobody else's listening changes yours, and yours never changes the
+  party's.
 - **Your music:** your liked songs, albums and artists (the heart), your
   playlists, and your history. Share a playlist with other GO listeners if
   your role allows it.

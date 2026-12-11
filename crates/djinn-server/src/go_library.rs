@@ -522,20 +522,17 @@ async fn wild(
         .filter_map(|t| t.parse().ok())
         .collect();
     let heard: HashSet<i64> = fresh_played.into_iter().chain(fresh_skipped).collect();
-    let songs = state.store.library_track_artists().await?;
-    let artists: HashMap<i64, Option<i64>> = songs.iter().copied().collect();
-    let library: Vec<i64> = songs.iter().map(|&(id, _)| id).collect();
+    let songs = crate::taste::Library::load(&state).await?;
+    let library: Vec<i64> = songs.songs.iter().map(|&(id, _, _)| id).collect();
     let library = wild_pool(&library, &heard, &lined);
-    let history = state.store.go_song_history(me.user.id).await?;
-    let liked: HashSet<i64> = state
-        .store
-        .liked_ids(me.user.id)
-        .await?
-        .tracks
-        .into_iter()
+    // Weighed by your taste: hearts, plays, skips and "play less" on songs,
+    // albums, artists and genres.
+    let taste = crate::taste::load(&state, me.user.id, &songs).await?;
+    let weighted: Vec<(i64, f32)> = library
+        .iter()
+        .map(|&id| (id, taste.factor(id, &songs.place(id))))
         .collect();
-    let weighted = wild_weights(&library, &history, &liked);
-    let artist_of = |id: i64| artists.get(&id).copied().flatten();
+    let artist_of = |id: i64| songs.artist(id);
     let recent = latest_artists(&state, me.user.id, &lined, artist_of).await?;
     let ids = draw_spread(
         &weighted,
@@ -592,33 +589,6 @@ fn wild_pool(library: &[i64], heard: &HashSet<i64>, lined: &[i64]) -> Vec<i64> {
         .iter()
         .copied()
         .filter(|id| !recent.contains(id))
-        .collect()
-}
-
-/// How much a song weighs in your wild play: a liked song twice as much,
-/// played through more (up to 4x after ten), marked "play less" less (down
-/// to 0.1x). Songs you never played weigh 1.
-fn wild_weight(finished: i64, play_less: i64, liked: bool) -> f32 {
-    let played = 1.0 + 0.3 * finished.clamp(0, 10) as f32;
-    let kept = (finished.max(0) as f32 + 1.0)
-        / (finished.max(0) as f32 + 1.0 + 3.0 * play_less.max(0) as f32);
-    let liked = if liked { 2.0 } else { 1.0 };
-    (played * kept * liked).clamp(0.1, 8.0)
-}
-
-/// Each song of `library` with its weight in your wild play.
-fn wild_weights(
-    library: &[i64],
-    history: &[(i64, i64, i64)],
-    liked: &HashSet<i64>,
-) -> Vec<(i64, f32)> {
-    let heard: HashMap<i64, (i64, i64)> = history.iter().map(|&(id, f, l)| (id, (f, l))).collect();
-    library
-        .iter()
-        .map(|&id| {
-            let (finished, less) = heard.get(&id).copied().unwrap_or((0, 0));
-            (id, wild_weight(finished, less, liked.contains(&id)))
-        })
         .collect()
 }
 
@@ -693,37 +663,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wild_weights_follow_what_you_did() {
-        assert_eq!(wild_weight(0, 0, false), 1.0);
-        assert!(wild_weight(0, 0, true) > wild_weight(0, 0, false));
-        assert!(wild_weight(5, 0, false) > wild_weight(1, 0, false));
-        assert!(wild_weight(0, 1, false) < 0.5);
-        assert!(wild_weight(0, 3, true) >= 0.1);
-        assert!(wild_weight(50, 0, true) <= 8.0);
-    }
-
-    #[test]
-    fn wild_draws_take_each_song_once_and_favors_liked_ones() {
-        let library: Vec<i64> = (1..=100).collect();
-        let liked: HashSet<i64> = [1].into();
-        let history = [(2, 0, 5)];
-        let mut rng = StdRng::seed_from_u64(7);
-        let weighted = wild_weights(&library, &history, &liked);
-        let (mut liked_first, mut less_first) = (0, 0);
-        for _ in 0..400 {
-            let drawn = draw_spread(&weighted, |_| None, &[], &HashSet::new(), 30, &mut rng);
-            assert_eq!(drawn.len(), 30);
-            let unique: HashSet<i64> = drawn.iter().copied().collect();
-            assert_eq!(unique.len(), 30);
-            liked_first += usize::from(drawn.contains(&1));
-            less_first += usize::from(drawn.contains(&2));
-        }
-        // Out of 100 even songs each lands in 30 about 30% of the time.
-        assert!(liked_first > 160, "liked {liked_first}");
-        assert!(less_first < 60, "play less {less_first}");
-    }
-
-    #[test]
     fn wild_play_starts_over_when_everything_played() {
         let library = [1, 2, 3, 4];
         let heard: HashSet<i64> = [1].into();
@@ -731,13 +670,5 @@ mod tests {
         // All lined up or heard: the older half of the queue comes back.
         assert_eq!(wild_pool(&library, &heard, &[2, 3, 4, 1]), vec![2, 3]);
         assert_eq!(wild_pool(&library, &HashSet::new(), &[]), vec![1, 2, 3, 4]);
-    }
-
-    #[test]
-    fn wild_draws_with_a_small_library_gives_what_there_is() {
-        let weighted = wild_weights(&[4, 5], &[], &HashSet::new());
-        let mut rng = StdRng::seed_from_u64(1);
-        let drawn = draw_spread(&weighted, |_| None, &[], &HashSet::new(), 30, &mut rng);
-        assert_eq!(drawn.len(), 2);
     }
 }

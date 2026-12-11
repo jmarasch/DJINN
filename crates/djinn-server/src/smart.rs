@@ -251,6 +251,29 @@ pub fn personal_radio(
     )
 }
 
+/// Each song's genres for someone's taste: its own genre tag's and its
+/// album's (normalized), never what the AI heard, so blocking or liking a
+/// genre goes by what the music says it is.
+pub fn taste_genres(state: &AppState) -> HashMap<i64, Vec<String>> {
+    let Ok(catalog) = state.catalog.read() else {
+        return HashMap::new();
+    };
+    catalog
+        .songs
+        .iter()
+        .filter(|s| !s.own_genres.is_empty() || !s.album_genres.is_empty())
+        .map(|s| {
+            let mut genres: Vec<String> = s.own_genres.clone();
+            for g in &s.album_genres {
+                if !genres.contains(g) {
+                    genres.push(g.clone());
+                }
+            }
+            (s.id, genres)
+        })
+        .collect()
+}
+
 /// Songs radio considers at a time.
 const RADIO_SONGS: usize = 150;
 

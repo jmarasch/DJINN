@@ -29,6 +29,21 @@ On the **Smart Play** tab:
 - **How much it counts:** from Off (0%) to Strong (100%, the default). Lower
   it if the mix keeps leaning on the same favorites.
 
+## DJINN GO: each person's taste
+
+In DJINN GO, each person's own hearts, plays, early skips and **play less**
+steer their own wild play and radio, on songs, albums, artists and genres (see
+[DJINN GO](djinn-go.md#listening)). It never touches the party's mix. The
+**DJINN GO: each person's taste** card sets how:
+
+- **How much it counts:** 100% is as designed, 0% turns it off, 200% doubles it.
+- **Early skips count a little:** on by default. Off, only **play less** says no.
+- Advanced: **How much it counts in radio** (25% of wild play's, by default),
+  **Older listening counts half after** (6 months), and the limits: a song
+  can come up at most 8 times as often as an ordinary one and at least 1/20 as
+  often. Each level has its own limit too, so one heart on a big genre can't
+  swamp everything else.
+
 ## The mood dial
 
 Everyone at the party gets a dial on the Playing tab, from **Chill** through

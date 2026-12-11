@@ -701,11 +701,12 @@ impl Store {
         Ok(ids)
     }
 
-    /// Every playable song with its main artist, for draws that spread
-    /// artists out (the same songs as `library_track_ids`).
-    pub async fn library_track_artists(&self) -> Result<Vec<(i64, Option<i64>)>> {
+    /// Every playable song with its album and main artist, for draws that
+    /// weigh by taste and spread artists out (the same songs as
+    /// `library_track_ids`).
+    pub async fn library_song_places(&self) -> Result<Vec<(i64, Option<i64>, Option<i64>)>> {
         let rows = sqlx::query_as(concat!(
-            "SELECT t.id, t.artist_id FROM tracks t WHERE ",
+            "SELECT t.id, t.album_id, t.artist_id FROM tracks t WHERE ",
             available!(),
             " AND NOT EXISTS (SELECT 1 FROM track_problems tp WHERE tp.track_id = t.id)
              ORDER BY t.id"

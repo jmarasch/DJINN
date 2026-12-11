@@ -22,6 +22,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/party", get(overview))
         .route("/party/settings", put(set_settings))
+        .route("/party/go-taste", get(go_taste).put(set_go_taste))
         .route("/party/styles", post(create))
         .route("/party/styles/{id}", patch(rename).delete(remove))
         .route("/party/styles/{id}/use", post(use_style))
@@ -82,6 +83,23 @@ async fn set_settings(
         jukebox.lock().await.party_changed();
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// How each person's own taste weighs GO's wild play and radio.
+async fn go_taste(
+    _: AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<crate::taste::Shown>> {
+    Ok(Json(crate::taste::Shown::load(&state.store).await?))
+}
+
+async fn set_go_taste(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<crate::taste::Shown>,
+) -> ApiResult<Json<crate::taste::Shown>> {
+    body.save(&state.store).await?;
+    Ok(Json(crate::taste::Shown::load(&state.store).await?))
 }
 
 #[derive(Deserialize)]

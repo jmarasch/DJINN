@@ -94,6 +94,7 @@ mod submissions;
 mod subsonic;
 mod sync_tone;
 mod system_api;
+mod taste;
 #[cfg(test)]
 mod test_util;
 mod tls;

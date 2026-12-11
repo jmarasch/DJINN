@@ -1320,6 +1320,21 @@ export interface IdentificationRow {
 }
 
 /** Smart Play's switches (Admin > Smart Play). */
+/** How each person's own taste weighs DJINN GO's wild play and radio. */
+export interface GoTaste {
+  /** Percent, 0 to 200. */
+  strength: number
+  skips: boolean
+  /** 0 never fades. */
+  fade_days: number
+  /** The most a song can be lifted, times. */
+  most: number
+  /** The least, as one in this many. */
+  least: number
+  /** Percent of taste radio uses. */
+  radio: number
+}
+
 export interface SmartPlaySettings {
   smart_play: boolean
   smart_playlists: boolean

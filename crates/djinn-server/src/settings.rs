@@ -98,6 +98,27 @@ pub const DEFAULTS: &[(&str, Default)] = &[
     (crate::jukebox::SMART_PLAY, Default::Flag(true)),
     (crate::jukebox::SMART_PLAYLISTS, Default::Flag(false)),
     (crate::jukebox::SMART_STRENGTH, Default::Number(100)),
+    (
+        crate::taste::STRENGTH,
+        Default::Number(crate::taste::STRENGTH_DEFAULT),
+    ),
+    (crate::taste::SKIPS, Default::Flag(true)),
+    (
+        crate::taste::FADE_DAYS,
+        Default::Number(crate::taste::FADE_DAYS_DEFAULT),
+    ),
+    (
+        crate::taste::MOST,
+        Default::Number(crate::taste::MOST_DEFAULT),
+    ),
+    (
+        crate::taste::LEAST,
+        Default::Number(crate::taste::LEAST_DEFAULT),
+    ),
+    (
+        crate::taste::RADIO,
+        Default::Number(crate::taste::RADIO_DEFAULT),
+    ),
     (crate::jukebox::MOOD_DIAL, Default::Flag(true)),
     (
         crate::jukebox::MOOD_STRENGTH,

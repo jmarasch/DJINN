@@ -369,12 +369,11 @@ impl Store {
         .await?)
     }
 
-    /// What a person did with each song they played in GO: (song, times
-    /// played through, times marked "play less").
-    pub async fn go_song_history(&self, user_id: i64) -> Result<Vec<(i64, i64, i64)>> {
+    /// Every play someone made in GO: (song, when, skipped early, marked
+    /// "play less"), for their taste.
+    pub async fn go_taste_plays(&self, user_id: i64) -> Result<Vec<(i64, i64, bool, bool)>> {
         Ok(sqlx::query_as(
-            "SELECT track_id, sum(skipped = 0), sum(play_less > 0) FROM go_plays
-             WHERE user_id = ? GROUP BY track_id",
+            "SELECT track_id, at, skipped, play_less > 0 FROM go_plays WHERE user_id = ?",
         )
         .bind(user_id)
         .fetch_all(&self.pool)
