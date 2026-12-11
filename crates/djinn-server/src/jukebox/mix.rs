@@ -207,6 +207,121 @@ pub fn weighted_draw(
     choices.last().map(|(id, _)| *id)
 }
 
+/// An artist heard within this many songs is left out while anyone else
+/// is left, so no artist plays twice in a row or nearly.
+pub const ARTIST_GAP: usize = 4;
+/// How many of the latest songs count toward an artist's repeats.
+pub const ARTIST_MEMORY: usize = 40;
+/// Each of an artist's songs among the latest leaves their next one this
+/// share of its weight, so an artist with hundreds of songs near a sound
+/// can't fill an evening (refills count what's lined up and what played).
+pub const ARTIST_REPEAT: f32 = 0.6;
+
+/// How much each artist's songs keep of their weight after the songs
+/// heard and lined up lately.
+pub struct ArtistSpread {
+    close: HashSet<i64>,
+    seen: HashMap<i64, i32>,
+    /// Artists a radio started from: they keep the gap but not the thinning.
+    favored: HashSet<i64>,
+}
+
+impl ArtistSpread {
+    /// `recent` is the latest songs' artists, newest first.
+    pub fn new(recent: impl IntoIterator<Item = Option<i64>>, favored: HashSet<i64>) -> Self {
+        let mut close = HashSet::new();
+        let mut seen: HashMap<i64, i32> = HashMap::new();
+        for (at, artist) in recent.into_iter().take(ARTIST_MEMORY).enumerate() {
+            let Some(artist) = artist else { continue };
+            if at < ARTIST_GAP {
+                close.insert(artist);
+            }
+            *seen.entry(artist).or_default() += 1;
+        }
+        Self {
+            close,
+            seen,
+            favored,
+        }
+    }
+
+    /// The share of its weight a song by `artist` keeps: none while the
+    /// artist was just heard.
+    pub fn factor(&self, artist: Option<i64>) -> f32 {
+        let Some(artist) = artist else { return 1.0 };
+        if self.close.contains(&artist) {
+            return 0.0;
+        }
+        if self.favored.contains(&artist) {
+            return 1.0;
+        }
+        ARTIST_REPEAT.powi(self.seen.get(&artist).copied().unwrap_or(0))
+    }
+}
+
+/// Draws `count` songs from `pool` (id, weight) one after another by
+/// weight, spreading artists out: after `recent` (the latest songs'
+/// artists, newest first) and each song drawn. When only just-heard
+/// artists are left, they come anyway, so a small pool never stalls.
+pub fn draw_spread(
+    pool: &[(i64, f32)],
+    artist_of: impl Fn(i64) -> Option<i64>,
+    recent: &[Option<i64>],
+    favored: &HashSet<i64>,
+    count: usize,
+    rng: &mut impl Rng,
+) -> Vec<i64> {
+    let artists: Vec<Option<i64>> = pool.iter().map(|&(id, _)| artist_of(id)).collect();
+    let mut taken = vec![false; pool.len()];
+    let mut drawn: Vec<usize> = Vec::new();
+    while drawn.len() < count.min(pool.len()) {
+        let latest = drawn
+            .iter()
+            .rev()
+            .map(|&i| artists[i])
+            .chain(recent.iter().copied());
+        let spread = ArtistSpread::new(latest, favored.clone());
+        let weigh = |spread_on: bool| -> Vec<f32> {
+            pool.iter()
+                .enumerate()
+                .map(|(i, &(_, w))| {
+                    if taken[i] {
+                        0.0
+                    } else if spread_on {
+                        w.max(0.0) * spread.factor(artists[i])
+                    } else {
+                        w.max(1e-6)
+                    }
+                })
+                .collect()
+        };
+        let mut weights = weigh(true);
+        if !weights.iter().any(|w| *w > 0.0) {
+            weights = weigh(false);
+        }
+        let total: f32 = weights.iter().sum();
+        if total <= 0.0 {
+            break;
+        }
+        let mut at = rng.random::<f32>() * total;
+        let mut pick = None;
+        for (i, &w) in weights.iter().enumerate() {
+            if w <= 0.0 {
+                continue;
+            }
+            pick = Some(i);
+            if at < w {
+                break;
+            }
+            at -= w;
+        }
+        let Some(i) = pick else { break };
+        taken[i] = true;
+        drawn.push(i);
+    }
+    drawn.into_iter().map(|i| pool[i].0).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,6 +366,56 @@ mod tests {
             "a small pool never stalls"
         );
         assert_eq!(weighted_draw(&[], &all, &party, &mut rng), None);
+    }
+
+    #[test]
+    fn artists_are_spread_out_and_thinned_across_refills() {
+        let mut rng = StdRng::seed_from_u64(3);
+        // Artist 1 has 50 songs, ten others one each, all equally liked.
+        let pool: Vec<(i64, f32)> = (0..60).map(|id| (id, 1.0)).collect();
+        let artist_of = |id: i64| Some(if id < 50 { 1 } else { id });
+        for _ in 0..50 {
+            let drawn = draw_spread(&pool, artist_of, &[], &HashSet::new(), 10, &mut rng);
+            assert_eq!(drawn.len(), 10);
+            let unique: HashSet<i64> = drawn.iter().copied().collect();
+            assert_eq!(unique.len(), 10, "each song once");
+            for pair in drawn.windows(ARTIST_GAP + 1) {
+                let big = pair.iter().filter(|&&id| id < 50).count();
+                assert!(big <= 1, "artist 1 twice within the gap: {drawn:?}");
+            }
+        }
+        // A refill after artist 1 just played starts with someone else.
+        let recent = [Some(1), Some(55)];
+        let drawn = draw_spread(&pool, artist_of, &recent, &HashSet::new(), 3, &mut rng);
+        assert!(drawn.iter().all(|&id| id >= 50 && id != 55), "{drawn:?}");
+    }
+
+    #[test]
+    fn a_pool_of_one_artist_still_plays() {
+        let mut rng = StdRng::seed_from_u64(5);
+        let pool: Vec<(i64, f32)> = (0..8).map(|id| (id, 1.0)).collect();
+        let drawn = draw_spread(&pool, |_| Some(7), &[Some(7)], &HashSet::new(), 8, &mut rng);
+        assert_eq!(drawn.len(), 8);
+    }
+
+    #[test]
+    fn a_favored_artist_keeps_the_gap_but_not_the_thinning() {
+        let favored: HashSet<i64> = [1].into();
+        let recent = [
+            Some(2),
+            Some(3),
+            Some(4),
+            Some(5),
+            Some(1),
+            Some(1),
+            Some(1),
+        ];
+        let spread = ArtistSpread::new(recent, favored.clone());
+        assert_eq!(spread.factor(Some(1)), 1.0);
+        let plain = ArtistSpread::new(recent, HashSet::new());
+        assert!(plain.factor(Some(1)) < 0.25);
+        assert_eq!(spread.factor(Some(2)), 0.0, "just heard");
+        assert_eq!(spread.factor(None), 1.0);
     }
 
     fn history(track_id: i64, requests: i64, finished: i64, skipped: i64) -> SongHistory {

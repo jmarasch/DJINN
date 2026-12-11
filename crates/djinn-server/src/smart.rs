@@ -227,10 +227,15 @@ fn song_seeds(catalog: &Catalog, id: i64) -> djinn_library::radio::Seeds {
     }
 }
 
-/// Personal radio's songs from one song, in the order to play them: a weighted
-/// draw, so it's different each time. Empty without sound analysis. `played`
-/// pulls it along, and `skipped` keeps those and songs like them away.
-pub fn personal_radio(state: &AppState, id: i64, played: &[i64], skipped: &[i64]) -> Vec<i64> {
+/// Personal radio's songs from one song with their weights, best first, for
+/// a weighted draw. Empty without sound analysis. `played` pulls it along,
+/// and `skipped` keeps those and songs like them away.
+pub fn personal_radio(
+    state: &AppState,
+    id: i64,
+    played: &[i64],
+    skipped: &[i64],
+) -> Vec<(i64, f32)> {
     let (Ok(catalog), Ok(index)) = (state.catalog.read(), state.sound.read()) else {
         return Vec::new();
     };
@@ -238,27 +243,12 @@ pub fn personal_radio(state: &AppState, id: i64, played: &[i64], skipped: &[i64]
         played: played.to_vec(),
         skipped: skipped.to_vec(),
     };
-    let ranked = djinn_library::radio::rank(
+    djinn_library::radio::rank(
         &catalog.radio_library(&index),
         &song_seeds(&catalog, id),
         &session,
         RADIO_SONGS,
-    );
-    draw_in_order(ranked, rand::random::<f32>)
-}
-
-/// Puts songs in a random order where heavier ones tend to come first: each
-/// gets a key from its weight and a random number, and the smallest goes first.
-fn draw_in_order(ranked: Vec<(i64, f32)>, mut random: impl FnMut() -> f32) -> Vec<i64> {
-    let mut keyed: Vec<(f32, i64)> = ranked
-        .into_iter()
-        .map(|(id, weight)| {
-            let roll = random().clamp(1e-6, 1.0);
-            (-roll.ln() / weight.max(1e-6), id)
-        })
-        .collect();
-    keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-    keyed.into_iter().map(|(_, id)| id).collect()
+    )
 }
 
 /// Songs radio considers at a time.
@@ -1509,31 +1499,6 @@ mod tests {
         let missing = "/api/tracks/999/styles/trap";
         let (status, _) = call(&state, Method::DELETE, missing, None, Some(&admin)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-    }
-}
-
-#[cfg(test)]
-mod draw_tests {
-    use super::draw_in_order;
-
-    #[test]
-    fn heavier_songs_tend_to_come_first_but_not_always() {
-        // A small repeating generator, so the test always sees the same rolls.
-        let mut state = 1u32;
-        let mut random = move || {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (state >> 8) as f32 / (1u32 << 24) as f32
-        };
-        let mut heavy_first = 0;
-        for _ in 0..1000 {
-            let order = draw_in_order(vec![(1, 1.0), (2, 3.0)], &mut random);
-            assert_eq!(order.len(), 2);
-            if order[0] == 2 {
-                heavy_first += 1;
-            }
-        }
-        // Three times the weight comes first about three times in four.
-        assert!((680..820).contains(&heavy_first), "{heavy_first}");
     }
 }
 

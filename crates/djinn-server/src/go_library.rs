@@ -2,7 +2,7 @@
 //! own playlists, personal radio, and sending a song to the party. Only on
 //! the GO port; the guard there has already checked the role.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
@@ -13,11 +13,14 @@ use djinn_store::{
     GoPlaylist, GoPlaylistDetail, GoPrefs, LikeKind, Liked, LikedIds, Played, RequestOrigin,
     Resume, Track, User,
 };
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{CurrentSession, Device};
 use crate::error::{ApiError, ApiResult};
 use crate::go::GoRequest;
+use crate::jukebox::mix::{draw_spread, ARTIST_MEMORY};
 use crate::state::AppState;
 
 const MAX_PLAYLIST_NAME: usize = 100;
@@ -435,19 +438,55 @@ async fn radio(
         .store
         .go_play_less_since(me.user.id, now - RADIO_SKIPS_MS)
         .await?;
+    let lined: Vec<i64> = query
+        .exclude
+        .split(',')
+        .filter_map(|t| t.parse().ok())
+        .collect();
     let heard: HashSet<i64> = fresh_played
         .iter()
         .copied()
         .chain(fresh_skipped)
         .chain([id])
-        .chain(query.exclude.split(',').filter_map(|t| t.parse().ok()))
+        .chain(lined.iter().copied())
         .collect();
     let skipped: HashSet<i64> = skipped_list.iter().copied().collect();
     // Weighted like the party's radio: by sound, leaning on the seed's artist.
-    let mut ids = crate::smart::personal_radio(&state, id, &fresh_played, &skipped_list);
-    if ids.is_empty() {
-        ids = fallback_radio(&state, &seed).await?;
+    let ranked: Vec<(i64, f32)> =
+        crate::smart::personal_radio(&state, id, &fresh_played, &skipped_list)
+            .into_iter()
+            .filter(|(t, _)| !heard.contains(t))
+            .collect();
+    let mut ids = if ranked.is_empty() {
+        fallback_radio(&state, &seed).await?
     } else {
+        // Drawn with artists spread out, carrying on from what's lined up
+        // and what played lately; the seed's artist keeps coming back.
+        let known: Vec<i64> = ranked
+            .iter()
+            .map(|(t, _)| *t)
+            .chain(lined.iter().copied())
+            .collect();
+        let artists: HashMap<i64, Option<i64>> = state
+            .store
+            .tracks_by_ids(&known)
+            .await?
+            .into_iter()
+            .map(|t| (t.id, t.artist_id))
+            .collect();
+        let artist_of = |t: i64| artists.get(&t).copied().flatten();
+        let recent = latest_artists(&state, me.user.id, &lined, artist_of).await?;
+        let favored: HashSet<i64> = seed.artist_id.into_iter().collect();
+        draw_spread(
+            &ranked,
+            artist_of,
+            &recent,
+            &favored,
+            RADIO_SONGS,
+            &mut StdRng::seed_from_u64(rand::random::<u64>()),
+        )
+    };
+    if !ids.is_empty() {
         // Skipped songs are out of the draw; better last than a radio that stops.
         ids.extend(skipped_list.iter().copied().filter(|t| !heard.contains(t)));
     }
@@ -483,7 +522,9 @@ async fn wild(
         .filter_map(|t| t.parse().ok())
         .collect();
     let heard: HashSet<i64> = fresh_played.into_iter().chain(fresh_skipped).collect();
-    let library = state.store.library_track_ids().await?;
+    let songs = state.store.library_track_artists().await?;
+    let artists: HashMap<i64, Option<i64>> = songs.iter().copied().collect();
+    let library: Vec<i64> = songs.iter().map(|&(id, _)| id).collect();
     let library = wild_pool(&library, &heard, &lined);
     let history = state.store.go_song_history(me.user.id).await?;
     let liked: HashSet<i64> = state
@@ -493,8 +534,44 @@ async fn wild(
         .tracks
         .into_iter()
         .collect();
-    let ids = wild_draw(&library, &history, &liked, WILD_SONGS, rand::random::<f32>);
+    let weighted = wild_weights(&library, &history, &liked);
+    let artist_of = |id: i64| artists.get(&id).copied().flatten();
+    let recent = latest_artists(&state, me.user.id, &lined, artist_of).await?;
+    let ids = draw_spread(
+        &weighted,
+        artist_of,
+        &recent,
+        &HashSet::new(),
+        WILD_SONGS,
+        &mut StdRng::seed_from_u64(rand::random::<u64>()),
+    );
     Ok(Json(state.store.tracks_by_ids(&ids).await?))
+}
+
+/// Songs heard lately in GO that count toward spreading artists out.
+const LATEST_PLAYS: i64 = ARTIST_MEMORY as i64;
+
+/// The artists of what's lined up (newest first) and then of what you
+/// played lately, so each refill carries on spreading artists out.
+async fn latest_artists(
+    state: &AppState,
+    user_id: i64,
+    lined: &[i64],
+    artist_of: impl Fn(i64) -> Option<i64>,
+) -> anyhow::Result<Vec<Option<i64>>> {
+    let played = state.store.recently_played(user_id, LATEST_PLAYS).await?;
+    let lined_set: HashSet<i64> = lined.iter().copied().collect();
+    Ok(lined
+        .iter()
+        .rev()
+        .map(|&id| artist_of(id))
+        .chain(
+            played
+                .iter()
+                .filter(|t| !lined_set.contains(&t.id))
+                .map(|t| t.artist_id),
+        )
+        .collect())
 }
 
 /// What wild play may draw from: the library less what you heard lately and
@@ -529,27 +606,20 @@ fn wild_weight(finished: i64, play_less: i64, liked: bool) -> f32 {
     (played * kept * liked).clamp(0.1, 8.0)
 }
 
-/// `count` of `library` in a weighted random order.
-fn wild_draw(
+/// Each song of `library` with its weight in your wild play.
+fn wild_weights(
     library: &[i64],
     history: &[(i64, i64, i64)],
     liked: &HashSet<i64>,
-    count: usize,
-    mut random: impl FnMut() -> f32,
-) -> Vec<i64> {
-    let heard: std::collections::HashMap<i64, (i64, i64)> =
-        history.iter().map(|&(id, f, l)| (id, (f, l))).collect();
-    let mut keyed: Vec<(f32, i64)> = library
+) -> Vec<(i64, f32)> {
+    let heard: HashMap<i64, (i64, i64)> = history.iter().map(|&(id, f, l)| (id, (f, l))).collect();
+    library
         .iter()
         .map(|&id| {
             let (finished, less) = heard.get(&id).copied().unwrap_or((0, 0));
-            let weight = wild_weight(finished, less, liked.contains(&id));
-            let roll = random().clamp(1e-6, 1.0);
-            (-roll.ln() / weight, id)
+            (id, wild_weight(finished, less, liked.contains(&id)))
         })
-        .collect();
-    keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-    keyed.into_iter().take(count).map(|(_, id)| id).collect()
+        .collect()
 }
 
 /// Same artist, then same genre, shuffled: radio without sound analysis.
@@ -633,18 +703,15 @@ mod tests {
     }
 
     #[test]
-    fn wild_draw_takes_each_song_once_and_favors_liked_ones() {
+    fn wild_draws_take_each_song_once_and_favors_liked_ones() {
         let library: Vec<i64> = (1..=100).collect();
         let liked: HashSet<i64> = [1].into();
         let history = [(2, 0, 5)];
-        let mut seed = 7_u32;
-        let mut random = move || {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (seed >> 8) as f32 / (1 << 24) as f32
-        };
+        let mut rng = StdRng::seed_from_u64(7);
+        let weighted = wild_weights(&library, &history, &liked);
         let (mut liked_first, mut less_first) = (0, 0);
         for _ in 0..400 {
-            let drawn = wild_draw(&library, &history, &liked, 30, &mut random);
+            let drawn = draw_spread(&weighted, |_| None, &[], &HashSet::new(), 30, &mut rng);
             assert_eq!(drawn.len(), 30);
             let unique: HashSet<i64> = drawn.iter().copied().collect();
             assert_eq!(unique.len(), 30);
@@ -667,8 +734,10 @@ mod tests {
     }
 
     #[test]
-    fn wild_draw_with_a_small_library_gives_what_there_is() {
-        let drawn = wild_draw(&[4, 5], &[], &HashSet::new(), 30, || 0.5);
+    fn wild_draws_with_a_small_library_gives_what_there_is() {
+        let weighted = wild_weights(&[4, 5], &[], &HashSet::new());
+        let mut rng = StdRng::seed_from_u64(1);
+        let drawn = draw_spread(&weighted, |_| None, &[], &HashSet::new(), 30, &mut rng);
         assert_eq!(drawn.len(), 2);
     }
 }

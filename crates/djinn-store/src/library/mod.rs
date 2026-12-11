@@ -701,6 +701,20 @@ impl Store {
         Ok(ids)
     }
 
+    /// Every playable song with its main artist, for draws that spread
+    /// artists out (the same songs as `library_track_ids`).
+    pub async fn library_track_artists(&self) -> Result<Vec<(i64, Option<i64>)>> {
+        let rows = sqlx::query_as(concat!(
+            "SELECT t.id, t.artist_id FROM tracks t WHERE ",
+            available!(),
+            " AND NOT EXISTS (SELECT 1 FROM track_problems tp WHERE tp.track_id = t.id)
+             ORDER BY t.id"
+        ))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
     /// Filesystem path of a playable track, for the engine.
     pub async fn track_path(&self, id: i64) -> Result<Option<String>> {
         let path = sqlx::query_scalar(concat!(
