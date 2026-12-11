@@ -61,7 +61,11 @@ listeners. Tailscale addresses count as home.
   by that song's artist, and keeps going. Starting it while something plays doesn't interrupt: the radio
   lines up after the current song and anything you added. It leaves out songs you heard in the last few hours and puts ones
   you skipped lately at the end. Without sound analysis, it plays the same
-  artist and genre.
+  artist and genre. **Your account > Playing > Radio wanders** sets how far it
+  strays: **Close** plays the song's artist about one song in three and stays
+  in its genres, **Some** (the default) about one in six, and **Far** about one
+  in twelve, going anywhere that sounds like it. The Android app has it in
+  **Settings**, and both follow your account.
 - **Wild play learns your taste.** What you do counts for the song, its
   album, its artist and its genres: a heart lifts them, a song played through
   lifts it a little, an early skip (under 30 seconds) lowers it a little, and

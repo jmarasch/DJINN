@@ -343,9 +343,22 @@ data class PlayLinks(
     @SerialName("can_convert") val canConvert: Boolean = false,
 )
 
-/** What tapping a song does, on every device: "play", "queue" (next) or "end". */
+/**
+ * Your GO preferences, on every device: what tapping a song does ("play",
+ * "queue" (next) or "end"), and how far radio wanders ("close", "some", "far").
+ */
 @Serializable
-data class GoPrefs(val tap: String = "play")
+data class GoPrefs(
+    val tap: String = "play",
+    @SerialName("radio_wander") val radioWander: String = "some",
+)
+
+/** A change to one preference; the server keeps the others. */
+@Serializable
+data class TapChange(val tap: String)
+
+@Serializable
+data class WanderChange(@SerialName("radio_wander") val radioWander: String)
 
 @Serializable
 data class VersionQuery(val ids: List<Long>)

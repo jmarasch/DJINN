@@ -404,13 +404,13 @@ impl Jukebox {
         let links = self.links();
         let artist_of = |id: i64| links.artists.get(&id).and_then(|a| a.first().copied());
         let (latest, _) = self.latest(ahead).await?;
-        let favored: HashSet<i64> = match self.radio.as_ref().map(|r| &r.seed) {
+        let favored = match self.radio.as_ref().map(|r| &r.seed) {
             Some(RadioSeed::Artist { id })
                 if self.active.as_ref().is_some_and(|p| p.id == RADIO) =>
             {
-                [*id].into()
+                mix::Favored::new([*id], mix::FAVORED_GAP)
             }
-            _ => HashSet::new(),
+            _ => mix::Favored::default(),
         };
         let spread = mix::ArtistSpread::new(latest.iter().map(|&id| artist_of(id)), favored);
         let spread_pool: Vec<(i64, f32)> = pool

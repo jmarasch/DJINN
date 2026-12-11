@@ -148,6 +148,8 @@ class Nav(
     var canShare by mutableStateOf(false)
     /** What a tap on a song does: "play", "queue" (next) or "end". */
     var tapAction by mutableStateOf("play")
+    /** How far radio wanders: "close", "some" or "far". */
+    var radioWander by mutableStateOf("some")
     /** Songs on this phone, for the mark beside them. */
     var keptIds by mutableStateOf<Set<Long>>(emptySet())
     /** Something to say briefly. */

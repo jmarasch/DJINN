@@ -191,6 +191,7 @@ impl crate::jukebox::Mixer for SmartMixer {
         let session = Session {
             played: played.to_vec(),
             skipped: skipped.to_vec(),
+            ..Session::default()
         };
         rank(
             &catalog.radio_library(&index),
@@ -235,6 +236,7 @@ pub fn personal_radio(
     id: i64,
     played: &[i64],
     skipped: &[i64],
+    reach: djinn_library::radio::Reach,
 ) -> Vec<(i64, f32)> {
     let (Ok(catalog), Ok(index)) = (state.catalog.read(), state.sound.read()) else {
         return Vec::new();
@@ -242,6 +244,7 @@ pub fn personal_radio(
     let session = djinn_library::radio::Session {
         played: played.to_vec(),
         skipped: skipped.to_vec(),
+        reach,
     };
     djinn_library::radio::rank(
         &catalog.radio_library(&index),

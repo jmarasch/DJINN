@@ -143,10 +143,28 @@ pub enum TapAction {
     End,
 }
 
+/// How far someone's GO radio wanders from where it started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "TEXT", rename_all = "lowercase")]
+pub enum RadioWander {
+    /// Its artist about one song in three, its genres only.
+    Close,
+    /// The usual: its artist about one song in six.
+    #[default]
+    #[serde(rename = "some")]
+    #[sqlx(rename = "some")]
+    Middle,
+    /// Its artist about one song in twelve, across genres by sound.
+    Far,
+}
+
 /// Someone's DJINN GO preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, FromRow)]
 pub struct GoPrefs {
     pub tap: TapAction,
+    #[serde(default)]
+    pub radio_wander: RadioWander,
 }
 
 impl Store {
@@ -402,7 +420,7 @@ impl Store {
 
     /// Someone's GO preferences; the defaults if they haven't set any.
     pub async fn go_prefs(&self, user_id: i64) -> Result<GoPrefs> {
-        let prefs = sqlx::query_as("SELECT tap FROM go_prefs WHERE user_id = ?")
+        let prefs = sqlx::query_as("SELECT tap, radio_wander FROM go_prefs WHERE user_id = ?")
             .bind(user_id)
             .fetch_optional(&self.pool)
             .await?;
@@ -411,11 +429,13 @@ impl Store {
 
     pub async fn set_go_prefs(&self, user_id: i64, prefs: &GoPrefs) -> Result<()> {
         sqlx::query(
-            "INSERT INTO go_prefs (user_id, tap) VALUES (?, ?) \
-             ON CONFLICT (user_id) DO UPDATE SET tap = excluded.tap",
+            "INSERT INTO go_prefs (user_id, tap, radio_wander) VALUES (?, ?, ?) \
+             ON CONFLICT (user_id) DO UPDATE SET tap = excluded.tap, \
+             radio_wander = excluded.radio_wander",
         )
         .bind(user_id)
         .bind(prefs.tap)
+        .bind(prefs.radio_wander)
         .execute(&self.pool)
         .await?;
         Ok(())

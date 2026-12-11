@@ -126,8 +126,10 @@ async fn radio(state: &AppState, label: &str, seed: &RadioSeed, count: usize) ->
         .map(|t| (t.id, t.artist_id))
         .collect();
     let favored = match seed {
-        RadioSeed::Artist { id } => [*id].into(),
-        _ => std::collections::HashSet::new(),
+        RadioSeed::Artist { id } => {
+            crate::jukebox::mix::Favored::new([*id], crate::jukebox::mix::FAVORED_GAP)
+        }
+        _ => crate::jukebox::mix::Favored::default(),
     };
     let order = crate::jukebox::mix::draw_spread(
         &ranked,

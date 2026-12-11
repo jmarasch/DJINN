@@ -104,6 +104,8 @@ export interface GoPlaylistDetail extends GoPlaylist {
 export interface GoPrefs {
   /** What tapping a song does: play it now, play it next, or add it to the end. */
   tap: 'play' | 'queue' | 'end'
+  /** How far radio wanders from where it started. */
+  radio_wander: 'close' | 'some' | 'far'
 }
 
 export interface GoResume {

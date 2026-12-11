@@ -73,29 +73,65 @@ pub struct Session {
     pub played: Vec<i64>,
     /// Songs that were skipped.
     pub skipped: Vec<i64>,
+    /// How far the radio may wander from where it started.
+    pub reach: Reach,
 }
 
-/// How many recent songs pull the radio along, and how hard each pulls
-/// (the seed weighs 1 in all).
+/// How far a radio wanders from where it started: how much more its own
+/// artist weighs, how much songs outside its genres keep, and how hard the
+/// songs played pull it along.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reach {
+    pub favored: f32,
+    pub off_genre: f32,
+    pub drift: f32,
+}
+
+impl Reach {
+    /// Stays near the start: its artist often, its genres only.
+    pub const CLOSE: Self = Self {
+        favored: 6.0,
+        off_genre: 0.05,
+        drift: 0.05,
+    };
+    /// The usual radio.
+    pub const SOME: Self = Self {
+        favored: 3.0,
+        off_genre: 0.2,
+        drift: 0.15,
+    };
+    /// Drifts by sound across genres; its artist now and then.
+    pub const FAR: Self = Self {
+        favored: 1.5,
+        off_genre: 0.6,
+        drift: 0.3,
+    };
+}
+
+impl Default for Reach {
+    fn default() -> Self {
+        Self::SOME
+    }
+}
+
+/// How many recent songs pull the radio along (how hard each pulls, with
+/// the seed weighing 1 in all, is `Reach::drift`).
 const DRIFT_SONGS: usize = 3;
-const DRIFT_WEIGHT: f32 = 0.15;
 /// Songs this close to a skipped one count as "like it".
 const LIKE_SKIPPED: usize = 10;
 const SKIPPED_FACTOR: f32 = 0.25;
 /// Each further song by the same artist weighs this much less.
 const SAME_ARTIST_FACTOR: f32 = 0.7;
-/// Songs by the artist the radio started from weigh this much more, worth
-/// about 19 places down the list.
-const FAVORED_FACTOR: f32 = 3.0;
+/// Songs by the artist the radio started from weigh `Reach::favored` times
+/// as much (3, the usual, is worth about 19 places down the list).
 /// They thin out more slowly than other artists do, so the radio keeps coming
 /// back to them. Any slower and an artist with many songs takes the radio over.
 const FAVORED_SPREAD: f32 = 0.85;
 /// Every this many places down the list, a song's weight halves, so the
 /// closest few dozen songs make up most of the radio.
 const HALF_RANK: f32 = 12.0;
-/// Songs whose genres share nothing with the seed's weigh this much; ones
-/// that share them all, `1 + GENRE_BONUS`.
-const OFF_GENRE_FACTOR: f32 = 0.2;
+/// Songs whose genres share nothing with the seed's weigh
+/// `Reach::off_genre`; ones that share them all, `1 + GENRE_BONUS`.
 const GENRE_BONUS: f32 = 0.6;
 /// How much what the AI heard counts in how close a song is, against the
 /// analyzer's measurements (which hear tempo and punch but not style).
@@ -128,7 +164,7 @@ pub fn rank(library: &Library, seeds: &Seeds, session: &Session, limit: usize) -
             .played
             .iter()
             .take(DRIFT_SONGS)
-            .map(|&t| (t, DRIFT_WEIGHT)),
+            .map(|&t| (t, session.reach.drift)),
     );
     let mut near: Vec<(i64, Option<i64>)> = closest(library, &points)
         .into_iter()
@@ -192,7 +228,7 @@ pub fn rank(library: &Library, seeds: &Seeds, session: &Session, limit: usize) -
                 weight *= if shared > 0.0 {
                     1.0 + GENRE_BONUS * (shared / seed_weight.max(1e-6)).min(1.0)
                 } else {
-                    OFF_GENRE_FACTOR
+                    session.reach.off_genre
                 };
             }
             if let Some((center, easy)) = era {
@@ -213,7 +249,7 @@ pub fn rank(library: &Library, seeds: &Seeds, session: &Session, limit: usize) -
             }
             let favored = seeds.favored.contains(&id);
             if favored {
-                weight *= FAVORED_FACTOR;
+                weight *= session.reach.favored;
             }
             if let Some(artist) = artist {
                 let seen = by_artist.entry(artist).or_default();
@@ -315,8 +351,9 @@ fn seed_era(library: &Library, seeds: &Seeds, session: &Session) -> Option<(f32,
         .take(DRIFT_SONGS)
         .filter_map(|t| eras.get(t))
     {
-        center = (center * total + *year as f32 * DRIFT_WEIGHT) / (total + DRIFT_WEIGHT);
-        total += DRIFT_WEIGHT;
+        let pull = session.reach.drift;
+        center = (center * total + *year as f32 * pull) / (total + pull);
+        total += pull;
     }
     Some((center, ERA_EASY + spread as f32 / 2.0))
 }
@@ -393,6 +430,29 @@ mod tests {
     /// 40 artists of 5 songs, plus one with `songs` of their own, all mixed
     /// together in sound. Returns that artist's share of the radio's weight.
     fn favored_share(songs: i64, favored: bool) -> f32 {
+        let (own, ranked) = if favored {
+            favored_ranked(songs, Reach::default())
+        } else {
+            unfavored_ranked(songs)
+        };
+        let total: f32 = ranked.iter().map(|r| r.1).sum();
+        let mine: f32 = ranked
+            .iter()
+            .filter(|r| own.contains(&r.0))
+            .map(|r| r.1)
+            .sum();
+        mine / total
+    }
+
+    fn favored_ranked(songs: i64, reach: Reach) -> (Vec<i64>, Vec<(i64, f32)>) {
+        ranked_with(songs, true, reach)
+    }
+
+    fn unfavored_ranked(songs: i64) -> (Vec<i64>, Vec<(i64, f32)>) {
+        ranked_with(songs, false, Reach::default())
+    }
+
+    fn ranked_with(songs: i64, favored: bool, reach: Reach) -> (Vec<i64>, Vec<(i64, f32)>) {
         let star = 1000;
         let mut rows: Vec<SoundRow> = (0..200)
             .map(|id| SoundRow {
@@ -432,19 +492,33 @@ mod tests {
             },
             ..Seeds::default()
         };
+        let session = Session {
+            reach,
+            ..Session::default()
+        };
         let ranked = rank(
             &Library::new(&SoundIndex::build(rows), &HashMap::new()),
             &seeds,
-            &Session::default(),
+            &session,
             150,
         );
-        let total: f32 = ranked.iter().map(|r| r.1).sum();
-        let mine: f32 = ranked
-            .iter()
-            .filter(|r| own.contains(&r.0))
-            .map(|r| r.1)
-            .sum();
-        mine / total
+        (own, ranked)
+    }
+
+    #[test]
+    fn reach_sets_how_much_the_artist_counts() {
+        let share = |reach: Reach| {
+            let (own, ranked) = favored_ranked(40, reach);
+            let total: f32 = ranked.iter().map(|r| r.1).sum();
+            let mine: f32 = ranked
+                .iter()
+                .filter(|r| own.contains(&r.0))
+                .map(|r| r.1)
+                .sum();
+            mine / total
+        };
+        let (close, some, far) = (share(Reach::CLOSE), share(Reach::SOME), share(Reach::FAR));
+        assert!(close > some && some > far, "{close} {some} {far}");
     }
 
     #[test]

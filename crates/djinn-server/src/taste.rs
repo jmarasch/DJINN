@@ -27,6 +27,13 @@ pub const LEAST_DEFAULT: i64 = 20;
 pub const RADIO: &str = "go_taste_radio";
 pub const RADIO_DEFAULT: i64 = 25;
 
+/// How much of someone's taste radio uses: an exponent on the taste's
+/// factor, 0 (none) to 1 (as much as wild play).
+pub async fn radio_share(store: &Store) -> anyhow::Result<f32> {
+    let strength = settings::number(store, RADIO, RADIO_DEFAULT).await?;
+    Ok(strength.clamp(0, 100) as f32 / 100.0)
+}
+
 /// The settings as Admin > Smart Play shows them.
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Shown {

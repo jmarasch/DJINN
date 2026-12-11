@@ -132,10 +132,21 @@ function addSpot(): number {
 }
 
 /** Your GO preferences, from your account. */
-export const prefs = $state<GoPrefs>({ tap: 'play' })
+export const prefs = $state<GoPrefs>({ tap: 'play', radio_wander: 'some' })
 
 export async function loadPrefs() {
   Object.assign(prefs, await api.goPrefs())
+}
+
+export async function setRadioWander(wander: GoPrefs['radio_wander']) {
+  const before = prefs.radio_wander
+  prefs.radio_wander = wander
+  try {
+    await api.setGoPrefs({ radio_wander: wander })
+  } catch (e) {
+    prefs.radio_wander = before
+    toast(e instanceof Error ? e.message : t('gp2.save_failed'), true)
+  }
 }
 
 export async function setTap(tap: GoPrefs['tap']) {

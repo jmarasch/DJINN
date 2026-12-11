@@ -10,8 +10,8 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use djinn_store::{
-    GoPlaylist, GoPlaylistDetail, GoPrefs, LikeKind, Liked, LikedIds, Played, RequestOrigin,
-    Resume, Track, User,
+    GoPlaylist, GoPlaylistDetail, GoPrefs, LikeKind, Liked, LikedIds, Played, RadioWander,
+    RequestOrigin, Resume, Track, User,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{CurrentSession, Device};
 use crate::error::{ApiError, ApiResult};
 use crate::go::GoRequest;
-use crate::jukebox::mix::{draw_spread, ARTIST_MEMORY};
+use crate::jukebox::mix::{draw_spread, Favored, ARTIST_MEMORY};
 use crate::state::AppState;
 
 const MAX_PLAYLIST_NAME: usize = 100;
@@ -260,13 +260,39 @@ async fn prefs(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<GoPr
     Ok(Json(state.store.go_prefs(me.user.id).await?))
 }
 
+/// A change to someone's GO preferences: what's left out stays as it was
+/// (older apps send only `tap`).
+#[derive(Deserialize)]
+struct PrefsChange {
+    tap: Option<djinn_store::TapAction>,
+    radio_wander: Option<RadioWander>,
+}
+
 async fn set_prefs(
     me: GoUser,
     State(state): State<AppState>,
-    Json(body): Json<GoPrefs>,
+    Json(body): Json<PrefsChange>,
 ) -> ApiResult<StatusCode> {
-    state.store.set_go_prefs(me.user.id, &body).await?;
+    let mut prefs = state.store.go_prefs(me.user.id).await?;
+    if let Some(tap) = body.tap {
+        prefs.tap = tap;
+    }
+    if let Some(wander) = body.radio_wander {
+        prefs.radio_wander = wander;
+    }
+    state.store.set_go_prefs(me.user.id, &prefs).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Radio's reach and how many songs come between its own artist's, for
+/// how far someone lets it wander.
+fn wander(wander: RadioWander) -> (djinn_library::radio::Reach, usize) {
+    use djinn_library::radio::Reach;
+    match wander {
+        RadioWander::Close => (Reach::CLOSE, 2),
+        RadioWander::Middle => (Reach::SOME, crate::jukebox::mix::FAVORED_GAP),
+        RadioWander::Far => (Reach::FAR, 11),
+    }
 }
 
 async fn playlists(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<Vec<GoPlaylist>>> {
@@ -451,12 +477,25 @@ async fn radio(
         .chain(lined.iter().copied())
         .collect();
     let skipped: HashSet<i64> = skipped_list.iter().copied().collect();
-    // Weighted like the party's radio: by sound, leaning on the seed's artist.
+    // Weighted like the party's radio: by sound, leaning on the seed's artist
+    // as far as you let it wander, then lightly by your taste.
+    let (reach, favored_gap) = wander(state.store.go_prefs(me.user.id).await?.radio_wander);
     let ranked: Vec<(i64, f32)> =
-        crate::smart::personal_radio(&state, id, &fresh_played, &skipped_list)
+        crate::smart::personal_radio(&state, id, &fresh_played, &skipped_list, reach)
             .into_iter()
             .filter(|(t, _)| !heard.contains(t))
             .collect();
+    let ranked = if ranked.is_empty() {
+        ranked
+    } else {
+        let songs = crate::taste::Library::load(&state).await?;
+        let taste = crate::taste::load(&state, me.user.id, &songs).await?;
+        let share = crate::taste::radio_share(&state.store).await?;
+        ranked
+            .into_iter()
+            .map(|(t, w)| (t, w * taste.factor(t, &songs.place(t)).powf(share)))
+            .collect()
+    };
     let mut ids = if ranked.is_empty() {
         fallback_radio(&state, &seed).await?
     } else {
@@ -476,7 +515,7 @@ async fn radio(
             .collect();
         let artist_of = |t: i64| artists.get(&t).copied().flatten();
         let recent = latest_artists(&state, me.user.id, &lined, artist_of).await?;
-        let favored: HashSet<i64> = seed.artist_id.into_iter().collect();
+        let favored = Favored::new(seed.artist_id, favored_gap);
         draw_spread(
             &ranked,
             artist_of,
@@ -538,7 +577,7 @@ async fn wild(
         &weighted,
         artist_of,
         &recent,
-        &HashSet::new(),
+        &Favored::default(),
         WILD_SONGS,
         &mut StdRng::seed_from_u64(rand::random::<u64>()),
     );

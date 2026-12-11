@@ -222,7 +222,9 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(Unit) {
             try {
-                nav.tapAction = api.prefs().tap
+                val prefs = api.prefs()
+                nav.tapAction = prefs.tap
+                nav.radioWander = prefs.radioWander
             } catch (_: IOException) {
                 // A tap plays until the server says otherwise.
             }

@@ -20,7 +20,7 @@
   import Login from '../screens/Login.svelte'
   import Signup from '../screens/Signup.svelte'
   import AddToPlaylist from './AddToPlaylist.svelte'
-  import { loadLikes, loadPrefs, player, prefs, setSaveData, setTap, stop } from './player.svelte'
+  import { loadLikes, loadPrefs, player, prefs, setRadioWander, setSaveData, setTap, stop } from './player.svelte'
   import GetApp from './GetApp.svelte'
   import OpenOnPhone from './OpenOnPhone.svelte'
   import PhoneApps from './PhoneApps.svelte'
@@ -272,6 +272,15 @@
         <p class="small muted">
           {t('goa.tap_note')}
         </p>
+        <label class="wander">
+          {t('goa.radio_wander')}
+          <select value={prefs.radio_wander} onchange={(e) => setRadioWander(e.currentTarget.value as typeof prefs.radio_wander)}>
+            <option value="close">{t('goa.wander_close')}</option>
+            <option value="some">{t('goa.wander_some')}</option>
+            <option value="far">{t('goa.wander_far')}</option>
+          </select>
+        </label>
+        <p class="small muted">{t('goa.wander_note')}</p>
       </section>
       {#if player.canConvert}
         <section class="card">
@@ -574,6 +583,12 @@
     width: 100%;
     margin: 8px 0 24px;
   }
+  .wander {
+    display: grid;
+    gap: 4px;
+    margin-top: 12px;
+  }
+
   .indent {
     margin-left: 22px;
   }

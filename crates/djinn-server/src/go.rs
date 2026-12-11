@@ -2684,6 +2684,18 @@ mod tests {
         let (status, _, _) = call(Method::PUT, "/api/go/prefs".into(), Some(odd)).await;
         assert!(status.is_client_error());
 
+        // How far radio wanders: the usual until changed, and an older app
+        // that sends only the tap keeps it.
+        assert_eq!(field(&text, "radio_wander"), "some");
+        let far = r#"{"radio_wander":"far"}"#.to_owned();
+        let (status, _, _) = call(Method::PUT, "/api/go/prefs".into(), Some(far)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let play = r#"{"tap":"play"}"#.to_owned();
+        call(Method::PUT, "/api/go/prefs".into(), Some(play)).await;
+        let (_, text, _) = call(Method::GET, "/api/go/prefs".into(), None).await;
+        assert_eq!(field(&text, "radio_wander"), "far");
+        assert_eq!(field(&text, "tap"), "play");
+
         let body = format!(r#"{{"name":"Road trip","songs":[{},{}]}}"#, ids[2], ids[0]);
         let (status, text, _) = call(Method::POST, "/api/go/playlists".into(), Some(body)).await;
         assert_eq!(status, StatusCode::CREATED, "{text}");
