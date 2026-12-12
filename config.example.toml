@@ -37,3 +37,9 @@ crossfade_secs = 0
 # DJINN GO, personal listening. Turned on and off in Admin > GO; this is
 # only where it listens.
 listen = "0.0.0.0:8067"
+
+[node]
+# Only for a box set up as a node. A node installs only signed DJINN
+# releases from its main DJINN; true also lets it take that Main's unsigned
+# test builds. For testing nodes only.
+test_builds = false

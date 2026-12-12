@@ -50,6 +50,8 @@ pub fn router() -> Router<AppState> {
         .merge(lyrics_import::router())
         .merge(nodes::router())
         .merge(crate::visuals::router())
+        .merge(crate::milkdrop::router())
+        .merge(crate::milkdrop::go_router())
         .merge(crate::language::router())
         .merge(crate::content::router())
         .merge(crate::appearance::router())

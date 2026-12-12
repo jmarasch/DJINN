@@ -70,13 +70,18 @@ class GoApi(private val account: Account) {
         .addNetworkInterceptor(Interceptor { chain ->
             val url = chain.request().url
             val expected = serverAt(account.servers.value, url.host, url.port)?.pin
+            // Not handshake().peerCertificates, which is empty for a certificate no authority signed.
+            val socket = chain.connection()?.socket() as? SSLSocket
+            val presented = runCatching { socket?.session?.peerCertificates?.firstOrNull() }.getOrNull()
             if (expected != null) {
-                // Not handshake().peerCertificates, which is empty for a certificate no authority signed.
-                val socket = chain.connection()?.socket() as? SSLSocket
-                val presented = socket?.session?.peerCertificates?.firstOrNull()
                 if (presented == null || fingerprint(presented) != expected) {
                     throw CertificateChanged()
                 }
+            } else if (presented != null && fingerprint(presented) in pins()) {
+                // A server that should have a real certificate showed another
+                // saved server's own one: the trust above let it through only
+                // because it's pinned for that other server.
+                throw CertificateChanged()
             }
             chain.proceed(chain.request())
         })
@@ -188,6 +193,18 @@ class GoApi(private val account: Account) {
 
     suspend fun keepRules(): KeepRules = get("/api/go/keep-rules")
 
+    /** The MilkDrop presets installed on the server, and the textures they use. */
+    suspend fun milkdrop(): MilkList = get("/api/go/milkdrop")
+
+    /** A file's bytes from the server. */
+    suspend fun bytes(path: String): ByteArray = withContext(Dispatchers.IO) {
+        val server = account.server ?: throw ApiException(0, "No server chosen")
+        http.newCall(Request.Builder().url(server + path).build()).execute().use { response ->
+            if (!response.isSuccessful) throw ApiException(response.code, "The server answered ${response.code}")
+            response.body.bytes()
+        }
+    }
+
     suspend fun language(): HouseLanguage = get("/api/language")
 
     /** The app this server carries, if it does and says so. */
@@ -251,9 +268,16 @@ class GoApi(private val account: Account) {
     suspend fun search(query: String): SearchResults =
         get("/api/search?q=${URLEncoder.encode(query, "UTF-8")}")
 
+    /** When search boxes search (Admin's "When to search"). */
+    suspend fun searchWait(): SearchWait = get("/api/search/wait")
+
     /** The search read by the server's AI reader, which takes a few seconds. Null if it can't. */
     suspend fun ask(query: String): Described? =
         get("/api/search/ask?q=${URLEncoder.encode(query, "UTF-8")}")
+
+    /** Songs by their words, forgiving a word or two remembered wrong. */
+    suspend fun searchLyrics(query: String, limit: Int): LyricsFound =
+        get("/api/search/lyrics?q=${URLEncoder.encode(query, "UTF-8")}&limit=$limit")
 
     /** A song's lyrics, null when there are none. */
     suspend fun lyrics(id: Long): Lyrics? = get("/api/tracks/$id/lyrics")
@@ -268,6 +292,23 @@ class GoApi(private val account: Account) {
         send(if (on) "PUT" else "DELETE", "/api/go/likes/artist/$id")
         Unit
     }
+    suspend fun setGenreLike(name: String, on: Boolean) = withContext(Dispatchers.IO) {
+        send(if (on) "PUT" else "DELETE", "/api/go/genre-likes/${pathPart(name)}")
+        Unit
+    }
+
+    /** What you asked never to hear in wild play, radio and suggested downloads. */
+    suspend fun blocks(): List<GoBlock> = get("/api/go/blocks")
+
+    /** [ref] is an artist's or album's id, or a genre's name. */
+    suspend fun setBlock(kind: String, ref: String, on: Boolean) = withContext(Dispatchers.IO) {
+        send(if (on) "PUT" else "DELETE", "/api/go/blocks/$kind/${pathPart(ref)}")
+        Unit
+    }
+
+    /** One part of a path: spaces as %20, not +. */
+    private fun pathPart(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
+
     suspend fun setLike(id: Long, on: Boolean) = withContext(Dispatchers.IO) {
         send(if (on) "PUT" else "DELETE", "/api/go/likes/track/$id")
         Unit
@@ -290,7 +331,8 @@ class GoApi(private val account: Account) {
         get("/api/go/offline/$id" + if (kbps > 0) "?kbps=$kbps&vbr=true" else "")
 
     suspend fun prefs(): GoPrefs = get("/api/go/prefs")
-    suspend fun setPrefs(prefs: GoPrefs) = write("PUT", "/api/go/prefs", prefs)
+    suspend fun setTap(tap: String) = write("PUT", "/api/go/prefs", TapChange(tap))
+    suspend fun setRadioWander(wander: String) = write("PUT", "/api/go/prefs", WanderChange(wander))
 
     suspend fun versions(ids: List<Long>): List<SongVersion> = withContext(Dispatchers.IO) {
         json.decodeFromString(send("POST", "/api/go/offline/versions", json.encodeToString(VersionQuery(ids))))

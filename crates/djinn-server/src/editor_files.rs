@@ -6,7 +6,7 @@
 //! `file_edits` for undo, needs the protected area unlocked and write
 //! permission on every folder it touches, and is audited.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::routing::{get, post};
@@ -33,12 +33,7 @@ pub fn router() -> Router<AppState> {
 pub(crate) async fn library_folder(state: &AppState, folder: &str) -> ApiResult<PathBuf> {
     let folder = PathBuf::from(folder.trim());
     let roots = crate::folders::library_roots(state).await?;
-    if folder.as_os_str().is_empty()
-        || !roots.iter().any(|r| folder.starts_with(r))
-        || folder
-            .components()
-            .any(|c| matches!(c, Component::ParentDir))
-    {
+    if folder.as_os_str().is_empty() || !crate::editable::really_inside(&folder, &roots) {
         return Err(ApiError::bad_request("that isn't inside a library folder"));
     }
     Ok(folder)

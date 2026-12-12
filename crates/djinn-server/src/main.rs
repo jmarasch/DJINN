@@ -4,6 +4,13 @@
 // the interface); see `djinn_platform::console`.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+/// mimalloc rather than the system's allocator: glibc's keeps a pool per busy
+/// thread and seldom hands freed memory back, so after the startup jobs
+/// (tag reading, analysis, AI listening, all decoding on many threads) DJINN
+/// held several gigabytes it no longer used.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 mod accounts;
 mod address;
 mod ai;
@@ -53,6 +60,7 @@ mod likes_api;
 mod logs;
 mod lyrics;
 mod lyrics_import;
+mod milkdrop;
 mod mood_api;
 mod mp3_check;
 mod network;
@@ -86,6 +94,7 @@ mod submissions;
 mod subsonic;
 mod sync_tone;
 mod system_api;
+mod taste;
 #[cfg(test)]
 mod test_util;
 mod tls;
@@ -235,10 +244,12 @@ async fn run() -> anyhow::Result<()> {
                 .first()
                 .cloned()
                 .unwrap_or_default();
+            let code = node_mode::owner_code(&store).await?;
             write_banner(
                 banner,
                 &format!(
-                    "DJINN node: {url}/node (or http://{}.local:8066/node)\n",
+                    "DJINN node: {url}/node (or http://{}.local:8066/node)\n\
+                     Node code (to change its main DJINN from another browser): {code}\n",
                     go_announce::computer_name()
                 ),
             );
@@ -254,6 +265,7 @@ async fn run() -> anyhow::Result<()> {
             store,
             &config.database.path,
             config.server.listen,
+            config.node.test_builds,
             stop,
             until,
         )
@@ -495,6 +507,8 @@ async fn run() -> anyhow::Result<()> {
     mp3_check::start(&state);
     genre_groups::reload(&state).await;
     ai_listener::resume(&state).await;
+    ai_listener::watch(state.clone());
+    reader::watch(state.clone());
     update::start(&state);
     if let Err(e) = convert::apply(&state).await {
         tracing::error!(error = %format!("{e:#}"), "couldn't read the converting settings");
@@ -703,7 +717,8 @@ async fn party_headers(State(state): State<AppState>, request: Request, next: Ne
         request.headers(),
         &state.go.proxies(),
     );
-    let screen = security::SCREEN_PAGES.contains(&request.uri().path());
+    let path = request.uri().path().to_owned();
+    let screen = security::SCREEN_PAGES.contains(&path.as_str());
     let mut response = next.run(request).await;
     if screen {
         // Nodes' pages may frame it from their own addresses too.
@@ -717,7 +732,12 @@ async fn party_headers(State(state): State<AppState>, request: Request, next: Ne
             .headers_mut()
             .remove(axum::http::header::X_FRAME_OPTIONS);
     } else {
-        security::set_headers(response.headers_mut(), security::PARTY_CSP, origin.https);
+        security::set_page_headers(
+            response.headers_mut(),
+            &path,
+            security::PARTY_CSP,
+            origin.https,
+        );
     }
     response
 }

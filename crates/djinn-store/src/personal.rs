@@ -26,6 +26,8 @@ pub struct LikedIds {
     pub tracks: Vec<i64>,
     pub albums: Vec<i64>,
     pub artists: Vec<i64>,
+    /// Hearted genres, normalized.
+    pub genres: Vec<String>,
 }
 
 /// Everything a person likes, newest first.
@@ -34,6 +36,7 @@ pub struct Liked {
     pub tracks: Vec<Track>,
     pub albums: Vec<Album>,
     pub artists: Vec<ArtistSummary>,
+    pub genres: Vec<crate::LikedGenre>,
 }
 
 /// A song from someone's history.
@@ -143,10 +146,28 @@ pub enum TapAction {
     End,
 }
 
+/// How far someone's GO radio wanders from where it started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, sqlx::Type)]
+#[serde(rename_all = "lowercase")]
+#[sqlx(type_name = "TEXT", rename_all = "lowercase")]
+pub enum RadioWander {
+    /// Its artist about one song in three, its genres only.
+    Close,
+    /// The usual: its artist about one song in six.
+    #[default]
+    #[serde(rename = "some")]
+    #[sqlx(rename = "some")]
+    Middle,
+    /// Its artist about one song in twelve, across genres by sound.
+    Far,
+}
+
 /// Someone's DJINN GO preferences.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, FromRow)]
 pub struct GoPrefs {
     pub tap: TapAction,
+    #[serde(default)]
+    pub radio_wander: RadioWander,
 }
 
 impl Store {
@@ -188,6 +209,12 @@ impl Store {
             tracks: self.like_ids(user_id, LikeKind::Track).await?,
             albums: self.like_ids(user_id, LikeKind::Album).await?,
             artists: self.like_ids(user_id, LikeKind::Artist).await?,
+            genres: self
+                .liked_genres(user_id)
+                .await?
+                .into_iter()
+                .map(|g| g.genre)
+                .collect(),
         })
     }
 
@@ -207,6 +234,7 @@ impl Store {
             tracks: self.tracks_by_ids(&ids.tracks).await?,
             albums,
             artists: self.artists_by_ids(&ids.artists).await?,
+            genres: self.liked_genres(user_id).await?,
         })
     }
 
@@ -369,12 +397,11 @@ impl Store {
         .await?)
     }
 
-    /// What a person did with each song they played in GO: (song, times
-    /// played through, times marked "play less").
-    pub async fn go_song_history(&self, user_id: i64) -> Result<Vec<(i64, i64, i64)>> {
+    /// Every play someone made in GO: (song, when, skipped early, marked
+    /// "play less"), for their taste.
+    pub async fn go_taste_plays(&self, user_id: i64) -> Result<Vec<(i64, i64, bool, bool)>> {
         Ok(sqlx::query_as(
-            "SELECT track_id, sum(skipped = 0), sum(play_less > 0) FROM go_plays
-             WHERE user_id = ? GROUP BY track_id",
+            "SELECT track_id, at, skipped, play_less > 0 FROM go_plays WHERE user_id = ?",
         )
         .bind(user_id)
         .fetch_all(&self.pool)
@@ -403,7 +430,7 @@ impl Store {
 
     /// Someone's GO preferences; the defaults if they haven't set any.
     pub async fn go_prefs(&self, user_id: i64) -> Result<GoPrefs> {
-        let prefs = sqlx::query_as("SELECT tap FROM go_prefs WHERE user_id = ?")
+        let prefs = sqlx::query_as("SELECT tap, radio_wander FROM go_prefs WHERE user_id = ?")
             .bind(user_id)
             .fetch_optional(&self.pool)
             .await?;
@@ -412,11 +439,13 @@ impl Store {
 
     pub async fn set_go_prefs(&self, user_id: i64, prefs: &GoPrefs) -> Result<()> {
         sqlx::query(
-            "INSERT INTO go_prefs (user_id, tap) VALUES (?, ?) \
-             ON CONFLICT (user_id) DO UPDATE SET tap = excluded.tap",
+            "INSERT INTO go_prefs (user_id, tap, radio_wander) VALUES (?, ?, ?) \
+             ON CONFLICT (user_id) DO UPDATE SET tap = excluded.tap, \
+             radio_wander = excluded.radio_wander",
         )
         .bind(user_id)
         .bind(prefs.tap)
+        .bind(prefs.radio_wander)
         .execute(&self.pool)
         .await?;
         Ok(())

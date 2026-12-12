@@ -69,14 +69,21 @@ fn asset(path: &str) -> Option<Response> {
     } else {
         "no-cache"
     };
-    Some(
-        (
-            [
-                (header::CONTENT_TYPE, file.metadata.mimetype().to_owned()),
-                (header::CACHE_CONTROL, cache.to_owned()),
-            ],
-            file.data,
-        )
-            .into_response(),
+    // Built files are public; the sandboxed MilkDrop frame has an origin of
+    // its own, so its scripts load as cross-origin modules and need this.
+    let mut response = (
+        [
+            (header::CONTENT_TYPE, file.metadata.mimetype().to_owned()),
+            (header::CACHE_CONTROL, cache.to_owned()),
+        ],
+        file.data,
     )
+        .into_response();
+    if path.starts_with("assets/") {
+        response.headers_mut().insert(
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            header::HeaderValue::from_static("*"),
+        );
+    }
+    Some(response)
 }

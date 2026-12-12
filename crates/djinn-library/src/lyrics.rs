@@ -376,6 +376,7 @@ impl Lrclib {
                 " (https://github.com/jmarasch/DJINN)"
             ))
             .timeout(Duration::from_secs(20))
+            .redirect(crate::fetch::redirects())
             .build()
             .map_err(|e| LookupError(e.to_string()))?;
         Ok(Lrclib { client })

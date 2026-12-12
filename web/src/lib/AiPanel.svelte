@@ -224,7 +224,9 @@
         />
         {t('ai.reader_on')}
       </label>
-      {#if reader.enabled && !reader.ready}
+      {#if reader.enabled && reader.resting}
+        <p class="small muted">{t('ai.resting')}</p>
+      {:else if reader.enabled && !reader.ready}
         <p class="small"><span class="spinner" aria-hidden="true"></span> {t('ai.loading')}</p>
       {:else if reader.ready}
         <p class="small muted">{reader.on_gpu ? t('ai.ready_gpu') : t('ai.ready_cpu')}</p>
@@ -276,6 +278,24 @@
             <option value="admins">{t('ai.admins')}</option>
           </select>
           <span class="small muted">{t('ai.busy_note')}</span>
+        </label>
+        <label>
+          {t('ai.rest_after')}
+          <select
+            value={ai.options.reader_rest_minutes}
+            onchange={(e) => setOption('reader_rest_minutes', Number(e.currentTarget.value))}
+          >
+            {#each [15, 30, 60, 120, 240, 0] as minutes (minutes)}
+              <option value={minutes}>
+                {minutes === 0
+                  ? t('ai.rest_never')
+                  : minutes < 60
+                    ? t('ai.rest_minutes', { n: minutes })
+                    : t('ai.rest_hours', { n: minutes / 60 })}
+              </option>
+            {/each}
+          </select>
+          <span class="small muted">{t('ai.rest_note')}</span>
         </label>
       </div>
       <button class="small-button" onclick={removeReader}>{t('ai.remove')}</button>

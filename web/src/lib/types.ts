@@ -104,6 +104,8 @@ export interface GoPlaylistDetail extends GoPlaylist {
 export interface GoPrefs {
   /** What tapping a song does: play it now, play it next, or add it to the end. */
   tap: 'play' | 'queue' | 'end'
+  /** How far radio wanders from where it started. */
+  radio_wander: 'close' | 'some' | 'far'
 }
 
 export interface GoResume {
@@ -127,12 +129,33 @@ export interface LikedIds {
   tracks: number[]
   albums: number[]
   artists: number[]
+  /** Liked genres, as genre keys (`genreKey`). Older servers send none. */
+  genres?: string[]
+}
+
+export interface LikedGenre {
+  /** The genre key, lowercase with spaces. */
+  genre: string
+  /** The name as it was shown when it was liked. */
+  name: string
 }
 
 export interface Liked {
   tracks: Track[]
   albums: Album[]
   artists: ArtistSummary[]
+  genres?: LikedGenre[]
+}
+
+export type BlockKind = 'artist' | 'album' | 'genre' | 'track'
+
+/** Something you asked DJINN GO never to play for you. */
+export interface GoBlock {
+  kind: BlockKind
+  /** The artist's or album's id, or the genre key. */
+  ref: string
+  name: string
+  at: number
 }
 
 export interface Played extends Track {
@@ -686,6 +709,8 @@ export interface Settings {
   /** A copy of a song that played recently counts as played. */
   avoid_copies: boolean
   search_history: boolean
+  /** How long search boxes wait after typing; 0 only on Enter. */
+  search_wait_ms: number
   wishlist_everyone: boolean
   per_user_limit: number
   /** 0 means no cap. */
@@ -1190,6 +1215,8 @@ export interface AiOptions {
   genre_tags: boolean
   /** Whose searches the AI reader reads. */
   reader_for: 'everyone' | 'users' | 'admins'
+  /** Minutes with no searches before the reader rests; 0 never. */
+  reader_rest_minutes: number
 }
 
 /** What this computer has. */
@@ -1286,6 +1313,8 @@ export interface ReaderStatus {
   gpu_error: string | null
   /** Why the reader runs on the processor although it could use the graphics card. */
   gpu_note: string | null
+  /** Resting after going unused; loads again with the next search. */
+  resting: boolean
 }
 
 export interface IdentifyStatus {
@@ -1314,6 +1343,21 @@ export interface IdentificationRow {
 }
 
 /** Smart Play's switches (Admin > Smart Play). */
+/** How each person's own taste weighs DJINN GO's wild play and radio. */
+export interface GoTaste {
+  /** Percent, 0 to 200. */
+  strength: number
+  skips: boolean
+  /** 0 never fades. */
+  fade_days: number
+  /** The most a song can be lifted, times. */
+  most: number
+  /** The least, as one in this many. */
+  least: number
+  /** Percent of taste radio uses. */
+  radio: number
+}
+
 export interface SmartPlaySettings {
   smart_play: boolean
   smart_playlists: boolean
@@ -1482,7 +1526,10 @@ export interface Lyrics {
 /** A song found by its words, with the line that matched. */
 export interface LyricHit {
   track: Track
+  /** The line that matched, or two joined by " / ". */
   line: string
+  /** "phrase" (the words in order), "words" (every word) or "close" (most). */
+  how?: 'phrase' | 'words' | 'close'
 }
 
 export interface LyricsStatus {
@@ -1856,6 +1903,10 @@ export interface AiListenerStatus {
   strippers: number
   /** The vocal stripper is running beside the listener. */
   stripping: boolean
+  /** Stopped while there's nothing to do; starts again by itself. */
+  resting: boolean
+  /** Rest while there's nothing to do (the setting). */
+  rest: boolean
   error: string | null
   log: string[]
 }

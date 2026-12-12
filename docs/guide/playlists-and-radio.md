@@ -15,6 +15,12 @@ Playlists tab > **Wild play**: random songs from your whole library, with no
 repeats until it has played them all. [Smart play](smart-play.md) can steer it
 toward what the party likes.
 
+Wild play and radio spread artists out: no artist plays twice within a few
+songs, and one heard a lot in the last while comes up less, so an artist with
+hundreds of songs can't take over the evening. A radio started from an artist
+keeps coming back to that artist, just not back to back. DJINN GO's wild play
+and radio work the same way.
+
 ## Playlists
 
 Make one per mood or kind of party ("Chill", "Dance", "Dinner"). Tap a song in

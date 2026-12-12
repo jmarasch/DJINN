@@ -121,6 +121,17 @@ impl NewLyrics<'_> {
 /// How long until LRCLIB is asked again about a song it didn't know.
 pub const LYRICS_RECHECK_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
+/// How a lyrics search matches the words typed.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum LyricsMatch {
+    /// The words in that order, side by side.
+    Phrase,
+    /// Every word, anywhere in the song.
+    AllWords,
+    /// Any of the words: for lyrics remembered a little wrong.
+    AnyWord,
+}
+
 impl Store {
     /// A song's lyrics, or that it's an instrumental (even one the AI heard
     /// no singing in, which has no source); none for a song with neither.
@@ -526,6 +537,18 @@ impl Store {
     /// Songs whose words contain every word typed (the last may be the start
     /// of a word), best matches first, with their words to pick a line from.
     pub async fn search_lyrics(&self, query: &str, limit: i64) -> Result<Vec<(i64, String)>> {
+        self.search_lyrics_by(query, LyricsMatch::AllWords, limit)
+            .await
+    }
+
+    /// Songs whose words match what was typed in the way asked (the last word
+    /// may be the start of a word), best matches first, with their words.
+    pub async fn search_lyrics_by(
+        &self,
+        query: &str,
+        how: LyricsMatch,
+        limit: i64,
+    ) -> Result<Vec<(i64, String)>> {
         let words: Vec<&str> = query
             .split(|c: char| !c.is_alphanumeric())
             .filter(|w| !w.is_empty())
@@ -533,14 +556,29 @@ impl Store {
         let Some((last, rest)) = words.split_last() else {
             return Ok(Vec::new());
         };
-        let mut terms: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
-        terms.push(format!("\"{last}\"*"));
+        let terms = match how {
+            LyricsMatch::Phrase => {
+                let mut phrase = words.join(" ");
+                phrase.insert(0, '"');
+                phrase.push_str("\"*");
+                phrase
+            }
+            LyricsMatch::AllWords | LyricsMatch::AnyWord => {
+                let mut terms: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
+                terms.push(format!("\"{last}\"*"));
+                terms.join(if how == LyricsMatch::AnyWord {
+                    " OR "
+                } else {
+                    " "
+                })
+            }
+        };
         Ok(sqlx::query_as(
             "SELECT f.rowid, f.plain FROM lyrics_fts f
              JOIN tracks t ON t.id = f.rowid AND t.removed_at IS NULL
              WHERE lyrics_fts MATCH ? ORDER BY bm25(lyrics_fts) LIMIT ?",
         )
-        .bind(terms.join(" "))
+        .bind(terms)
         .bind(limit)
         .fetch_all(&self.pool)
         .await?)
@@ -1207,6 +1245,15 @@ mod tests {
             .unwrap()
             .is_empty());
         assert_eq!(store.search_lyrics("something", 10).await.unwrap().len(), 1);
+        save(ids[1], "Is this the real life\nIs this just fantasy").await;
+        let phrase = |q: &'static str, how| {
+            let store = &store;
+            async move { store.search_lyrics_by(q, how, 10).await.unwrap().len() }
+        };
+        assert_eq!(phrase("this the real li", LyricsMatch::Phrase).await, 1);
+        assert_eq!(phrase("the this real", LyricsMatch::Phrase).await, 0);
+        assert_eq!(phrase("the this real", LyricsMatch::AllWords).await, 1);
+        assert_eq!(phrase("else fantasy", LyricsMatch::AnyWord).await, 2);
         assert_eq!(store.lyrics_for_export().await.unwrap().len(), 2);
     }
 }

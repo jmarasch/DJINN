@@ -47,6 +47,7 @@ export const adminGroups = [
       },
       {
         id: 'genres',
+        advanced: true,
         icon: 'disc',
         get label() {
           return t('admin.menu.genres')
@@ -54,6 +55,7 @@ export const adminGroups = [
       },
       {
         id: 'editor',
+        advanced: true,
         icon: 'list',
         get label() {
           return t('admin.menu.editor')
@@ -89,6 +91,7 @@ export const adminGroups = [
     tabs: [
       {
         id: 'rooms',
+        advanced: true,
         icon: 'home',
         get label() {
           return t('admin.menu.rooms')
@@ -96,6 +99,7 @@ export const adminGroups = [
       },
       {
         id: 'nodes',
+        advanced: true,
         icon: 'radio',
         get label() {
           return t('admin.menu.nodes')
@@ -110,6 +114,7 @@ export const adminGroups = [
       },
       {
         id: 'visuals',
+        advanced: true,
         icon: 'grid',
         get label() {
           return t('admin.menu.visuals')
@@ -131,6 +136,7 @@ export const adminGroups = [
       },
       {
         id: 'protected',
+        advanced: true,
         icon: 'settings',
         get label() {
           return t('admin.menu.protected')
@@ -145,6 +151,7 @@ export const adminGroups = [
     tabs: [
       {
         id: 'ai',
+        advanced: true,
         icon: 'cloud',
         get label() {
           return t('admin.menu.ai')
@@ -166,6 +173,7 @@ export const adminGroups = [
     tabs: [
       {
         id: 'serverlog',
+        advanced: true,
         icon: 'book',
         get label() {
           return t('admin.menu.serverlog')
@@ -173,6 +181,7 @@ export const adminGroups = [
       },
       {
         id: 'signins',
+        advanced: true,
         icon: 'person',
         get label() {
           return t('admin.menu.signins')
@@ -195,8 +204,21 @@ export function adminTabFor(path: string): AdminTab {
   return (ids.includes(id) ? id : 'home') as AdminTab
 }
 
+/** Whether a section is shown only on the Advanced level. */
+export function isAdvancedTab(id: AdminTab): boolean {
+  for (const group of adminGroups) {
+    for (const tab of group.tabs) if (tab.id === id) return 'advanced' in tab
+  }
+  return false
+}
+
+/** Sub-tabs shown only on the Advanced level, by section. */
+export const advancedSubtabs: Record<string, string[]> = {
+  smart: ['styles', 'schedule'],
+}
+
 /** The sub-tabs of the sections that have them, as [id, name]. */
-export function adminSubtabs(group: 'stats' | 'library' | 'genres' | 'audio' | 'smart' | 'ai'): [string, string][] {
+export function adminSubtabs(group: 'stats' | 'library' | 'genres' | 'audio' | 'smart' | 'ai' | 'visuals'): [string, string][] {
   switch (group) {
     case 'stats':
       return [
@@ -226,6 +248,11 @@ export function adminSubtabs(group: 'stats' | 'library' | 'genres' | 'audio' | '
         ['play', t('admin.menu.smart')],
         ['styles', t('admin.sub.styles')],
         ['schedule', t('admin.sub.schedule')],
+      ]
+    case 'visuals':
+      return [
+        ['styles', t('admin.sub.visual_styles')],
+        ['milkdrop', t('admin.sub.milkdrop')],
       ]
     case 'ai':
       return [

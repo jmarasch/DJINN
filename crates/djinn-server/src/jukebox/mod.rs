@@ -11,7 +11,7 @@
 mod auto;
 mod bag;
 mod gain;
-mod mix;
+pub(crate) mod mix;
 mod mood;
 
 use std::collections::{HashMap, HashSet, VecDeque};

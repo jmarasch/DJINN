@@ -16,6 +16,30 @@ pub fn router() -> Router<AppState> {
         .route("/likes", get(liked))
         .route("/likes/ids", get(liked_ids))
         .route("/likes/{kind}/{id}", put(like).delete(unlike))
+        .route("/genre-likes/{name}", put(like_genre).delete(unlike_genre))
+}
+
+async fn like_genre(
+    Member(me): Member,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<StatusCode> {
+    let key = crate::go_library::genre_key(&name)?;
+    state
+        .store
+        .set_genre_like(me.id, &key, name.trim(), true)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unlike_genre(
+    Member(me): Member,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<StatusCode> {
+    let key = crate::go_library::genre_key(&name)?;
+    state.store.set_genre_like(me.id, &key, "", false).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn liked(Member(me): Member, State(state): State<AppState>) -> ApiResult<Json<Liked>> {
@@ -78,6 +102,17 @@ mod tests {
         let (_, body) = get_body(&state, "/api/likes", &sam).await;
         assert!(body.contains("\"title\":\"A\""), "{body}");
         let (status, _) = call(&state, Method::DELETE, &path, None, Some(&sam)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+
+        // Genres too, by name; guests still have none.
+        let genre = "/api/genre-likes/Hair%20Metal";
+        let (status, _) = call(&state, Method::PUT, genre, None, Some(&guest)).await;
+        assert!(status.is_client_error(), "{status}");
+        let (status, _) = call(&state, Method::PUT, genre, None, Some(&sam)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, body) = get_body(&state, "/api/likes/ids", &sam).await;
+        assert!(body.contains(r#""genres":["hair metal"]"#), "{body}");
+        let (status, _) = call(&state, Method::DELETE, genre, None, Some(&sam)).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
 
         // Every song by the artist, for Show more and Play all.

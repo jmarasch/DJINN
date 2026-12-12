@@ -23,9 +23,24 @@ MusicBrainz (see [Your library](your-library.md)), and the AI tools below.
 
 ## Searching lyrics
 
-Type two or more words from a song's lyrics, and songs with those words show
-under **Songs with these words**. It searches every song DJINN has lyrics for
-(see [Lyrics](lyrics.md)).
+Type two or more words from a song's lyrics, and a few songs with those words
+show under **Songs with these words**, with the line they're in. It searches
+every song DJINN has lyrics for (see [Lyrics](lyrics.md)).
+
+To search only lyrics, tap **Lyrics** under the search box (or **Search in
+lyrics only** under the matches). Type a line you remember, even a single word
+or a line you're not sure of:
+
+- Songs with your words side by side, in that order, come first, even when the
+  line runs on into the next one.
+- Then songs with every word somewhere.
+- Then, for three words or more, **close matches**: songs with most of your
+  words, the ones with the most words in a row first. So "sweet dreams are
+  made of cheese" still finds the song.
+
+The words you typed are lit in each line, the last word can be half typed, and
+**Show more** lists more songs. DJINN GO and the Android app have the same
+**Everything** and **Lyrics** choice.
 
 ## Search history
 
@@ -90,6 +105,11 @@ you stop typing. Matches it found are marked **read by AI**. A new search takes
 about 2 to 10 seconds on the processor; searches it has read before are
 instant.
 
+The reader rests when nobody has searched for a while (an hour unless you
+change **Rest after no searches for**) and when you end the party, which frees
+the memory it holds. The next search loads it again and takes a few seconds
+longer.
+
 ### NVIDIA graphics cards
 
 If this computer has an NVIDIA graphics card, the AI reader can use it: each
@@ -97,6 +117,10 @@ new search takes about 0.3 seconds. Tap **Download the GPU Pack** (it comes
 from GitHub with NVIDIA's CUDA libraries, so nothing else needs installing),
 then switch on **Use the graphics card**. If the card ever fails, DJINN goes
 back to the processor by itself.
+
+Each version of DJINN has its own pack. After an update DJINN gets the new
+version's pack by itself before the reader starts (keeping the old one when
+nothing in it changed) and removes the old version's.
 
 The GPU pack needs an RTX 30-series or newer card. Older cards use the
 processor.

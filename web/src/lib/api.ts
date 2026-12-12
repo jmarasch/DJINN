@@ -11,6 +11,7 @@ import type {
   NodeAudio,
   NodeList,
   Lyrics,
+  LyricHit,
   LyricsSettings,
   EditorNode,
   EditTarget,
@@ -45,6 +46,8 @@ import type {
   GoPrefs,
   GoResume,
   LikeKind,
+  BlockKind,
+  GoBlock,
   Liked,
   LikedIds,
   PlayLinks,
@@ -127,6 +130,7 @@ import type {
   SearchResults,
   Settings,
   SmartPlay,
+  GoTaste,
   SmartPlaySettings,
   StartResponse,
   SystemReset,
@@ -215,6 +219,8 @@ export const api = {
   turnOffTwoStep: (password: string, code: string) => post<void>('/me/two-step/off', { password, code }),
   myDevices: () => get<Device[]>('/me/sessions'),
   appPassword: () => get<{ exists: boolean }>('/me/app-password'),
+  adminLevel: () => get<{ level: 'basic' | 'advanced' }>('/me/admin-level'),
+  setAdminLevel: (level: 'basic' | 'advanced') => put<{ level: string }>('/me/admin-level', { level }),
   newAppPassword: (password: string) => post<{ password: string }>('/me/app-password', { password }),
   removeAppPassword: () => del<void>('/me/app-password'),
   signOutMyDevice: (id: number) => del<void>(`/me/sessions/${id}`),
@@ -236,8 +242,17 @@ export const api = {
   goHistory: (offset = 0) => get<Played[]>(`/go/history?offset=${offset}`),
   goYear: (year?: number) => get<GoYear>(year ? `/go/year?year=${year}` : '/go/year'),
   goResume: () => get<GoResume | null>('/go/resume'),
+  goGenreLike: (name: string, on: boolean) =>
+    on
+      ? put<void>(`/go/genre-likes/${encodeURIComponent(name)}`, {})
+      : del<void>(`/go/genre-likes/${encodeURIComponent(name)}`),
+  goBlocks: () => get<GoBlock[]>('/go/blocks'),
+  setGoBlock: (kind: BlockKind, ref: string, on: boolean) =>
+    on
+      ? put<void>(`/go/blocks/${kind}/${encodeURIComponent(ref)}`, {})
+      : del<void>(`/go/blocks/${kind}/${encodeURIComponent(ref)}`),
   goPrefs: () => get<GoPrefs>('/go/prefs'),
-  setGoPrefs: (prefs: GoPrefs) => put<void>('/go/prefs', prefs),
+  setGoPrefs: (prefs: Partial<GoPrefs>) => put<void>('/go/prefs', prefs),
   goSaveResume: (queue: number[], position: number, positionMs: number) =>
     put<void>('/go/resume', { queue, position, position_ms: Math.round(positionMs) }),
   goPlaylists: () => get<GoPlaylist[]>('/go/playlists'),
@@ -286,7 +301,10 @@ export const api = {
 
   search: (q: string) => get<SearchResults>(`/search?q=${encodeURIComponent(q)}`),
   /** The query read by the AI reader; takes a few seconds. */
+  searchWait: () => get<{ wait_ms: number }>('/search/wait'),
   ask: (q: string) => get<Described | null>(`/search/ask?q=${encodeURIComponent(q)}`),
+  searchLyrics: (q: string, limit: number) =>
+    get<{ hits: LyricHit[]; more: boolean }>(`/search/lyrics?q=${encodeURIComponent(q)}&limit=${limit}`),
   trackLyrics: (id: number) => get<Lyrics | null>(`/tracks/${id}/lyrics`),
   lyricsStatus: () => get<LyricsStatus>('/lyrics/status'),
   lyricsSettings: () => get<LyricsSettings>('/lyrics/settings'),
@@ -314,6 +332,7 @@ export const api = {
     auto_start: boolean
     listen_on: 'gpu' | 'cpu'
     strippers: number
+    rest: boolean
   }) =>
     put<void>('/ai-listener/settings', s),
   installAiListener: () => post<void>('/ai-listener/install'),
@@ -710,6 +729,8 @@ export const api = {
   saveSettings: (settings: Settings) => put<Settings>('/settings', settings),
   smartPlay: () => get<SmartPlay>('/party'),
   saveSmartPlay: (settings: SmartPlaySettings) => put<void>('/party/settings', settings),
+  goTaste: () => get<GoTaste>('/party/go-taste'),
+  saveGoTaste: (taste: GoTaste) => put<GoTaste>('/party/go-taste', taste),
   createPartyStyle: (name: string) => post<PartyStyle>('/party/styles', { name }),
   renamePartyStyle: (id: number, name: string) => patch<void>(`/party/styles/${id}`, { name }),
   deletePartyStyle: (id: number) => del<void>(`/party/styles/${id}`),
@@ -815,6 +836,10 @@ export const api = {
   clearHistory: (filter: StatsFilter) => post<HistoryCounts>('/stats/clear', filter),
   likeIds: () => get<LikedIds>('/likes/ids'),
   liked: () => get<Liked>('/likes'),
+  setGenreLike: (name: string, on: boolean) =>
+    on
+      ? put<void>(`/genre-likes/${encodeURIComponent(name)}`, {})
+      : del<void>(`/genre-likes/${encodeURIComponent(name)}`),
   setLike: (kind: LikeKind, id: number, on: boolean) =>
     on ? put<void>(`/likes/${kind}/${id}`, {}) : del<void>(`/likes/${kind}/${id}`),
   artistSongs: (id: number, offset = 0, limit = 100) =>

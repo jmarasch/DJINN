@@ -369,6 +369,9 @@ pub struct ReleaseFiles {
     /// (name, download URL, size).
     pub files: Vec<(String, String, u64)>,
     pub sums: String,
+    /// The release key's signature of `sums`, in hex, passed on to nodes
+    /// so they check it themselves.
+    pub signature: String,
 }
 
 /// This version's release on GitHub. `None` if there isn't one (or the
@@ -410,7 +413,8 @@ pub async fn this_release() -> Result<Option<ReleaseFiles>, String> {
         }
     };
     let sums = text(sums_url).await?;
-    if !signed(sums.as_bytes(), &text(sig_url).await?, PUBLIC_KEY) {
+    let signature = text(sig_url).await?;
+    if !signed(sums.as_bytes(), &signature, PUBLIC_KEY) {
         return Err("this release isn't signed with DJINN's release key".into());
     }
     Ok(Some(ReleaseFiles {
@@ -420,6 +424,7 @@ pub async fn this_release() -> Result<Option<ReleaseFiles>, String> {
             .map(|a| (a.name, a.browser_download_url, a.size))
             .collect(),
         sums,
+        signature: signature.trim().to_owned(),
     }))
 }
 
@@ -639,8 +644,14 @@ fn is_newer(version: &str) -> bool {
     }
 }
 
-/// True if `signature` (hex) is DJINN's release key signing `data`.
-fn signed(data: &[u8], signature: &str, key: &str) -> bool {
+/// True if `signature` (hex) is DJINN's release key signing `sums`: how a
+/// node knows an update Main passes on is a real release.
+pub fn release_signed(sums: &str, signature: &str) -> bool {
+    signed(sums.as_bytes(), signature, PUBLIC_KEY)
+}
+
+/// True if `signature` (hex) is `key` signing `data`.
+pub(crate) fn signed(data: &[u8], signature: &str, key: &str) -> bool {
     let (Some(key), Some(signature)) = (unhex::<32>(key), unhex::<64>(signature.trim())) else {
         return false;
     };

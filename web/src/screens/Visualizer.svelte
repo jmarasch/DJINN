@@ -47,7 +47,7 @@
 {#if error}
   <p class="message">{error}</p>
 {:else if visuals}
-  <NodeStage url={page} {visuals} {levels} />
+  <NodeStage url={page} {visuals} {levels} milkdrop="/api/tv/milkdrop" />
 {/if}
 
 <ScaleWarning />

@@ -27,6 +27,13 @@ reach, or to put a screen (a TV with lyrics and visualizers) in a room.
    and tap **Accept**. If they don't match, the node reached something else:
    **Decline** it and check the address.
 
+The browser you set the node up with becomes its **owner**. While the node
+isn't joined (waiting, declined or kicked), only its owner can point it at a
+main DJINN or ask to join again, so nobody else on your network can take it
+over. From another phone or computer, enter the **Node code**: it's on the
+node's own screen (under its status) and on the box's console. The node's own
+screen and tray can always do it.
+
 Once accepted, the node gets a room of its own, which plays along with Main
 until you change it under [Rooms](rooms.md). All communication between a node
 and Main is encrypted, and the node remembers Main's certificate, so nothing
@@ -113,9 +120,17 @@ shows** (its own screen choice), **Show code** (the room's join QR code) and
 
 Nodes never update from the internet. Each time it checks in, a node tells
 Main its version; when Main runs a newer one, Main fetches the matching file
-for the node (checked against DJINN's signature) and hands it over. The node
-checks it, replaces itself and restarts. Nodes are never moved to an older
-version.
+for the node and hands it over with the release's signed checksums. The node
+checks DJINN's signature itself, so it only ever installs a real DJINN
+release, even if something pretends to be Main. Then it replaces itself and
+restarts. Nodes are never moved to an older version.
+
+Test builds made on your own computer aren't signed, so nodes refuse them.
+To let a node you test with take them, open its Dev page,
+`http://<its name>.local:8066/node/dev`, and tick **Take test builds from
+the main DJINN**. Only the node's owner can: the browser that set it up, the
+node's own screen, or anyone who enters its **Node code**. Setting
+`test_builds = true` under `[node]` in the node's `config.toml` does the same.
 
 ## If Main moves
 

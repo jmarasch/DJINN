@@ -5,6 +5,8 @@
 import { GlVisual } from './nodeGlVisual'
 import { isGlStyle, ShapeVisual, Smoother, type ShapeStyle, type SoundFrame, type VisualStyle } from './nodeVisual'
 import { t } from './i18n.svelte'
+import { ADDED, milkId, milkThumbs, OWN_PRESETS } from './milkVisual'
+import type { Textures } from '../milkdrop/protocol'
 
 export interface Look {
   /** How strongly it reacts, 0.25 to 3. */
@@ -18,6 +20,10 @@ export interface Visuals {
   /** The next style with each song, every `every_secs`, or never. */
   change: 'song' | 'time' | 'never'
   every_secs: number
+  /** Take turns in a random order instead of the list's. */
+  shuffle?: boolean
+  /** Seconds a MilkDrop preset fades into the next, 0 (a cut) to 10. */
+  blend_secs?: number
   looks: Partial<Record<VisualStyle, Look>>
 }
 
@@ -27,6 +33,7 @@ export const DEFAULT_VISUALS: Visuals = {
   styles: ['spectrogram', 'bars', 'wave', 'ring', 'plasma', 'tunnel'],
   change: 'song',
   every_secs: 60,
+  blend_secs: 2.5,
   looks: {},
 }
 
@@ -36,6 +43,8 @@ export interface StyleInfo {
   about: string
   /** Drawn on the graphics chip: smooth on most boxes, too much for some. */
   chip: boolean
+  /** A MilkDrop preset (DJINN's own here; added ones are listed apart). */
+  milk?: boolean
 }
 
 /** A style's entry; its name (`visual.<style>`, shared with the Android app)
@@ -72,7 +81,20 @@ export const STYLES: StyleInfo[] = [
   info('stars', true),
 ]
 
-export const styleInfo = (style: string) => STYLES.find((s) => s.style === style)
+/** DJINN's own MilkDrop presets, named like the styles they're made after. */
+export const MILK_STYLES: StyleInfo[] = OWN_PRESETS.map((name) => ({
+  style: `milk:${name}` as VisualStyle,
+  chip: true,
+  milk: true,
+  get name() {
+    return t(`visual.${name}`)
+  },
+  get about() {
+    return t('ve.milk_own_about')
+  },
+}))
+
+export const styleInfo = (style: string) => [...STYLES, ...MILK_STYLES].find((s) => s.style === style)
 
 export const lookOf = (visuals: Visuals, style: VisualStyle): Look => visuals.looks[style] ?? DEFAULT_LOOK
 
@@ -112,6 +134,28 @@ export function fakeSound(seconds: number): SoundFrame {
   return { b: rows(24, 40), f: rows(96, 30), l: wave(0), r: wave(0.6), v: [loud, Math.round(loud * 0.92)] }
 }
 
+/** The made-up song's samples at `seconds`, as the MilkDrop frame takes
+ * them: 1024 left then 1024 right, 0 to 255. */
+export function fakePcm(seconds: number): Uint8Array {
+  const kick = Math.exp(-(seconds % 0.5) * 14)
+  const notes = [220, 262, 330, 392, 349, 294]
+  const melody = notes[Math.floor(seconds * 2) % notes.length]
+  const bassNote = [55, 55, 73, 65][Math.floor(seconds / 2) % 4]
+  const pcm = new Uint8Array(2048)
+  for (let side = 0; side < 2; side++) {
+    for (let i = 0; i < 1024; i++) {
+      const at = seconds + i / 44100
+      const s =
+        0.5 * kick * Math.sin(2 * Math.PI * 60 * at) +
+        0.25 * Math.sin(2 * Math.PI * melody * at + side * 0.6) +
+        0.2 * Math.sin(2 * Math.PI * bassNote * at) +
+        0.06 * (Math.random() * 2 - 1)
+      pcm[side * 1024 + i] = Math.round((Math.max(-1, Math.min(1, s)) * 0.5 + 0.5) * 255)
+    }
+  }
+  return pcm
+}
+
 /** Draws a style from the made-up song, frame by frame. */
 export class Preview {
   private sound = new Smoother()
@@ -148,11 +192,46 @@ export class Preview {
   }
 }
 
-const thumbs = new Map<string, Promise<string>>()
+const thumbs = new Map<string, Promise<string | null>>()
 
-/** A small picture of a style, a few seconds into the made-up song. */
-export function thumbnail(style: VisualStyle): Promise<string> {
-  let made = thumbs.get(style)
+/** Forgets the added presets' thumbnails drawn on this page (after their
+ * textures changed). */
+export function forgetAddedThumbnails() {
+  for (const key of [...thumbs.keys()]) if (key.startsWith(ADDED)) thumbs.delete(key)
+}
+
+/** Calls off an added preset's thumbnail that hasn't started drawing. */
+export function cancelThumbnail(style: VisualStyle) {
+  milkThumbs.cancel(milkId(style))
+}
+
+/** A short fingerprint of a preset's text (FNV-1a), to tell versions apart. */
+function textKey(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `${text.length}:${(hash >>> 0).toString(36)}`
+}
+
+/** A small picture of a style, a few seconds into the made-up song. A
+ * MilkDrop preset is drawn in its sealed frame (`text` for an added one):
+ * '' if it won't draw, null if `cancelThumbnail` called it off. */
+export function thumbnail(style: VisualStyle, text?: string, textures?: Textures): Promise<string | null> {
+  // An added preset replaced by another of its name draws anew.
+  const key = text === undefined ? style : `${style}\n${textKey(text)}`
+  let made: Promise<string | null> | undefined = thumbs.get(key)
+  if (!made && style.startsWith('milk:')) {
+    const frames = Array.from({ length: 120 }, (_, i) => ({ pcm: fakePcm(i / 30), levels: fakeSound(i / 30) }))
+    const asked = milkThumbs.make(milkId(style), text, frames, textures)
+    made = asked
+    thumbs.set(key, asked)
+    // One called off is asked for again next time.
+    void asked.then((url) => {
+      if (url === null && thumbs.get(key) === asked) thumbs.delete(key)
+    })
+  }
   if (!made) {
     made = new Promise<string>((resolve) => {
       // One at a time, between frames, so the page stays responsive.

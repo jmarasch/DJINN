@@ -5,11 +5,14 @@ import { api } from './api'
 import { hasPlaylists, toast } from './state.svelte'
 import type { LikeKind } from './types'
 import { t } from './i18n.svelte'
+import { genreKey } from './format'
 
 export const favorites = $state({
   track: new Set<number>(),
   album: new Set<number>(),
   artist: new Set<number>(),
+  /** Genre keys (`genreKey`). */
+  genre: new Set<string>(),
 })
 
 let loaded: Promise<void> | null = null
@@ -23,6 +26,7 @@ export function loadFavorites(): Promise<void> {
       favorites.track = new Set(ids.tracks)
       favorites.album = new Set(ids.albums)
       favorites.artist = new Set(ids.artists)
+      favorites.genre = new Set(ids.genres ?? [])
     })
     .catch(() => {
       loaded = null
@@ -42,6 +46,25 @@ export async function toggleFavorite(kind: LikeKind, id: number) {
   flip(on)
   try {
     await api.setLike(kind, id, on)
+  } catch (e) {
+    flip(!on)
+    toast(e instanceof Error ? e.message : t('fav.failed'), true)
+  }
+}
+
+/** Hearts or un-hearts a genre by its name. */
+export async function toggleGenreFavorite(name: string) {
+  const key = genreKey(name)
+  const on = !favorites.genre.has(key)
+  const flip = (to: boolean) => {
+    const next = new Set(favorites.genre)
+    if (to) next.add(key)
+    else next.delete(key)
+    favorites.genre = next
+  }
+  flip(on)
+  try {
+    await api.setGenreLike(name, on)
   } catch (e) {
     flip(!on)
     toast(e instanceof Error ? e.message : t('fav.failed'), true)

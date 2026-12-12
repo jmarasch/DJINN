@@ -144,6 +144,14 @@
       {/each}
     </ScrollRow>
   {/if}
+  {#if liked.genres?.length}
+    <h2>{t('library.genres')}</h2>
+    <div class="chips">
+      {#each liked.genres as genre (genre.genre)}
+        <a class="chip" href="#/genre/{encodeURIComponent(genre.name)}">{genre.name}</a>
+      {/each}
+    </div>
+  {/if}
   <div class="head">
     <h2>{t('library.songs')}</h2>
     {#if liked.tracks.length}<button class="small-button" onclick={() => liked && playList(liked.tracks)}>{t('go.play_all')}</button>{/if}

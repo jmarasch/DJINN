@@ -22,8 +22,39 @@ val copyTranslations by tasks.registering(Sync::class) {
 }
 tasks.named("preBuild") { dependsOn(copyTranslations) }
 
+// MilkDrop for the visuals: the web app's MilkDrop frame (web/dist/milkdrop.html
+// and the scripts it loads, so `npm run build` in web/ comes first) and DJINN's
+// own presets, copied into the app's assets under milkdrop/. Built without the
+// web app, the app offers no MilkDrop.
+val webDist: File = rootDir.resolve("../web/dist")
+fun milkdropScripts(): List<File> {
+    val page = webDist.resolve("milkdrop.html")
+    if (!page.isFile) return emptyList()
+    val found = linkedSetOf<File>()
+    val todo = ArrayDeque(
+        Regex("/assets/[A-Za-z0-9_.-]+\\.js").findAll(page.readText()).map { webDist.resolve(it.value.removePrefix("/")) }.toList(),
+    )
+    while (todo.isNotEmpty()) {
+        val file = todo.removeFirst()
+        if (!file.isFile || !found.add(file)) continue
+        Regex("\"\\./([A-Za-z0-9_.-]+\\.js)\"").findAll(file.readText()).forEach { todo.add(file.parentFile.resolve(it.groupValues[1])) }
+    }
+    return found.toList()
+}
+val copyMilkdrop by tasks.registering(Sync::class) {
+    into(layout.buildDirectory.dir("generated/milkdrop/milkdrop"))
+    from(provider { listOf(webDist.resolve("milkdrop.html")).filter(File::isFile) })
+    from(provider { milkdropScripts() }) { into("assets") }
+    from("../../web/src/milkdrop/presets") {
+        include("*.milk")
+        into("own")
+    }
+}
+tasks.named("preBuild") { dependsOn(copyMilkdrop) }
+
 android {
     sourceSets.getByName("main").assets.srcDir(file("build/generated/translations"))
+    sourceSets.getByName("main").assets.srcDir(file("build/generated/milkdrop"))
     namespace = "com.newterrastudios.djinn.go"
     compileSdk = 37
 

@@ -29,11 +29,17 @@ pub fn router() -> Router<AppState> {
         .route("/tv/pictures", get(pictures))
         .route("/tv/levels", get(levels))
         .route("/tv/visuals", get(visuals))
+        .route("/tv/milkdrop/{name}", get(milkdrop))
+        .route("/tv/milkdrop-textures", get(milkdrop_textures))
+        .route("/tv/milkdrop-textures/{name}", get(milkdrop_texture))
 }
 
 #[derive(Deserialize)]
 struct RoomQuery {
     room: Option<i64>,
+    /// Every sample of the sound too, for MilkDrop presets.
+    #[serde(default)]
+    full: bool,
 }
 
 /// The sound as a room's speakers play it here, for the visualizer page
@@ -44,13 +50,45 @@ async fn levels(
 ) -> ApiResult<impl IntoResponse> {
     check_enabled(&state).await?;
     let hub = state.hub_for(query.room.unwrap_or(djinn_store::MAIN_ROOM));
-    Ok(crate::node_audio::levels_events(hub.levels().clone()))
+    Ok(crate::node_audio::levels_events(
+        hub.levels().clone(),
+        query.full,
+    ))
 }
 
 /// The house's visualizers, for the visualizer page.
 async fn visuals(State(state): State<AppState>) -> ApiResult<Json<crate::visuals::Visuals>> {
     check_enabled(&state).await?;
-    Ok(Json(crate::visuals::house(&state).await?))
+    Ok(Json(crate::milkdrop::only_installed(
+        crate::visuals::house(&state).await?,
+        &crate::milkdrop::installed(&state).await?,
+    )))
+}
+
+/// An added MilkDrop preset's text, for the visualizer page.
+async fn milkdrop(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<axum::response::Response> {
+    check_enabled(&state).await?;
+    crate::milkdrop::text_response(&state, name).await
+}
+
+/// The textures kept, for the visualizer page.
+async fn milkdrop_textures(
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<crate::milkdrop::Texture>>> {
+    check_enabled(&state).await?;
+    Ok(Json(crate::milkdrop::texture_list(&state).await?))
+}
+
+/// A texture, for the visualizer page.
+async fn milkdrop_texture(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<axum::response::Response> {
+    check_enabled(&state).await?;
+    crate::milkdrop::texture_response(&state, name).await
 }
 
 pub async fn enabled(state: &AppState) -> ApiResult<bool> {

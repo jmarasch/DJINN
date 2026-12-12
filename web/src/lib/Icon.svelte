@@ -1,5 +1,6 @@
 <script lang="ts">
   type Name =
+    | 'heart-off'
     | 'play'
     | 'upload'
     | 'warning'
@@ -56,7 +57,11 @@
 
   let { name, size = 22 }: { name: Name; size?: number } = $props()
 
-  const paths: Record<Name, string> = {
+  /** One shape of a drawing; `ban` ones are the red no-entry sign. */
+  type Part = { d: string; ban?: boolean }
+
+  // A name with several shapes draws each on its own, so they can overlap.
+  const paths: Record<Name, string | Part[]> = {
     playing:
       'M2 10.5h1.8v3H2zM5.2 8H7v8H5.2zM8.4 5h1.8v14H8.4zM11.6 3h1.8v18h-1.8zM14.8 6h1.8v12h-1.8zM18 8.5h1.8v7H18zM21.2 10.5H23v3h-1.8z',
     library: 'M3 5h12v2H3zm0 4h12v2H3zm0 4h7v2H3zm14-6v8.3a3 3 0 1 0 2 2.7V9h3V7z',
@@ -101,6 +106,8 @@
     list: 'M4 5h3v3H4zm5 0h11v3H9zM4 10.5h3v3H4zm5 0h11v3H9zM4 16h3v3H4zm5 0h11v3H9z',
     drag: 'M4 8h16v2H4zm0 6h16v2H4z',
     grid: 'M4 4h7v7H4zm9 0h7v7h-7zM4 13h7v7H4zm9 0h7v7h-7z',
+    // A small heart in a ring, struck through: never play.
+    'heart-off': [{ d: 'M 12.00 16.58 l -0.73 -0.68 C 8.57 13.46 6.80 11.85 6.80 9.88 6.80 8.26 8.05 7.02 9.66 7.02 c 0.88 0.00 1.77 0.42 2.34 1.09 0.57 -0.68 1.46 -1.09 2.34 -1.09 C 15.95 7.02 17.20 8.26 17.20 9.88 c 0.00 1.98 -1.77 3.59 -4.47 6.03z' }, { d: 'M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 1 1 0-16z', ban: true }, { d: 'M7.1 5.7 18.3 16.9 16.9 18.3 5.7 7.1z', ban: true }],
     heart: 'M12 21l-1.4-1.3C5.4 15 2 11.9 2 8.1 2 5 4.4 2.6 7.5 2.6c1.7 0 3.4.8 4.5 2.1 1.1-1.3 2.8-2.1 4.5-2.1C19.6 2.6 22 5 22 8.1c0 3.8-3.4 6.9-8.6 11.6z',
     'heart-outline':
       'M16.5 2.6c-1.7 0-3.4.8-4.5 2.1-1.1-1.3-2.8-2.1-4.5-2.1C4.4 2.6 2 5 2 8.1c0 3.8 3.4 6.9 8.6 11.6L12 21l1.4-1.3C18.6 15 22 11.9 22 8.1 22 5 19.6 2.6 16.5 2.6zm-4.4 15.6-.1.1-.1-.1C7.1 13.9 4 11.1 4 8.1 4 6.1 5.5 4.6 7.5 4.6c1.5 0 3 1 3.6 2.4h1.9c.5-1.4 2-2.4 3.5-2.4 2 0 3.5 1.5 3.5 3.5 0 3-3.1 5.8-7.9 10.1z',
@@ -123,8 +130,21 @@
     clock:
       'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 16a7 7 0 1 1 0-14 7 7 0 0 1 0 14zm.5-11H11v5l4.2 2.5.8-1.2-3.5-2.1z',
   }
+
+  const parts: Part[] = $derived.by(() => {
+    const drawing = paths[name]
+    return typeof drawing === 'string' ? [{ d: drawing }] : drawing
+  })
 </script>
 
 <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
-  <path d={paths[name]} />
+  {#each parts as part (part.d)}
+    <path d={part.d} class:ban={part.ban} />
+  {/each}
 </svg>
+
+<style>
+  .ban {
+    fill: var(--bad, #e5484d);
+  }
+</style>

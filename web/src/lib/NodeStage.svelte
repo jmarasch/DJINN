@@ -8,21 +8,34 @@
   // see-through over it) and which song plays, and is told whether there's
   // sound to draw.
   import { t } from './i18n.svelte'
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { GlVisual } from './nodeGlVisual'
-  import { isGlStyle, ShapeVisual, Smoother, type ShapeStyle, type SoundFrame, type VisualStyle } from './nodeVisual'
+  import {
+    isGlStyle,
+    isMilkStyle,
+    ShapeVisual,
+    Smoother,
+    type ShapeStyle,
+    type SoundFrame,
+    type VisualStyle,
+  } from './nodeVisual'
+  import { addedName, decodePcm, DEFAULT_BLEND, levelsOf, milkId, MilkVisual, presetText, texturesFor } from './milkVisual'
   import { DEFAULT_VISUALS, lookOf, type Visuals } from './visuals'
 
   let {
     url,
     visuals,
     levels = '/api/node/levels',
+    milkdrop = '/api/node/milkdrop',
   }: {
     url: string
     visuals: Visuals | null
     /** Where the measurements come from: this node's speaker, or Main's
      * own (the visualizer page). */
     levels?: string
+    /** Where added MilkDrop presets' texts come from (this node, which asks
+     * Main, or Main's TV feed). */
+    milkdrop?: string
   } = $props()
 
   let frame = $state<HTMLIFrameElement | null>(null)
@@ -30,6 +43,10 @@
   let glCanvas = $state<HTMLCanvasElement | null>(null)
   /** A shader style is being drawn (on its own canvas, WebGL's). */
   let onChip = $state(false)
+  /** The MilkDrop frame, while presets are in the rotation. */
+  let milkFrame = $state<HTMLIFrameElement | null>(null)
+  /** A MilkDrop preset is showing (the frame draws it). */
+  let onMilk = $state(false)
   /** What Main's page shows now; the visual is only drawn when asked for. */
   let mode = $state('')
   /** The song Main's page says is playing. */
@@ -54,6 +71,9 @@
   const rainbow = $derived(lookOf(settings, style).colors === 'rainbow')
   const change = $derived(settings.change)
   const every = $derived(Math.max(5, settings.every_secs))
+  /** Presets are in the rotation: open the MilkDrop frame, and ask for
+   * every sample of the sound, which they read. */
+  const wantMilk = $derived(rotation.some(isMilkStyle))
 
   const origin = $derived(new URL(url).origin)
   /** Levels arriving and a speaker open: the visual has something to draw. */
@@ -63,17 +83,30 @@
     frame?.contentWindow?.postMessage({ djinn: 'visual-ready', ready: ready() }, origin)
   }
 
-  // Taking turns: with each song, or on a timer.
+  // Taking turns: with each song, or on a timer; in the list's order or,
+  // shuffled, any other one (starting anywhere).
+  const shuffle = $derived(settings.shuffle ?? false)
+  function next() {
+    const count = rotation.length
+    if (shuffle && count > 1) turn = ((turn % count) + 1 + Math.floor(Math.random() * (count - 1))) % count
+    else turn++
+  }
+  let shuffled = false
+  $effect(() => {
+    if (!shuffle || shuffled || !rotation.length) return
+    shuffled = true
+    turn = Math.floor(Math.random() * rotation.length)
+  })
   let lastSong: number | null = null
   $effect(() => {
     const now = song
     if (now === null || now === lastSong) return
-    if (lastSong !== null && change === 'song') turn++
+    if (lastSong !== null && change === 'song') next()
     lastSong = now
   })
   $effect(() => {
     if (change !== 'time') return
-    const timer = setInterval(() => turn++, every * 1000)
+    const timer = setInterval(next, every * 1000)
     return () => clearInterval(timer)
   })
   $effect(() => {
@@ -83,6 +116,31 @@
   const sound = new Smoother()
   let chip: GlVisual | null = null
   let shape: ShapeVisual | null = null
+  let milk = $state<MilkVisual | null>(null)
+
+  $effect(() => {
+    const element = milkFrame
+    if (!element) return
+    const visual = new MilkVisual(element)
+    visual.onFailed = (id) => (tooMuch = [...tooMuch, `milk:${id}`])
+    milk = visual
+    return () => {
+      visual.close()
+      milk = null
+    }
+  })
+
+  // The measurements, with every sample while presets may show.
+  $effect(() => {
+    const source = wantMilk ? `${levels}${levels.includes('?') ? '&' : '?'}full=true` : levels
+    const events = new EventSource(source)
+    events.onmessage = (e) => {
+      latest = JSON.parse(e.data)
+      heardAt = performance.now()
+      if (onMilk && milk) milk.hear(latest?.p ? decodePcm(latest.p) : null, sound.gain, levelsOf(latest))
+    }
+    return () => events.close()
+  })
 
   // A new style (or look): set up its drawer. The WebGL canvas keeps its
   // context; each shader drawer frees what it used when replaced.
@@ -94,6 +152,26 @@
     chip = null
     shape = null
     onChip = false
+    onMilk = false
+    if (isMilkStyle(wanted)) {
+      const visual = milk
+      if (!visual) return
+      const added = addedName(wanted)
+      const blend = untrack(() => settings.blend_secs ?? DEFAULT_BLEND)
+      if (added === null) visual.show(milkId(wanted), undefined, blend)
+      else
+        presetText(milkdrop, added)
+          .then(async (text) => ({ text, textures: await texturesFor(milkdrop, text) }))
+          .then(
+          ({ text, textures }) => style === wanted && visual.show(milkId(wanted), text, blend, textures),
+          (e) => {
+            console.warn(e)
+            tooMuch = [...tooMuch, wanted]
+          },
+        )
+      onMilk = true
+      return
+    }
     if (isGlStyle(wanted)) {
       if (!glCanvas) return
       try {
@@ -114,11 +192,6 @@
   })
 
   onMount(() => {
-    const events = new EventSource(levels)
-    events.onmessage = (e) => {
-      latest = JSON.parse(e.data)
-      heardAt = performance.now()
-    }
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame?.contentWindow || e.origin !== origin) return
       if (e.data?.djinn === 'screen-mode' && typeof e.data.mode === 'string') {
@@ -137,7 +210,7 @@
     let raf = 0
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop)
-      if (mode !== 'visual') return
+      if (mode !== 'visual' || onMilk) return
       sound.step(ready() ? latest : null, now)
       if (chip) {
         if (chip.draw(sound, now)) return
@@ -157,7 +230,6 @@
     }
     raf = requestAnimationFrame(loop)
     return () => {
-      events.close()
       window.removeEventListener('message', onMessage)
       clearInterval(timer)
       clearTimeout(waited)
@@ -170,6 +242,16 @@
 <div class="stage">
   <canvas bind:this={canvas} class:shown={mode === 'visual' && !onChip}></canvas>
   <canvas bind:this={glCanvas} class:shown={mode === 'visual' && onChip}></canvas>
+  {#if wantMilk}
+    <iframe
+      bind:this={milkFrame}
+      class="milk"
+      class:shown={mode === 'visual' && onMilk}
+      src="/milkdrop.html"
+      sandbox="allow-scripts"
+      title={t('stage.milkdrop')}
+    ></iframe>
+  {/if}
   <iframe bind:this={frame} src={url} title={t('stage.title')} allow="fullscreen" onload={tell}></iframe>
   {#if unheard}
     <p class="unheard">
@@ -210,12 +292,18 @@
     pointer-events: none;
   }
 
-  canvas {
+  canvas,
+  iframe.milk {
     visibility: hidden;
   }
 
-  canvas.shown {
+  canvas.shown,
+  iframe.milk.shown {
     visibility: visible;
+  }
+
+  iframe.milk {
+    pointer-events: none;
   }
 
   /* See-through where Main's page is; both pages share one color scheme,

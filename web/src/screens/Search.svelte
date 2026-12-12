@@ -11,11 +11,18 @@
   import { isAdmin } from '../lib/state.svelte'
   import SearchSongActions from '../lib/SearchSongActions.svelte'
   import type { SearchResults } from '../lib/types'
+  import SearchMode from '../lib/SearchMode.svelte'
+  import LyricQuote from '../lib/LyricQuote.svelte'
+  import { LyricSearch, rememberedMode, rememberMode } from '../lib/lyricSearch.svelte'
+  import { askDelay, SearchEntry } from '../lib/searchWait.svelte'
 
   let searchBox = $state<HTMLElement>()
 
   // Remember the last search when coming back from an album or artist.
   let query = $state(sessionStorage.getItem('djinn-search') ?? '')
+  /** What has waited long enough (or had Enter) to be searched. */
+  const entry = new SearchEntry(sessionStorage.getItem('djinn-search') ?? '')
+  $effect(() => entry.typed(query))
   let input = $state<HTMLInputElement>()
   let results = $state<SearchResults | null>(null)
   let loading = $state(false)
@@ -46,16 +53,29 @@
     return () => clearInterval(timer)
   })
 
+  /** Everything, or only songs' words. */
+  let mode = $state(rememberedMode('djinn-search-mode'))
+  const lyricSearch = new LyricSearch()
+
   $effect(() => {
-    const q = query.trim()
+    rememberMode('djinn-search-mode', mode)
+    if (mode !== 'lyrics') return
+    lyricSearch.find(entry.ready)
+  })
+
+  $effect(() => {
     sessionStorage.setItem('djinn-search', query)
-    if (!q) {
+  })
+
+  $effect(() => {
+    const q = entry.ready
+    if (!q || mode === 'lyrics') {
       results = null
       return
     }
     const id = ++latest
     thinking = false
-    const timer = setTimeout(async () => {
+    void (async () => {
       loading = true
       try {
         const found = await api.search(q)
@@ -63,10 +83,11 @@
         results = found
         loading = false
         if (!found.ask) return
-        // Words the phrase reader didn't know: once typing stops, let the
-        // AI reader have a go (a few seconds).
+        // Words the phrase reader didn't know: let the AI reader have a go
+        // (a few seconds).
         thinking = true
-        await new Promise((resolve) => setTimeout(resolve, 600))
+        const extra = askDelay()
+        if (extra) await new Promise((resolve) => setTimeout(resolve, extra))
         if (id !== latest) return
         const read = await api.ask(q)
         if (id === latest && read && results) results = { ...results, described: read }
@@ -78,8 +99,7 @@
           thinking = false
         }
       }
-    }, 150)
-    return () => clearTimeout(timer)
+    })()
   })
 
   const described = $derived(results?.described ?? null)
@@ -148,13 +168,16 @@
     <!-- svelte-ignore a11y_autofocus -->
     <input
       type="search"
-            placeholder={t('search.placeholder')}
+      placeholder={mode === 'lyrics' ? t('search.lyrics_placeholder') : t('search.placeholder')}
       bind:value={query}
       bind:this={input}
       autofocus
       autocomplete="off"
       autocapitalize="none"
       enterkeyhint="search"
+      onkeydown={(e) => {
+        if (e.key === 'Enter') entry.now(query)
+      }}
     />
     {#if query}
       <button
@@ -170,15 +193,42 @@
     {/if}
   </div>
 </div>
+<div class="mode-row"><SearchMode bind:mode /></div>
+{#if entry.waiting(query)}
+  <button class="link small press-enter" onclick={() => entry.now(query)}>{t('search.press_enter')}</button>
+{/if}
 
-{#if empty && !loading && !thinking && !described}
+{#if mode === 'lyrics'}
+  {#if query.trim()}
+    {#if lyricSearch.error}<p class="error">{lyricSearch.error}</p>{/if}
+    {#if lyricSearch.hits.length}
+      <h2>{t('search.lyric_matches')}</h2>
+      {#each lyricSearch.hits as hit (hit.track.id)}
+        <TrackRow track={hit.track} />
+        <LyricQuote line={hit.line} query={lyricSearch.query} how={hit.how} />
+      {/each}
+      {#if lyricSearch.more}
+        <button class="more" disabled={lyricSearch.loading} onclick={() => lyricSearch.showMore()}>{t('search.show_more')}</button>
+      {/if}
+    {:else if !lyricSearch.loading && entry.ready && lyricSearch.query === entry.ready}
+      <div class="nothing">
+        <img src="/images/nothing-found.webp" alt="" />
+        <p class="muted">{t('search.no_lyric_matches', { query: entry.ready })}</p>
+      </div>
+    {/if}
+  {:else}
+    <p class="muted small hint">{t('search.lyrics_hint')}</p>
+  {/if}
+{:else if empty && !loading && !thinking && !described}
   <div class="nothing">
     <img src="/images/nothing-found.webp" alt="" />
-    <p class="muted">{t('search.no_matches', { query: query.trim() })}</p>
+    <p class="muted">{t('search.no_matches', { query: entry.ready })}</p>
   </div>
 {/if}
 
-{#if results}
+{#if mode === 'lyrics'}
+  <!-- Shown above. -->
+{:else if results}
   {#if describedFirst}{@render describedSection()}{/if}
   {#if results.artists.length}
     <h2>{t('library.artists')}</h2>
@@ -213,8 +263,9 @@
     <h2>{t('search.lyric_matches')}</h2>
     {#each results.lyrics as hit (hit.track.id)}
       <TrackRow track={hit.track} />
-      <p class="quote">“{hit.line}”</p>
+      <LyricQuote line={hit.line} query={query.trim()} how={hit.how} />
     {/each}
+    <button class="link" onclick={() => (mode = 'lyrics')}>{t('search.more_in_lyrics')}</button>
   {/if}
   {#if !describedFirst}{@render describedSection()}{/if}
   <NotInLibrary {query} />
@@ -236,12 +287,24 @@
     height: auto;
   }
 
-  /* The lyric line a search matched, under its song. */
-  .quote {
-    margin: -4px 0 10px 56px;
-    color: var(--muted);
+  .mode-row {
+    margin: -6px 0 8px;
+  }
+
+  .more {
+    display: block;
+    margin: 12px auto;
+  }
+
+  .link {
+    padding: 0;
+    background: none;
+    color: var(--accent);
     font-size: 0.875rem;
-    font-style: italic;
+  }
+
+  .hint {
+    margin-top: 16px;
   }
 
   .thinking {

@@ -2,6 +2,7 @@
 
 mod ai_work;
 mod audit;
+mod blocks;
 mod compare;
 mod duplicates;
 mod editor;
@@ -33,6 +34,7 @@ mod users;
 
 pub use ai_work::*;
 pub use audit::*;
+pub use blocks::*;
 pub use compare::*;
 pub use duplicates::*;
 pub use editor::*;

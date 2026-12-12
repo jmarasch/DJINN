@@ -1,4 +1,5 @@
-// Checks the translations (src/i18n): every key the screens use is in
+// Checks the translations (src/i18n): no key is written twice in a file
+// (the second would quietly replace the first), every key the screens use is in
 // English, every language has every English key, and each translation has
 // the same {placeholders}. Part of `npm run check`.
 import { readFileSync, readdirSync, statSync } from 'node:fs'
@@ -14,6 +15,14 @@ const en = catalogs.en
 const problems = []
 // Which placeholders a key uses (a plural form may leave {n} out).
 const places = (v) => [...new Set([...JSON.stringify(v).matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort().join(',')
+
+for (const f of readdirSync(dir).filter((f) => f.endsWith('.json'))) {
+  const seen = new Set()
+  for (const m of readFileSync(join(dir, f), 'utf8').matchAll(/^ {2}"([^"]+)":/gm)) {
+    if (seen.has(m[1])) problems.push(`${f}: ${m[1]} is written twice`)
+    seen.add(m[1])
+  }
+}
 
 for (const [code, catalog] of Object.entries(catalogs)) {
   for (const key of Object.keys(en)) {

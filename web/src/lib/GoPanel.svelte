@@ -125,7 +125,7 @@
     </section>
   {/if}
 
-  <section class="card">
+  <section class="card" data-advanced>
     <h2>{t('gp.keep')}</h2>
     <p class="small muted">{t('gp.keep_note')}</p>
     <label>{t('gp.sign_out')}
@@ -149,11 +149,11 @@
     <p class="small muted">{t('gp.keep_rules_note')}</p>
   </section>
 
-  <SubmissionsPanel />
+  <div class="adv" data-advanced><SubmissionsPanel /></div>
 
-  <ConvertPanel />
+  <div class="adv" data-advanced><ConvertPanel /></div>
 
-  <section class="card">
+  <section class="card" data-advanced>
     <h2>{t('gp.safety')}</h2>
     <label class="switch big">
       <input type="checkbox" bind:checked={form.encryption} onchange={save} disabled={busy} />

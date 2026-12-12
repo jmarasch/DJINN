@@ -42,6 +42,10 @@ pub fn router() -> Router<AppState> {
         .route("/nodes/me/screen", put(put_my_screen))
         .route("/rooms/{id}/screen", get(room_screen).put(put_room_screen))
         .route("/nodes/song/{id}", get(song))
+        .route("/nodes/milkdrop", get(milkdrop_list))
+        .route("/nodes/milkdrop/{name}", get(milkdrop_text))
+        .route("/nodes/milkdrop-textures", get(milkdrop_textures))
+        .route("/nodes/milkdrop-textures/{name}", get(milkdrop_texture))
         .route("/nodes/{id}/audio", put(put_audio))
         .route("/nodes/{id}/screen", get(screen_of))
         .route("/nodes/{id}/manage", post(manage_link))
@@ -227,6 +231,13 @@ impl FromRequestParts<AppState> for NodeAuth {
             .and_then(|v| v.strip_prefix("Node "))
             .ok_or_else(unknown)?;
         let (node_id, secret) = value.split_once(':').ok_or_else(unknown)?;
+        // Wrong secrets from one address are limited, counted before
+        // checking; a right one doesn't count.
+        let ip = crate::security::peer(&parts.extensions);
+        state
+            .limiter
+            .begin_key("node", ip, NODE_TRIES)
+            .map_err(crate::auth::too_many_tries)?;
         let node = state
             .store
             .node_by_node_id(node_id)
@@ -235,9 +246,14 @@ impl FromRequestParts<AppState> for NodeAuth {
         if !same(&hash_secret(secret), &node.secret_hash) {
             return Err(unknown());
         }
+        state.limiter.key_ok("node", ip, NODE_TRIES);
         Ok(NodeAuth(node))
     }
 }
+
+/// Wrong node secrets allowed from one address in the limiter's window (a
+/// kicked node asks a few times before it notices).
+const NODE_TRIES: usize = 30;
 
 /// How many speakers a node may play to at once, the first included.
 pub const MAX_NODE_OUTPUTS: usize = 6;
@@ -386,6 +402,7 @@ async fn save_audio(state: &AppState, id: i64, audio: &AudioSettings) -> ApiResu
     }
     if let Some(visual) = &audio.visual {
         visual.check()?;
+        crate::milkdrop::install_styles(state, &visual.styles).await?;
     }
     if !audio.screen.is_empty() && !valid_screen(&audio.screen) {
         return Err(ApiError::bad_request(
@@ -514,8 +531,13 @@ struct MeAnswer {
     shows: String,
     /// A newer DJINN for the node to put in place, when it's behind.
     update: Option<crate::node_builds::NodeUpdate>,
-    /// The visualizers its screen draws: its own, or else the house's.
+    /// The visualizers its screen draws: its own, or else the house's
+    /// (with only installed presets).
     visuals: crate::visuals::Visuals,
+    /// The installed MilkDrop presets and the textures they use, which the
+    /// node keeps copies of for its screen (so they draw while Main is away).
+    milkdrop: Vec<crate::milkdrop::Kept>,
+    milkdrop_textures: Vec<crate::milkdrop::Kept>,
     /// Who Main is, to know it again in announcements after its address
     /// changes, and its name on the network (`<host>.local`).
     server_id: String,
@@ -828,6 +850,11 @@ async fn me(
     } else {
         Vec::new()
     };
+    let (milkdrop, milkdrop_textures) = if node.status == "approved" {
+        crate::milkdrop::for_nodes(&state).await?
+    } else {
+        Default::default()
+    };
     Ok(Json(MeAnswer {
         audio,
         upcoming,
@@ -836,10 +863,15 @@ async fn me(
         screen: screen_url(&state, &node, &shows),
         shows,
         update: crate::node_builds::offer(&state, &node, &running),
-        visuals: match audio_visual(&node) {
-            Some(own) => own,
-            None => crate::visuals::house(&state).await?,
-        },
+        visuals: crate::milkdrop::only_installed(
+            match audio_visual(&node) {
+                Some(own) => own,
+                None => crate::visuals::house(&state).await?,
+            },
+            &crate::milkdrop::installed(&state).await?,
+        ),
+        milkdrop,
+        milkdrop_textures,
         status: node.status,
         name: node.name,
         room_id: node.room_id,
@@ -1244,6 +1276,9 @@ async fn put_my_devices(
     NodeAuth(node): NodeAuth,
     Json(body): Json<Speakers>,
 ) -> ApiResult<StatusCode> {
+    if node.status != "approved" {
+        return Err(ApiError::forbidden());
+    }
     let devices: Vec<Speaker> = body
         .devices
         .into_iter()
@@ -1279,6 +1314,52 @@ async fn song(
         .await
         .map_err(anyhow::Error::from)?;
     Ok(axum::response::IntoResponse::into_response(response))
+}
+
+/// The MilkDrop presets an admin added, for a node's screen settings.
+async fn milkdrop_list(
+    State(state): State<AppState>,
+    NodeAuth(node): NodeAuth,
+) -> ApiResult<Json<Vec<crate::milkdrop::Added>>> {
+    if node.status != "approved" {
+        return Err(ApiError::forbidden());
+    }
+    Ok(Json(crate::milkdrop::screen_list(&state).await?))
+}
+
+/// An added MilkDrop preset's text, for a node's screen.
+async fn milkdrop_text(
+    State(state): State<AppState>,
+    NodeAuth(node): NodeAuth,
+    Path(name): Path<String>,
+) -> ApiResult<axum::response::Response> {
+    if node.status != "approved" {
+        return Err(ApiError::forbidden());
+    }
+    crate::milkdrop::text_response(&state, name).await
+}
+
+/// The textures kept, for a node's screen.
+async fn milkdrop_textures(
+    State(state): State<AppState>,
+    NodeAuth(node): NodeAuth,
+) -> ApiResult<Json<Vec<crate::milkdrop::Texture>>> {
+    if node.status != "approved" {
+        return Err(ApiError::forbidden());
+    }
+    Ok(Json(crate::milkdrop::texture_list(&state).await?))
+}
+
+/// A texture, for a node's screen.
+async fn milkdrop_texture(
+    State(state): State<AppState>,
+    NodeAuth(node): NodeAuth,
+    Path(name): Path<String>,
+) -> ApiResult<axum::response::Response> {
+    if node.status != "approved" {
+        return Err(ApiError::forbidden());
+    }
+    crate::milkdrop::texture_response(&state, name).await
 }
 
 /// Declines a request or kicks a node.
@@ -1599,8 +1680,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("djinn-linux-aarch64"), b"new program").unwrap();
         std::fs::write(dir.join("djinn-linux-aarch64.sha256"), "abc123").unwrap();
+        // Not without the release's signed checksums, which the node checks.
+        let (_, body) = send(&state, Method::GET, "/api/nodes/me", None, node, true).await;
+        assert!(body.contains(r#""update":null"#), "{body}");
+        std::fs::write(dir.join("SHA256SUMS"), "abc123  djinn-linux-aarch64\n").unwrap();
+        std::fs::write(dir.join("SHA256SUMS.sig"), "00ff\n").unwrap();
         let (_, body) = send(&state, Method::GET, "/api/nodes/me", None, node, true).await;
         assert!(body.contains(r#""sha256":"abc123""#), "{body}");
+        assert!(body.contains(r#""signature":"00ff""#), "{body}");
         let (status, file) =
             send(&state, Method::GET, "/api/nodes/me/build", None, node, true).await;
         assert_eq!((status, file.as_str()), (StatusCode::OK, "new program"));

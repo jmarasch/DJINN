@@ -227,6 +227,12 @@ impl Store {
             .bind(id)
             .execute(&self.pool)
             .await?;
+        // The account's own settings, so a later account given the same id
+        // starts fresh.
+        sqlx::query("DELETE FROM settings WHERE key = 'admin_level.' || ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
         Ok(result.rows_affected() > 0)
     }
 

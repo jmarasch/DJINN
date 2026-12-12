@@ -81,12 +81,77 @@ on the end, for example `http://<server>:8066/visualizer?lyrics=side`.
 Tick the ones you want **In the rotation**; they take turns in the numbered
 order. **Take
 turns** chooses when the screen moves to the next: **With each song**,
-**Every few seconds**, or **Never (only the first)**. Open a style for its
+**Every few seconds**, or **Never (only the first)**. **In a random order**
+takes them in any order instead, starting anywhere. Open a style for its
 settings and a preview with a made-up song: its **Colors** (the app's,
 your own, a rainbow, or an RGB rotation), how strongly it reacts, and for bar
 styles the number of bars, line thickness and rounded bars. **Back to the
 defaults** undoes your changes. **Earlier** and **Later** move a style up or
 down in the rotation.
+
+### MilkDrop presets
+
+MilkDrop is the visualizer from the old Winamp days, and thousands of its
+presets (`.milk` files) are shared online. DJINN draws them on node screens
+and on the **Visualizer** page.
+
+- **MilkDrop versions of DJINN's styles:** Bars, Ring, Mirror, Wave, Scope,
+  Circle, Particles, Warp, Tunnel, Plasma, Kaleidoscope, Nebula and Stars
+  redrawn as presets, with trails and glow. They come with DJINN.
+- **The MilkDrop library:** presets you add are in Admin > Visualizers >
+  MilkDrop Library, a tab of its own. **Add presets...** takes `.milk` files,
+  pictures, or a zip of a whole pack. You can also copy `.milk` files into the
+  `milkdrop` folder beside DJINN's database.
+- **Textures:** some presets draw with pictures of their own (textures), which
+  packs ship as pictures beside the presets or as a texture pack of their own.
+  Pictures in a zip, or added on their own, are kept as textures (scaled down
+  to at most 1024 pixels across), and the library says how many there are,
+  with **Remove all textures**. A preset's details list the textures it draws
+  with and any there are none of; those draw MilkDrop's clouds instead until
+  the pictures are added.
+- **Groups:** a pack becomes a group named after its zip, and its folders
+  become groups inside it, up to three deep (copied by hand, folders inside
+  the `milkdrop` folder are groups too). The groups are a tree on the left:
+  click one to list its presets in the middle, and the arrow beside it to open
+  the groups inside it. Presets added while a group is open go into it.
+  **Rename group...** renames it (a name already used joins the two, and a
+  `/` puts it inside another group), and **Remove group** takes it and every
+  preset in it off this DJINN. Type a group's name under the search box to
+  move all the presets listed into it.
+- **Previewing and installing:** click a preset in the list and it plays on
+  the right, with **Install**, how strongly it reacts, a move to another group
+  and **Remove this preset**. Installing puts the preset on the Visualizers
+  tab, under **Installed MilkDrop presets**, ready to tick into the rotation;
+  installed presets carry an **Installed** mark in the list, and installing
+  one again just says it's already installed and ready to use. With the list
+  selected, the up and down arrow keys step through it with the preview
+  following, and Enter installs the preset. **Find a preset** narrows the list
+  by name and group, and **Install these** installs every preset listed, so a
+  whole group goes in with one click.
+- **Installed presets:** on the Visualizers tab, each installed preset has a
+  tile like DJINN's own styles: tick **In the rotation**, or open it for its
+  settings and **Remove from installed**, which takes it out of the rotation
+  and leaves it in the library to install again. Removing a preset from the
+  library uninstalls it too.
+- **On nodes:** each node keeps a copy of every installed preset and the
+  textures they draw with, fetched from the main DJINN in the background, so
+  its screen draws them even while the main DJINN is away. A preset taken off
+  the installed list is deleted from the nodes too.
+- **Thumbnails:** the first time a preset's row is on screen, the browser
+  draws its thumbnail (the rows in view first) and DJINN keeps it, so a big
+  pack is only drawn once. A shimmer shows one being drawn, and a preset that
+  can't be drawn says **No preview** and isn't tried again. A preset replaced
+  by a new file is drawn again.
+- **The fade:** the slider under the MilkDrop heading sets how long one preset
+  takes to fade into the next, from a quick cut to ten seconds.
+
+Presets are small programs, so they run sealed off from the rest of DJINN:
+they can't sign in, reach the network or see anything but the sound. Most
+draw as they did in MilkDrop; a few use tricks DJINN can't translate yet and
+draw a plainer picture. A screen that can't draw one at all skips it. Like
+the other styles drawn on the graphics chip, they need a box with a decent
+graphics chip; if one can't keep up, give that node visualizers of its own
+without them.
 
 ## Screens on nodes
 

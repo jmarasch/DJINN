@@ -147,7 +147,24 @@ data class Lyrics(
 
 /** A song found by its words. */
 @Serializable
-data class LyricHit(val track: Track, val line: String)
+data class LyricHit(
+    val track: Track,
+    val line: String,
+    /** "phrase" (the words in order), "words" (every word) or "close" (most of them). */
+    val how: String = "words",
+)
+
+/** How long search boxes wait after typing before searching; 0 searches
+ * only on the keyboard's Search key (the house's Admin setting). */
+@Serializable
+data class SearchWait(@SerialName("wait_ms") val waitMs: Long = SEARCH_WAIT_FALLBACK_MS)
+
+/** The wait until the server says, and from servers without the setting. */
+const val SEARCH_WAIT_FALLBACK_MS = 1000L
+
+/** A search in lyrics only: songs by their words, and whether more match. */
+@Serializable
+data class LyricsFound(val hits: List<LyricHit> = emptyList(), val more: Boolean = false)
 
 /** The search read as a description, like "80's hair metal". */
 @Serializable
@@ -307,7 +324,13 @@ data class LikedIds(
     val tracks: List<Long> = emptyList(),
     val albums: List<Long> = emptyList(),
     val artists: List<Long> = emptyList(),
+    /** Liked genres by their key ([genreKey]). */
+    val genres: List<String> = emptyList(),
 )
+
+/** A liked genre: its key and the name it was liked by. */
+@Serializable
+data class LikedGenre(val genre: String, val name: String)
 
 /** Everything you like, newest first. */
 @Serializable
@@ -315,7 +338,20 @@ data class Liked(
     val tracks: List<Track> = emptyList(),
     val albums: List<Album> = emptyList(),
     val artists: List<ArtistSummary> = emptyList(),
+    val genres: List<LikedGenre> = emptyList(),
 )
+
+/** An artist, album or genre GO never plays for you: [ref] is the id, or the genre's key. */
+@Serializable
+data class GoBlock(val kind: String, val ref: String, val name: String, val at: Long = 0)
+
+/** A genre as the server matches it: lowercase, dashes, underscores and
+ * slashes as spaces, single spaces (the server's `vibe::normalize`). */
+fun genreKey(name: String): String =
+    name.lowercase()
+        .replace('\u2019', '\'').replace('\u2018', '\'').replace('`', '\'')
+        .replace('-', ' ').replace('_', ' ').replace('/', ' ')
+        .split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
 
 @Serializable
 data class PlayLinks(
@@ -326,9 +362,22 @@ data class PlayLinks(
     @SerialName("can_convert") val canConvert: Boolean = false,
 )
 
-/** What tapping a song does, on every device: "play", "queue" (next) or "end". */
+/**
+ * Your GO preferences, on every device: what tapping a song does ("play",
+ * "queue" (next) or "end"), and how far radio wanders ("close", "some", "far").
+ */
 @Serializable
-data class GoPrefs(val tap: String = "play")
+data class GoPrefs(
+    val tap: String = "play",
+    @SerialName("radio_wander") val radioWander: String = "some",
+)
+
+/** A change to one preference; the server keeps the others. */
+@Serializable
+data class TapChange(val tap: String)
+
+@Serializable
+data class WanderChange(@SerialName("radio_wander") val radioWander: String)
 
 @Serializable
 data class VersionQuery(val ids: List<Long>)

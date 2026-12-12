@@ -55,7 +55,8 @@ fun Track.toMediaItem(api: GoApi): MediaItem = MediaItem.Builder()
             .setArtist(artist)
             .setAlbumTitle(album)
             .setDurationMs(durationMs)
-            .setArtworkUri(api.artUrl(artHash, 512)?.toUri())
+            // A content:// address where it can, since the car's screens load no other.
+            .setArtworkUri(ArtProvider.uri(artHash, 512) ?: api.artUrl(artHash, 512)?.toUri())
             .setExtras(
                 Bundle().apply {
                     artistId?.let { putLong(ARTIST_ID, it) }
@@ -332,6 +333,29 @@ class PlayerState(private val api: GoApi) {
     /** Skips the song, and has it (and songs like it) play less in radio and the mix. */
     fun skipPlayLess() {
         controller?.sendCustomCommand(SKIP_PLAY_LESS, android.os.Bundle.EMPTY)
+    }
+
+    /**
+     * Never this song again (or its album or artist): everything in the queue
+     * that [matches] goes, and the song playing is skipped as "play less" and
+     * then taken out too.
+     */
+    fun dropAndSkip(matches: (MediaItem) -> Boolean) {
+        val player = controller ?: return
+        val playing = player.currentMediaItemIndex
+        for (i in player.mediaItemCount - 1 downTo 0) {
+            if (i != playing && matches(player.getMediaItemAt(i))) player.removeMediaItem(i)
+        }
+        val at = player.currentMediaItemIndex
+        val gone = player.currentMediaItem?.mediaId ?: return
+        val sent = player.sendCustomCommand(SKIP_PLAY_LESS, android.os.Bundle.EMPTY)
+        scope.launch {
+            runCatching { sent.await() }
+            val now = controller ?: return@launch
+            if (at < now.mediaItemCount && now.currentMediaItemIndex != at && now.getMediaItemAt(at).mediaId == gone) {
+                now.removeMediaItem(at)
+            }
+        }
     }
 
     /** To the song's start, or the song before if just begun. */

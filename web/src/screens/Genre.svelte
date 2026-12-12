@@ -3,6 +3,7 @@
   import { api } from '../lib/api'
   import Art from '../lib/Art.svelte'
   import Heart from '../lib/Heart.svelte'
+  import GenreHeart from '../lib/GenreHeart.svelte'
   import Icon from '../lib/Icon.svelte'
   import InfiniteList from '../lib/InfiniteList.svelte'
   import RadioButton from '../lib/RadioButton.svelte'
@@ -45,7 +46,10 @@
 
 <button class="back" onclick={() => history.back()}><Icon name="back" /> {t('nav.back')}</button>
 
-<h1>{title}</h1>
+<div class="title-row">
+  <h1>{title}</h1>
+  <GenreHeart {name} />
+</div>
 {#if error}
   <p class="error">{error}</p>
 {:else if page}
@@ -98,6 +102,12 @@
 {/if}
 
 <style>
+  .title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
   /* The more related, the stronger the outline, like the lines on the
      genre cloud. */
   .related {

@@ -138,7 +138,7 @@
   {/if}
 </section>
 
-<section class="card">
+<section class="card" data-advanced>
   <h3>{t('libx.heavy_when')}</h3>
   <p class="small muted">{t('libx.heavy_note')}</p>
   <div class="choices">
@@ -199,7 +199,7 @@
       </span>
     </span>
   </label>
-  <div class="picture-limits">
+  <div class="picture-limits" data-advanced>
     <h3>{t('libx.picture_limits')}</h3>
     <p class="small muted">{t('libx.picture_limits_note')}</p>
     <div class="limit-grid">
@@ -220,7 +220,7 @@
       {/if}
     {/if}
   </div>
-  <div class="picture-limits">
+  <div class="picture-limits" data-advanced>
     <h3>{t('libx.sources')}</h3>
     <p class="small muted">{t('libx.sources_note')}</p>
     <label class="switch sub"><input type="checkbox" bind:checked={settings.picture_settings.deezer} /> {t('libx.src_deezer')}</label>
@@ -253,7 +253,7 @@
   </div>
 </section>
 
-<section class="card">
+<section class="card" data-advanced>
   <label class="switch big">
     <input
       type="checkbox"
@@ -288,7 +288,7 @@
 </section>
 
 {#if lookups}
-  <section class="card">
+  <section class="card" data-advanced>
     <h3>{t('libx.looking_up')}</h3>
     {#if app.lookup.running}
       <p class="small"><span class="spinner" aria-hidden="true"></span> {t('libx.looking_now')}</p>
@@ -310,7 +310,7 @@
 
 <LyricsPanel />
 
-<section class="card">
+<section class="card" data-advanced>
   <h3>{t('libx.identify')}</h3>
   <p class="small muted">
     {t('libx.identify_note')}
@@ -334,9 +334,9 @@
     {t('libx.acoustid_after')}
   </p>
 </section>
-<IdentifyPanel />
+<div class="adv" data-advanced><IdentifyPanel /></div>
 
-<section class="card">
+<section class="card" data-advanced>
   <h3>{t('libx.spotify', { state: spotifySaved?.client_id ? t('common.on') : t('common.off') })}</h3>
   <p class="small muted">
     {t('libx.spotify_note')}
@@ -372,7 +372,7 @@
   </p>
 </section>
 
-<section class="card">
+<section class="card" data-advanced>
   <h3>{t('libx.youtube', { state: hasYoutubeKey ? t('common.on') : t('common.off') })}</h3>
   <p class="small muted">
     {t('libx.youtube_note')}

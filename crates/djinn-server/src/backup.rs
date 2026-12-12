@@ -324,13 +324,42 @@ async fn upload(
     }))
 }
 
+/// The largest backup an upload may be, and the most a restore unpacks: far
+/// more than a database and a full art cache, and a stop for anything that
+/// would only fill the disk.
+const MOST_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+/// Room always left free on the disk while unpacking.
+const KEEP_FREE: u64 = 1024 * 1024 * 1024;
+/// The manifest is a few lines.
+const MANIFEST_BYTES: u64 = 1024 * 1024;
+
 async fn save_body(body: Body, path: &Path) -> io::Result<()> {
     let mut file = tokio::fs::File::create(path).await?;
     let mut stream = body.into_data_stream();
+    let mut written = 0u64;
     while let Some(chunk) = stream.next().await {
-        file.write_all(&chunk.map_err(io::Error::other)?).await?;
+        let chunk = chunk.map_err(io::Error::other)?;
+        written += chunk.len() as u64;
+        if written > MOST_BYTES {
+            return Err(io::Error::other("that's far bigger than any DJINN backup"));
+        }
+        file.write_all(&chunk).await?;
     }
     file.flush().await
+}
+
+/// Copies at most `budget` bytes, taking what it copied off the budget; more
+/// than that is an error (a zip whose entries unpack to far more than they
+/// say, or more than the disk has room for).
+fn copy_within(from: &mut impl Read, to: &mut impl io::Write, budget: &mut u64) -> io::Result<()> {
+    let copied = io::copy(&mut from.take(*budget + 1), to)?;
+    if copied > *budget {
+        return Err(io::Error::other(
+            "the backup unpacks to more than there's room for",
+        ));
+    }
+    *budget -= copied;
+    Ok(())
 }
 
 /// The backup's manifest, if it's a backup this DJINN can restore.
@@ -341,6 +370,7 @@ fn read_manifest(path: &Path) -> ApiResult<Manifest> {
     let mut text = String::new();
     zip.by_name(MANIFEST)
         .map_err(|_| not_backup())?
+        .take(MANIFEST_BYTES)
         .read_to_string(&mut text)
         .map_err(|_| not_backup())?;
     let manifest: Manifest = serde_json::from_str(&text).map_err(|_| not_backup())?;
@@ -445,7 +475,22 @@ pub fn put_in_place(db: &Path, art_dir: &Path) -> Option<Restored> {
 fn swap(db: &Path, art_dir: &Path, zip_path: &Path, plan: Plan) -> anyhow::Result<Restored> {
     let mut zip = zip::ZipArchive::new(File::open(zip_path)?)?;
     let incoming = with_suffix(db, ".restoring");
-    io::copy(&mut zip.by_name(DB_ENTRY)?, &mut private_file(&incoming)?)?;
+    let dir = db
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let room = djinn_platform::system::disk(dir)
+        .map_or(MOST_BYTES, |disk| disk.available.saturating_sub(KEEP_FREE));
+    let mut budget = room.min(MOST_BYTES);
+    let unpacked = copy_within(
+        &mut zip.by_name(DB_ENTRY)?,
+        &mut private_file(&incoming)?,
+        &mut budget,
+    );
+    if let Err(e) = unpacked {
+        let _ = fs::remove_file(&incoming);
+        return Err(e.into());
+    }
     fs::create_dir_all(art_dir)?;
     for i in 0..zip.len() {
         let mut entry = zip.by_index(i)?;
@@ -462,7 +507,13 @@ fn swap(db: &Path, art_dir: &Path, zip_path: &Path, plan: Plan) -> anyhow::Resul
         }
         let target = art_dir.join(&name);
         if !target.exists() {
-            io::copy(&mut entry, &mut File::create(target)?)?;
+            let copied = copy_within(&mut entry, &mut File::create(&target)?, &mut budget);
+            if let Err(e) = copied {
+                // The database waits untouched; the art cache keeps what fit.
+                let _ = fs::remove_file(&target);
+                let _ = fs::remove_file(&incoming);
+                return Err(e.into());
+            }
         }
     }
     let before = with_suffix(db, ".before-restore");
@@ -532,6 +583,18 @@ pub async fn finish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unpacking_stops_at_the_budget() {
+        let mut budget = 10;
+        let mut out = Vec::new();
+        copy_within(&mut &b"12345"[..], &mut out, &mut budget).unwrap();
+        assert_eq!(budget, 5);
+        copy_within(&mut &b"12345"[..], &mut out, &mut budget).unwrap();
+        assert_eq!(budget, 0);
+        assert!(copy_within(&mut &b"1"[..], &mut out, &mut budget).is_err());
+        assert_eq!(out.len(), 11, "stops one byte past, never runs on");
+    }
 
     #[test]
     fn dates_and_versions() {

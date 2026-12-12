@@ -16,8 +16,9 @@ pub const BANDS: usize = 24;
 pub const FINE: usize = 96;
 /// Points of the wave each channel sends, across one measurement.
 pub const WAVE: usize = 128;
-/// Samples per measurement (about 21 ms at 48 kHz).
-const BLOCK: usize = 1024;
+/// Samples per measurement (about 21 ms at 48 kHz); also the points of the
+/// full wave, which MilkDrop presets read.
+pub const BLOCK: usize = 1024;
 /// Samples the finer rows look over, for detail low down.
 const LONG: usize = 4096;
 const LOWEST_HZ: f32 = 40.0;
@@ -42,6 +43,9 @@ pub struct Frame {
     pub fine: [f32; FINE],
     pub left: [f32; WAVE],
     pub right: [f32; WAVE],
+    /// Every sample of the measurement, left then right, as a browser's
+    /// analyser gives them: 0 to 255, 128 silence.
+    pub pcm: [[u8; BLOCK]; 2],
     /// How loud each channel is overall.
     pub loudness: [f32; 2],
 }
@@ -53,6 +57,7 @@ impl Default for Frame {
             fine: [0.0; FINE],
             left: [0.0; WAVE],
             right: [0.0; WAVE],
+            pcm: [[128; BLOCK]; 2],
             loudness: [0.0; 2],
         }
     }
@@ -319,6 +324,15 @@ impl Meter {
             frame.left[i] = l.clamp(-1.0, 1.0);
             frame.right[i] = r.clamp(-1.0, 1.0);
         }
+        let byte = |v: f32| {
+            ((v.clamp(-1.0, 1.0) * 127.5) + 128.0)
+                .floor()
+                .clamp(0.0, 255.0) as u8
+        };
+        for (i, [l, r]) in pairs.iter().take(BLOCK).enumerate() {
+            frame.pcm[0][i] = byte(*l);
+            frame.pcm[1][i] = byte(*r);
+        }
         let mut power = [0.0f32; 2];
         for [l, r] in pairs {
             power[0] += l * l;
@@ -448,6 +462,24 @@ mod tests {
         // The wave and loudness come through on both sides.
         assert!(frame.left.iter().any(|&s| s > 0.05) && frame.right.iter().any(|&s| s < -0.05));
         assert!(frame.loudness[0] > 0.4 && (frame.loudness[0] - frame.loudness[1]).abs() < 0.01);
+    }
+
+    #[test]
+    fn every_sample_comes_through_as_bytes() {
+        let (levels, mut meter) = watched();
+        meter.take(&tone(440.0, 48_000, LONG, 0.5), 1_000_000);
+        let frame = levels.at(1_000_000 + 80_000);
+        for side in frame.pcm {
+            let (low, high) = side
+                .iter()
+                .fold((255u8, 0u8), |(lo, hi), &b| (lo.min(b), hi.max(b)));
+            // Half scale either side of 128, as a browser's analyser gives it.
+            assert!(
+                (60..=68).contains(&low) && (188..=196).contains(&high),
+                "{low} {high}"
+            );
+        }
+        assert_eq!(Frame::default().pcm[0][0], 128);
     }
 
     #[test]

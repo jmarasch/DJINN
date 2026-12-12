@@ -2,7 +2,7 @@
 //! own playlists, personal radio, and sending a song to the party. Only on
 //! the GO port; the guard there has already checked the role.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
@@ -10,14 +10,17 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use djinn_store::{
-    GoPlaylist, GoPlaylistDetail, GoPrefs, LikeKind, Liked, LikedIds, Played, RequestOrigin,
-    Resume, Track, User,
+    Block, BlockKind, GoPlaylist, GoPlaylistDetail, GoPrefs, LikeKind, Liked, LikedIds, Played,
+    RadioWander, RequestOrigin, Resume, Track, User,
 };
+use rand::rngs::StdRng;
+use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{CurrentSession, Device};
 use crate::error::{ApiError, ApiResult};
 use crate::go::GoRequest;
+use crate::jukebox::mix::{draw_spread, Favored, ARTIST_MEMORY};
 use crate::state::AppState;
 
 const MAX_PLAYLIST_NAME: usize = 100;
@@ -39,6 +42,12 @@ pub fn router() -> Router<AppState> {
         .route("/go/likes", get(liked))
         .route("/go/likes/ids", get(liked_ids))
         .route("/go/likes/{kind}/{id}", put(like).delete(unlike))
+        .route(
+            "/go/genre-likes/{name}",
+            put(like_genre).delete(unlike_genre),
+        )
+        .route("/go/blocks", get(blocks))
+        .route("/go/blocks/{kind}/{reference}", put(block).delete(unblock))
         .route("/go/plays", post(played))
         .route("/go/offline/versions", post(offline_versions))
         .route("/go/offline-suggested", get(offline_suggested))
@@ -120,6 +129,116 @@ async fn liked(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<Like
     Ok(Json(state.store.liked(me.user.id).await?))
 }
 
+/// A genre as songs' genres are matched, from how a page names it.
+pub fn genre_key(name: &str) -> ApiResult<String> {
+    let key = djinn_library::vibe::normalize(name);
+    if key.is_empty() || key.chars().count() > MAX_GENRE {
+        return Err(ApiError::bad_request("that isn't a genre"));
+    }
+    Ok(key)
+}
+
+/// Longest genre name a heart or block takes.
+const MAX_GENRE: usize = 100;
+
+async fn like_genre(
+    me: GoUser,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<StatusCode> {
+    let key = genre_key(&name)?;
+    state
+        .store
+        .set_genre_like(me.user.id, &key, name.trim(), true)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unlike_genre(
+    me: GoUser,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> ApiResult<StatusCode> {
+    let key = genre_key(&name)?;
+    state
+        .store
+        .set_genre_like(me.user.id, &key, "", false)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// What you never want GO to pick for you.
+async fn blocks(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<Vec<Block>>> {
+    Ok(Json(state.store.blocks(me.user.id).await?))
+}
+
+/// The reference a block is kept under, and the name to show: an
+/// artist's or album's id (which must exist), or a genre's key.
+async fn block_target(
+    state: &AppState,
+    kind: BlockKind,
+    reference: &str,
+) -> ApiResult<(String, String)> {
+    let id = || reference.parse::<i64>().map_err(|_| ApiError::not_found());
+    match kind {
+        BlockKind::Artist => {
+            let artist = state
+                .store
+                .artist(id()?)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+            Ok((artist.artist.id.to_string(), artist.artist.name))
+        }
+        BlockKind::Album => {
+            let album = state
+                .store
+                .album(id()?)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+            Ok((album.album.id.to_string(), album.album.title))
+        }
+        BlockKind::Genre => Ok((genre_key(reference)?, reference.trim().to_owned())),
+        BlockKind::Track => {
+            let track = state
+                .store
+                .track(id()?)
+                .await?
+                .ok_or_else(ApiError::not_found)?;
+            Ok((track.id.to_string(), track.title))
+        }
+    }
+}
+
+async fn block(
+    me: GoUser,
+    State(state): State<AppState>,
+    Path((kind, reference)): Path<(BlockKind, String)>,
+) -> ApiResult<StatusCode> {
+    let (key, name) = block_target(&state, kind, &reference).await?;
+    state
+        .store
+        .set_block(me.user.id, kind, &key, &name, true)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Unblocking works even for an artist or album since removed.
+async fn unblock(
+    me: GoUser,
+    State(state): State<AppState>,
+    Path((kind, reference)): Path<(BlockKind, String)>,
+) -> ApiResult<StatusCode> {
+    let key = match kind {
+        BlockKind::Genre => genre_key(&reference)?,
+        _ => reference.trim().to_owned(),
+    };
+    state
+        .store
+        .set_block(me.user.id, kind, &key, "", false)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn liked_ids(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<LikedIds>> {
     Ok(Json(state.store.liked_ids(me.user.id).await?))
 }
@@ -167,6 +286,11 @@ async fn offline_versions(
     Json(body): Json<SongIds>,
 ) -> ApiResult<Json<Vec<djinn_store::TrackVersion>>> {
     downloads_allowed(&state, &me).await?;
+    if body.ids.len() > 50_000 {
+        return Err(ApiError::bad_request(
+            "ask about at most 50,000 songs at once",
+        ));
+    }
     Ok(Json(state.store.track_versions(&body.ids).await?))
 }
 
@@ -176,12 +300,24 @@ async fn offline_suggested(
     State(state): State<AppState>,
 ) -> ApiResult<Json<Vec<Track>>> {
     downloads_allowed(&state, &me).await?;
-    Ok(Json(
-        state
-            .store
-            .worth_keeping(me.user.id, OFFLINE_SUGGESTIONS)
-            .await?,
-    ))
+    let mut songs = state
+        .store
+        .worth_keeping(me.user.id, OFFLINE_SUGGESTIONS)
+        .await?;
+    // Never what you blocked.
+    let blocks = crate::taste::Blocks::from_list(&state.store.blocks(me.user.id).await?);
+    if !blocks.is_empty() {
+        let genres = crate::smart::taste_genres(&state);
+        songs.retain(|t| {
+            !blocks.covers(&crate::taste::Place {
+                song: t.id,
+                album: t.album_id,
+                artist: t.artist_id,
+                genres: genres.get(&t.id).map_or(&[], Vec::as_slice),
+            })
+        });
+    }
+    Ok(Json(songs))
 }
 
 async fn downloads_allowed(state: &AppState, me: &GoUser) -> ApiResult<()> {
@@ -252,13 +388,39 @@ async fn prefs(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<GoPr
     Ok(Json(state.store.go_prefs(me.user.id).await?))
 }
 
+/// A change to someone's GO preferences: what's left out stays as it was
+/// (older apps send only `tap`).
+#[derive(Deserialize)]
+struct PrefsChange {
+    tap: Option<djinn_store::TapAction>,
+    radio_wander: Option<RadioWander>,
+}
+
 async fn set_prefs(
     me: GoUser,
     State(state): State<AppState>,
-    Json(body): Json<GoPrefs>,
+    Json(body): Json<PrefsChange>,
 ) -> ApiResult<StatusCode> {
-    state.store.set_go_prefs(me.user.id, &body).await?;
+    let mut prefs = state.store.go_prefs(me.user.id).await?;
+    if let Some(tap) = body.tap {
+        prefs.tap = tap;
+    }
+    if let Some(wander) = body.radio_wander {
+        prefs.radio_wander = wander;
+    }
+    state.store.set_go_prefs(me.user.id, &prefs).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Radio's reach and how many songs come between its own artist's, for
+/// how far someone lets it wander.
+fn wander(wander: RadioWander) -> (djinn_library::radio::Reach, usize) {
+    use djinn_library::radio::Reach;
+    match wander {
+        RadioWander::Close => (Reach::CLOSE, 2),
+        RadioWander::Middle => (Reach::SOME, crate::jukebox::mix::FAVORED_GAP),
+        RadioWander::Far => (Reach::FAR, 11),
+    }
 }
 
 async fn playlists(me: GoUser, State(state): State<AppState>) -> ApiResult<Json<Vec<GoPlaylist>>> {
@@ -430,23 +592,70 @@ async fn radio(
         .store
         .go_play_less_since(me.user.id, now - RADIO_SKIPS_MS)
         .await?;
+    let lined: Vec<i64> = query
+        .exclude
+        .split(',')
+        .filter_map(|t| t.parse().ok())
+        .collect();
     let heard: HashSet<i64> = fresh_played
         .iter()
         .copied()
         .chain(fresh_skipped)
         .chain([id])
-        .chain(query.exclude.split(',').filter_map(|t| t.parse().ok()))
+        .chain(lined.iter().copied())
         .collect();
     let skipped: HashSet<i64> = skipped_list.iter().copied().collect();
-    // Weighted like the party's radio: by sound, leaning on the seed's artist.
-    let mut ids = crate::smart::personal_radio(&state, id, &fresh_played, &skipped_list);
-    if ids.is_empty() {
-        ids = fallback_radio(&state, &seed).await?;
+    // Weighted like the party's radio: by sound, leaning on the seed's artist
+    // as far as you let it wander, then lightly by your taste.
+    let (reach, favored_gap) = wander(state.store.go_prefs(me.user.id).await?.radio_wander);
+    let ranked: Vec<(i64, f32)> =
+        crate::smart::personal_radio(&state, id, &fresh_played, &skipped_list, reach)
+            .into_iter()
+            .filter(|(t, _)| !heard.contains(t))
+            .collect();
+    // Never what you blocked; the rest lightly by your taste.
+    let songs = crate::taste::Library::load(&state).await?;
+    let taste = crate::taste::load(&state, me.user.id, &songs).await?;
+    let share = crate::taste::radio_share(&state.store).await?;
+    let ranked: Vec<(i64, f32)> = ranked
+        .into_iter()
+        .filter(|(t, _)| !taste.blocked(&songs.place(*t)))
+        .map(|(t, w)| (t, w * taste.factor(t, &songs.place(t)).powf(share)))
+        .collect();
+    let mut ids = if ranked.is_empty() {
+        fallback_radio(&state, &seed).await?
     } else {
+        // Drawn with artists spread out, carrying on from what's lined up
+        // and what played lately; the seed's artist keeps coming back.
+        let known: Vec<i64> = ranked
+            .iter()
+            .map(|(t, _)| *t)
+            .chain(lined.iter().copied())
+            .collect();
+        let artists: HashMap<i64, Option<i64>> = state
+            .store
+            .tracks_by_ids(&known)
+            .await?
+            .into_iter()
+            .map(|t| (t.id, t.artist_id))
+            .collect();
+        let artist_of = |t: i64| artists.get(&t).copied().flatten();
+        let recent = latest_artists(&state, me.user.id, &lined, artist_of).await?;
+        let favored = Favored::new(seed.artist_id, favored_gap);
+        draw_spread(
+            &ranked,
+            artist_of,
+            &recent,
+            &favored,
+            RADIO_SONGS,
+            &mut StdRng::seed_from_u64(rand::random::<u64>()),
+        )
+    };
+    if !ids.is_empty() {
         // Skipped songs are out of the draw; better last than a radio that stops.
         ids.extend(skipped_list.iter().copied().filter(|t| !heard.contains(t)));
     }
-    ids.retain(|t| !heard.contains(t));
+    ids.retain(|t| !heard.contains(t) && !taste.blocked(&songs.place(*t)));
     // Stable: keeps the drawn order within "not skipped" and "skipped".
     ids.sort_by_key(|t| skipped.contains(t));
     ids.truncate(RADIO_SONGS);
@@ -478,18 +687,54 @@ async fn wild(
         .filter_map(|t| t.parse().ok())
         .collect();
     let heard: HashSet<i64> = fresh_played.into_iter().chain(fresh_skipped).collect();
-    let library = state.store.library_track_ids().await?;
+    let songs = crate::taste::Library::load(&state).await?;
+    let library: Vec<i64> = songs.songs.iter().map(|&(id, _, _)| id).collect();
     let library = wild_pool(&library, &heard, &lined);
-    let history = state.store.go_song_history(me.user.id).await?;
-    let liked: HashSet<i64> = state
-        .store
-        .liked_ids(me.user.id)
-        .await?
-        .tracks
-        .into_iter()
+    // Weighed by your taste: hearts, plays, skips and "play less" on songs,
+    // albums, artists and genres.
+    let taste = crate::taste::load(&state, me.user.id, &songs).await?;
+    let weighted: Vec<(i64, f32)> = library
+        .iter()
+        .filter(|&&id| !taste.blocked(&songs.place(id)))
+        .map(|&id| (id, taste.factor(id, &songs.place(id))))
         .collect();
-    let ids = wild_draw(&library, &history, &liked, WILD_SONGS, rand::random::<f32>);
+    let artist_of = |id: i64| songs.artist(id);
+    let recent = latest_artists(&state, me.user.id, &lined, artist_of).await?;
+    let ids = draw_spread(
+        &weighted,
+        artist_of,
+        &recent,
+        &Favored::default(),
+        WILD_SONGS,
+        &mut StdRng::seed_from_u64(rand::random::<u64>()),
+    );
     Ok(Json(state.store.tracks_by_ids(&ids).await?))
+}
+
+/// Songs heard lately in GO that count toward spreading artists out.
+const LATEST_PLAYS: i64 = ARTIST_MEMORY as i64;
+
+/// The artists of what's lined up (newest first) and then of what you
+/// played lately, so each refill carries on spreading artists out.
+async fn latest_artists(
+    state: &AppState,
+    user_id: i64,
+    lined: &[i64],
+    artist_of: impl Fn(i64) -> Option<i64>,
+) -> anyhow::Result<Vec<Option<i64>>> {
+    let played = state.store.recently_played(user_id, LATEST_PLAYS).await?;
+    let lined_set: HashSet<i64> = lined.iter().copied().collect();
+    Ok(lined
+        .iter()
+        .rev()
+        .map(|&id| artist_of(id))
+        .chain(
+            played
+                .iter()
+                .filter(|t| !lined_set.contains(&t.id))
+                .map(|t| t.artist_id),
+        )
+        .collect())
 }
 
 /// What wild play may draw from: the library less what you heard lately and
@@ -511,40 +756,6 @@ fn wild_pool(library: &[i64], heard: &HashSet<i64>, lined: &[i64]) -> Vec<i64> {
         .copied()
         .filter(|id| !recent.contains(id))
         .collect()
-}
-
-/// How much a song weighs in your wild play: a liked song twice as much,
-/// played through more (up to 4x after ten), marked "play less" less (down
-/// to 0.1x). Songs you never played weigh 1.
-fn wild_weight(finished: i64, play_less: i64, liked: bool) -> f32 {
-    let played = 1.0 + 0.3 * finished.clamp(0, 10) as f32;
-    let kept = (finished.max(0) as f32 + 1.0)
-        / (finished.max(0) as f32 + 1.0 + 3.0 * play_less.max(0) as f32);
-    let liked = if liked { 2.0 } else { 1.0 };
-    (played * kept * liked).clamp(0.1, 8.0)
-}
-
-/// `count` of `library` in a weighted random order.
-fn wild_draw(
-    library: &[i64],
-    history: &[(i64, i64, i64)],
-    liked: &HashSet<i64>,
-    count: usize,
-    mut random: impl FnMut() -> f32,
-) -> Vec<i64> {
-    let heard: std::collections::HashMap<i64, (i64, i64)> =
-        history.iter().map(|&(id, f, l)| (id, (f, l))).collect();
-    let mut keyed: Vec<(f32, i64)> = library
-        .iter()
-        .map(|&id| {
-            let (finished, less) = heard.get(&id).copied().unwrap_or((0, 0));
-            let weight = wild_weight(finished, less, liked.contains(&id));
-            let roll = random().clamp(1e-6, 1.0);
-            (-roll.ln() / weight, id)
-        })
-        .collect();
-    keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-    keyed.into_iter().take(count).map(|(_, id)| id).collect()
 }
 
 /// Same artist, then same genre, shuffled: radio without sound analysis.
@@ -618,40 +829,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wild_weights_follow_what_you_did() {
-        assert_eq!(wild_weight(0, 0, false), 1.0);
-        assert!(wild_weight(0, 0, true) > wild_weight(0, 0, false));
-        assert!(wild_weight(5, 0, false) > wild_weight(1, 0, false));
-        assert!(wild_weight(0, 1, false) < 0.5);
-        assert!(wild_weight(0, 3, true) >= 0.1);
-        assert!(wild_weight(50, 0, true) <= 8.0);
-    }
-
-    #[test]
-    fn wild_draw_takes_each_song_once_and_favors_liked_ones() {
-        let library: Vec<i64> = (1..=100).collect();
-        let liked: HashSet<i64> = [1].into();
-        let history = [(2, 0, 5)];
-        let mut seed = 7_u32;
-        let mut random = move || {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (seed >> 8) as f32 / (1 << 24) as f32
-        };
-        let (mut liked_first, mut less_first) = (0, 0);
-        for _ in 0..400 {
-            let drawn = wild_draw(&library, &history, &liked, 30, &mut random);
-            assert_eq!(drawn.len(), 30);
-            let unique: HashSet<i64> = drawn.iter().copied().collect();
-            assert_eq!(unique.len(), 30);
-            liked_first += usize::from(drawn.contains(&1));
-            less_first += usize::from(drawn.contains(&2));
-        }
-        // Out of 100 even songs each lands in 30 about 30% of the time.
-        assert!(liked_first > 160, "liked {liked_first}");
-        assert!(less_first < 60, "play less {less_first}");
-    }
-
-    #[test]
     fn wild_play_starts_over_when_everything_played() {
         let library = [1, 2, 3, 4];
         let heard: HashSet<i64> = [1].into();
@@ -659,11 +836,5 @@ mod tests {
         // All lined up or heard: the older half of the queue comes back.
         assert_eq!(wild_pool(&library, &heard, &[2, 3, 4, 1]), vec![2, 3]);
         assert_eq!(wild_pool(&library, &HashSet::new(), &[]), vec![1, 2, 3, 4]);
-    }
-
-    #[test]
-    fn wild_draw_with_a_small_library_gives_what_there_is() {
-        let drawn = wild_draw(&[4, 5], &[], &HashSet::new(), 30, || 0.5);
-        assert_eq!(drawn.len(), 2);
     }
 }

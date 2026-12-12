@@ -92,7 +92,7 @@
         min_match: minMatch ?? work.min_match,
         skip_genres: skipGenres ?? work.skip_genres,
       })
-      if (work.on && listener?.installed && listener.auto_start && !listener.running) await api.startAiListener()
+      if (work.on && listener?.installed && listener.auto_start && !listener.running && !listener.resting) await api.startAiListener()
     } catch (e) {
       toast(e instanceof Error ? e.message : t('common.save_failed_short'), true)
     }
@@ -122,6 +122,7 @@
         auto_start: listener.auto_start,
         listen_on: listener.listen_on,
         strippers: listener.strippers,
+        rest: listener.rest,
       })
     } catch (e) {
       toast(e instanceof Error ? e.message : t('common.save_failed_short'), true)
@@ -195,7 +196,7 @@
         {listener.installed ? t('aw.reinstall') : t('aw.install')}
       </button>
       {#if listener.installed}
-        {#if listener.running}
+        {#if listener.running || listener.resting}
           <button onclick={() => act(api.stopAiListener, t('aw.stopped'))}>{t('common.stop')}</button>
         {:else}
           <button class="primary" onclick={() => act(api.startAiListener, t('aw.started'))}>{t('aw.start')}</button>
@@ -208,7 +209,9 @@
             ? listener.stripping
               ? t('aw.running_both')
               : t('aw.running')
-            : listener.installed
+            : listener.resting
+              ? t('aw.resting')
+              : listener.installed
               ? t('aw.idle')
               : t('aw.not_installed')}</span
       >
@@ -232,6 +235,9 @@
           {#if listener.running}
             <span class="light yellow" role="img" aria-label={t('aw.light_yellow')} title={t('aw.light_yellow')}></span>
             <span class="small">{t('aw.main_waiting')}</span>
+          {:else if listener.resting}
+            <span class="light yellow" role="img" aria-label={t('aw.light_yellow')} title={t('aw.light_yellow')}></span>
+            <span class="small">{t('aw.main_resting')}</span>
           {:else}
             <span class="light grey" role="img" aria-label={t('aw.light_grey')} title={t('aw.light_grey')}></span>
             <span class="small">{t('aw.main_not_running')}</span>
@@ -361,6 +367,11 @@
       <input type="checkbox" bind:checked={listener.auto_start} onchange={saveListener} />
       {t('aw.auto_start')}
     </label>
+    <label class="switch">
+      <input type="checkbox" bind:checked={listener.rest} onchange={saveListener} />
+      {t('aw.rest')}
+    </label>
+    <p class="small muted sub">{t('aw.rest_note')}</p>
     {#if work}
       <label class="switch">
         <input

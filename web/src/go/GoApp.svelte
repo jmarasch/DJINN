@@ -20,13 +20,15 @@
   import Login from '../screens/Login.svelte'
   import Signup from '../screens/Signup.svelte'
   import AddToPlaylist from './AddToPlaylist.svelte'
-  import { loadLikes, loadPrefs, player, prefs, setSaveData, setTap, stop } from './player.svelte'
+  import { loadLikes, loadPrefs, player, prefs, setRadioWander, setSaveData, setTap, stop } from './player.svelte'
   import GetApp from './GetApp.svelte'
   import OpenOnPhone from './OpenOnPhone.svelte'
   import PhoneApps from './PhoneApps.svelte'
   import PlayerBar from './PlayerBar.svelte'
   import NowPlaying from './views/NowPlaying.svelte'
   import SongMenu from './SongMenu.svelte'
+  import BlockConfirm from './BlockConfirm.svelte'
+  import NeverPlayed from './NeverPlayed.svelte'
   import Album from './views/Album.svelte'
   import Genre from './views/Genre.svelte'
   import Artist from './views/Artist.svelte'
@@ -272,7 +274,17 @@
         <p class="small muted">
           {t('goa.tap_note')}
         </p>
+        <label class="wander">
+          {t('goa.radio_wander')}
+          <select value={prefs.radio_wander} onchange={(e) => setRadioWander(e.currentTarget.value as typeof prefs.radio_wander)}>
+            <option value="close">{t('goa.wander_close')}</option>
+            <option value="some">{t('goa.wander_some')}</option>
+            <option value="far">{t('goa.wander_far')}</option>
+          </select>
+        </label>
+        <p class="small muted">{t('goa.wander_note')}</p>
       </section>
+      <NeverPlayed />
       {#if player.canConvert}
         <section class="card">
           <h2>{t('goa.this_device')}</h2>
@@ -294,6 +306,7 @@
   </main>
   <PlayerBar />
   <SongMenu />
+  <BlockConfirm />
   <AddToPlaylist />
 {/if}
 
@@ -574,6 +587,12 @@
     width: 100%;
     margin: 8px 0 24px;
   }
+  .wander {
+    display: grid;
+    gap: 4px;
+    margin-top: 12px;
+  }
+
   .indent {
     margin-left: 22px;
   }

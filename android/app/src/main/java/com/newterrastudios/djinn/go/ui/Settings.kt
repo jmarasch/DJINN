@@ -43,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
-import com.newterrastudios.djinn.go.data.GoPrefs
 import com.newterrastudios.djinn.go.data.KIND_DOWNLOAD
 import com.newterrastudios.djinn.go.data.KIND_SMART
 import com.newterrastudios.djinn.go.data.OfflineSong
@@ -182,6 +181,8 @@ fun SettingsScreen(nav: Nav) {
             Note(t("settings.app_version", "version" to BuildConfig.VERSION_NAME))
         }
         item { TapSettings(nav) }
+        item { WanderSettings(nav) }
+        item { NeverPlayedSettings(nav) }
         item { TalkOverSettings(nav) }
         item { VisualsSettings(nav) }
         item { EqualizerSettings(nav) }
@@ -401,7 +402,7 @@ private fun TapSettings(nav: Nav) {
             nav.tapAction = value
             nav.scope.launch {
                 try {
-                    nav.api.setPrefs(GoPrefs(value))
+                    nav.api.setTap(value)
                 } catch (_: IOException) {
                     nav.tapAction = before
                     nav.message = t("settings.not_changed")
@@ -419,6 +420,41 @@ private fun TapSettings(nav: Nav) {
             Text(t("settings.tap_$value"))
         }
     }
+}
+
+/** How far radio may wander, as the server names it. */
+private val WANDER_CHOICES = listOf("close", "some", "far")
+
+/** How far radio strays from where it started. Kept on the account. */
+@UnstableApi
+@Composable
+private fun WanderSettings(nav: Nav) {
+    Heading(t("goa.radio_wander"))
+    WANDER_CHOICES.forEach { value ->
+        fun choose() {
+            val before = nav.radioWander
+            nav.radioWander = value
+            nav.scope.launch {
+                try {
+                    nav.api.setRadioWander(value)
+                } catch (_: IOException) {
+                    nav.radioWander = before
+                    nav.message = t("settings.not_changed")
+                }
+            }
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = ::choose)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = nav.radioWander == value, onClick = ::choose)
+            Text(t("goa.wander_$value"))
+        }
+    }
+    Note(t("goa.wander_note"))
 }
 
 /** For a call being screened, directions, or a voice assistant. Answered calls always pause. */

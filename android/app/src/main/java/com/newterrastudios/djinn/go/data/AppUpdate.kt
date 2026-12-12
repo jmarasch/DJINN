@@ -53,7 +53,8 @@ class AppUpdater(private val context: Context, private val api: GoApi, private v
         val server = account.server ?: throw IOException("No server chosen")
         val folder = File(context.cacheDir, "updates").apply { mkdirs() }
         folder.listFiles()?.forEach { it.delete() }
-        val file = File(folder, "djinn-go-${release.version}.apk")
+        // A fixed name: the version comes from the server.
+        val file = File(folder, "djinn-go-update.apk")
         val request = Request.Builder().url(server + APK_PATH).build()
         api.http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw ApiException(response.code, "The server answered ${response.code}")

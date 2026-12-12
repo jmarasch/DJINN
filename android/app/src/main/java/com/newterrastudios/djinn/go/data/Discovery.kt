@@ -196,7 +196,7 @@ class ServerSeeker(private val context: Context, private val account: Account) {
             finder.stop()
             val found = heard?.let { announcedAs(it, id) } ?: return@launch
             Log.i(TAG, "${current.name ?: id} is at ${found.address} now")
-            account.moved(id, found.address)
+            account.followIfSame(id, found.address)
         }
     }
 }

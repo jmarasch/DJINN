@@ -174,7 +174,9 @@ fun SongRow(track: Track, nav: Nav, note: String? = null, onClick: () -> Unit) {
                 )
             }
             val liked = track.id in nav.liked
-            IconButton(onClick = { nav.scope.launch { nav.setLiked(track.id, !liked) } }) {
+            if (nav.isBlocked("track", track.id.toString())) {
+                UnblockHeart("track", track.id.toString(), track.title, nav)
+            } else IconButton(onClick = { nav.scope.launch { nav.setLiked(track.id, !liked) } }) {
                 Icon(
                     if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     contentDescription = if (liked) t("go.unlike_named", "name" to track.title) else t("go.like_named", "name" to track.title),

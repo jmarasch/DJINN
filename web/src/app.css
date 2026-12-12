@@ -458,3 +458,13 @@ label {
 :root[data-theme='light'] .card h2 {
   text-shadow: none;
 }
+
+/* Admin's Basic level (lib/adminLevel.svelte.ts): parts marked
+   data-advanced are hidden. A wrapper marked `adv` adds no box of its own. */
+.adv {
+  display: contents;
+}
+
+.admin.basic [data-advanced] {
+  display: none !important;
+}

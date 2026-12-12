@@ -40,6 +40,7 @@
   import Tv from './screens/Tv.svelte'
   import LyricsPage from './screens/Lyrics.svelte'
   import NodeScreen from './screens/NodeScreen.svelte'
+  import NodeDev from './screens/NodeDev.svelte'
   import SetupLibrary from './screens/SetupLibrary.svelte'
 
   /** So what sticks to the top of a page can stick just below this. */
@@ -55,6 +56,7 @@
   const onTvPage = location.pathname === '/tv'
   const onLyricsPage = location.pathname === '/lyrics'
   const onNodePage = location.pathname === '/node'
+  const onNodeDevPage = location.pathname === '/node/dev'
   const onVisualizerPage = location.pathname === '/visualizer'
   /** Pages that draw their own backdrop (the TV, lyrics, node and visualizer pages) skip the house background. */
   const ownBackdrop = onTvPage || onLyricsPage || onNodePage || onVisualizerPage
@@ -134,6 +136,8 @@
   <LyricsPage />
 {:else if onNodePage}
   <NodeScreen />
+{:else if onNodeDevPage}
+  <NodeDev />
 {:else if onVisualizerPage}
   <Visualizer />
 {:else if onJoinPage}

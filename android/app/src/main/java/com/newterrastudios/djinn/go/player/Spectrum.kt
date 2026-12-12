@@ -43,6 +43,9 @@ class SoundFrame {
     var mid = 0f
     var treble = 0f
     var beat = false
+    /** The window's samples as MilkDrop reads them: 1024 left then 1024
+     * right, 0 to 255 (128 is silence). */
+    val pcm = ByteArray(FFT_SIZE * 2)
 }
 
 /**
@@ -171,6 +174,10 @@ class SpectrumAnalyzer {
             frame.left[i] = leftSamples[i * step]
             frame.right[i] = rightSamples[i * step]
         }
+        for (i in 0 until FFT_SIZE) {
+            frame.pcm[i] = toByte(leftSamples[i])
+            frame.pcm[FFT_SIZE + i] = toByte(rightSamples[i])
+        }
         frame.loudLeft = loudness(leftSamples)
         frame.loudRight = loudness(rightSamples)
 
@@ -181,6 +188,8 @@ class SpectrumAnalyzer {
         frame.atUs = now
         written += 1
     }
+
+    private fun toByte(sample: Float): Byte = ((sample.coerceIn(-1f, 1f) + 1f) * 127.5f).toInt().coerceIn(0, 255).toByte()
 
     /** How loud a window is, as a VU meter reads it: -40 dB to full scale as 0 to 1. */
     private fun loudness(side: FloatArray): Float {
@@ -281,6 +290,11 @@ class SoundReader(private val analyzer: SpectrumAnalyzer) {
     var beat = 0f
         private set
 
+    /** The moment heard now, as measured (null for silence): what MilkDrop
+     * is handed. */
+    var frame: SoundFrame? = null
+        private set
+
     private var clockUs = Long.MIN_VALUE
     private var lastNanos = 0L
     private var lastFrameAt = -1L
@@ -310,6 +324,7 @@ class SoundReader(private val analyzer: SpectrumAnalyzer) {
             clockUs += elapsedUs + ((target - clockUs) * LEAN).toLong()
         }
         val frame = if (silent) null else analyzer.at(clockUs)
+        this.frame = frame
         val fall = FALL_PER_SECOND * elapsedUs / 1_000_000f
         val rise = if (calm <= 0f) 1f else 1f - exp(-(elapsedUs / 1_000_000f) / (calm * CALMEST_SECONDS))
         fun follow(now: Float, level: Float) =

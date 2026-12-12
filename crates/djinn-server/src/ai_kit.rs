@@ -42,14 +42,13 @@ fn kits<T>(f: impl FnOnce(&mut HashMap<String, Kit>) -> T) -> T {
     f(guard.get_or_insert_with(HashMap::new))
 }
 
-/// "3.11" style: digits, a dot, digits.
+/// A Python the listener's packages are built for: 3.9 to 3.14 ("3.11").
 fn valid_python(version: &str) -> bool {
-    let mut parts = version.split('.');
-    let ok = |p: Option<&str>| {
-        p.is_some_and(|p| !p.is_empty() && p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit()))
-    };
-    ok(parts.next()) && ok(parts.next()) && parts.next().is_none()
+    matches!(version, "3.9" | "3.10" | "3.11" | "3.12" | "3.13" | "3.14")
 }
+
+/// Kits put together at once: each is a pip run downloading gigabytes.
+static BUILDING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 /// The platforms pip may pick wheels for on a node of this kind: Linux on
 /// either processor, or 64-bit Windows. Main builds any of them, whatever
@@ -107,6 +106,9 @@ pub fn kit(state: &AppState, os: &str, python: &str, arch: &str, model: &str) ->
         model.to_owned(),
     );
     tokio::spawn(async move {
+        let Ok(_turn) = BUILDING.acquire().await else {
+            return;
+        };
         let done = match build(&d, &os, &python, &arch, &model).await {
             Ok(files) => Kit::Ready { files },
             Err(error) => {

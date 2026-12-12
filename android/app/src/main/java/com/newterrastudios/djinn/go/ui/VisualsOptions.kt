@@ -65,7 +65,7 @@ private val MODES = listOf(
 @Composable
 fun VisualLookSettings(nav: Nav) {
     var look by remember { mutableStateOf(Spectrum.look) }
-    var style by remember { mutableStateOf(nav.currentStyle()) }
+    var style by remember { mutableStateOf(nav.currentChoice()) }
     fun change(next: VisualLook) {
         look = next
         Spectrum.look = next
@@ -74,8 +74,12 @@ fun VisualLookSettings(nav: Nav) {
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Visual(
             style,
+            nav.milk,
             onTap = {},
-            onTooSlow = nav::styleTooSlow,
+            onTooSlow = { slow ->
+                nav.choiceTooSlow(slow)
+                if (slow == style) style = nav.currentChoice()
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(140.dp)
@@ -92,12 +96,12 @@ fun VisualLookSettings(nav: Nav) {
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            nav.visualStyles.forEach { each ->
+            nav.visualChoices.forEach { each ->
                 FilterChip(
                     selected = each == style,
                     onClick = {
                         style = each
-                        nav.prefs.visuals = each.ordinal
+                        nav.choose(each)
                     },
                     label = { Text(each.label) },
                 )

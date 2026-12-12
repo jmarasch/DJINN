@@ -398,13 +398,52 @@ impl Jukebox {
                 *weights.entry(id).or_insert(1.0) *= fit;
             }
         }
-        Ok(mix::weighted_draw(pool, &recent, &weights, &mut self.rng))
+        // Artists spread out: none twice within a few songs, and one heard
+        // a lot lately comes up less (an artist radio's own artist only
+        // keeps the gap).
+        let links = self.links();
+        let artist_of = |id: i64| links.artists.get(&id).and_then(|a| a.first().copied());
+        let (latest, _) = self.latest(ahead).await?;
+        let favored = match self.radio.as_ref().map(|r| &r.seed) {
+            Some(RadioSeed::Artist { id })
+                if self.active.as_ref().is_some_and(|p| p.id == RADIO) =>
+            {
+                mix::Favored::new([*id], mix::FAVORED_GAP)
+            }
+            _ => mix::Favored::default(),
+        };
+        let spread = mix::ArtistSpread::new(latest.iter().map(|&id| artist_of(id)), favored);
+        let spread_pool: Vec<(i64, f32)> = pool
+            .iter()
+            .map(|&(id, w)| (id, w * spread.factor(artist_of(id))))
+            .collect();
+        let pool = if spread_pool
+            .iter()
+            .any(|(id, w)| *w > 0.0 && !recent.contains(id))
+        {
+            spread_pool
+        } else {
+            pool.to_vec()
+        };
+        Ok(mix::weighted_draw(&pool, &recent, &weights, &mut self.rng))
     }
 
     /// Songs played recently, newest first, and how many of them count:
     /// those lined up (`ahead`) and on their way, on top of the configured
     /// window of history.
     async fn recent(&self, ahead: &[i64]) -> anyhow::Result<(Vec<i64>, usize)> {
+        let (recent, counted) = self.latest(ahead).await?;
+        match &self.copies {
+            Some(copies) if settings::flag(&self.store, AVOID_COPIES, true).await? => {
+                Ok(with_copies(&recent, counted, copies.as_ref()))
+            }
+            _ => Ok((recent, counted)),
+        }
+    }
+
+    /// The songs lined up and played lately, newest first (without their
+    /// copies), and how many of them count.
+    async fn latest(&self, ahead: &[i64]) -> anyhow::Result<(Vec<i64>, usize)> {
         let window = super::room_number(
             &self.store,
             self.room,
@@ -425,12 +464,7 @@ impl Jukebox {
         let upcoming = recent.len();
         recent.extend(self.store.recent_track_ids(self.room, window).await?);
         let counted = usize::try_from(window).unwrap_or(0) + upcoming;
-        match &self.copies {
-            Some(copies) if settings::flag(&self.store, AVOID_COPIES, true).await? => {
-                Ok(with_copies(&recent, counted, copies.as_ref()))
-            }
-            _ => Ok((recent, counted)),
-        }
+        Ok((recent, counted))
     }
 }
 

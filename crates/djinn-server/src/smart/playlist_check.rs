@@ -112,15 +112,33 @@ async fn radio(state: &AppState, label: &str, seed: &RadioSeed, count: usize) ->
         .map(|(id, w)| (*id, format!("{w:.3}")))
         .collect();
     out.push_str(&rows(state, &best).await);
-    // A fixed draw, so reruns compare; the jukebox's real draw also weighs
-    // what the party liked and holds back what played lately.
-    let mut seed = 0x2545_f491_4f6c_dd1du64;
-    let order = super::draw_in_order(ranked, move || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        (seed >> 40) as f32 / (1u64 << 24) as f32
-    });
+    // A fixed draw, so reruns compare, spreading artists out like the real
+    // one; the jukebox's also weighs what the party liked and holds back
+    // what played lately.
+    use rand::SeedableRng;
+    let ids: Vec<i64> = ranked.iter().map(|(id, _)| *id).collect();
+    let artists: std::collections::HashMap<i64, Option<i64>> = state
+        .store
+        .tracks_by_ids(&ids)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|t| (t.id, t.artist_id))
+        .collect();
+    let favored = match seed {
+        RadioSeed::Artist { id } => {
+            crate::jukebox::mix::Favored::new([*id], crate::jukebox::mix::FAVORED_GAP)
+        }
+        _ => crate::jukebox::mix::Favored::default(),
+    };
+    let order = crate::jukebox::mix::draw_spread(
+        &ranked,
+        |id| artists.get(&id).copied().flatten(),
+        &[],
+        &favored,
+        count,
+        &mut rand::rngs::StdRng::seed_from_u64(0x2545_f491_4f6c_dd1d),
+    );
     let played: Vec<(i64, String)> = order
         .into_iter()
         .take(count)

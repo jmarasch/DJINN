@@ -72,6 +72,11 @@ pub const DEFAULTS: &[(&str, Default)] = &[
         Default::Number(crate::ai_listener::STRIPPERS_DEFAULT),
     ),
     (crate::genre_groups::GENRE_CONTAINERS, Default::Flag(false)),
+    (crate::ai_listener::REST, Default::Flag(true)),
+    (
+        crate::reader::REST_MINUTES,
+        Default::Number(crate::reader::REST_MINUTES_DEFAULT),
+    ),
     (
         crate::ai_work::MIN_MATCH,
         Default::Number(crate::ai_work::MIN_MATCH_DEFAULT),
@@ -93,6 +98,27 @@ pub const DEFAULTS: &[(&str, Default)] = &[
     (crate::jukebox::SMART_PLAY, Default::Flag(true)),
     (crate::jukebox::SMART_PLAYLISTS, Default::Flag(false)),
     (crate::jukebox::SMART_STRENGTH, Default::Number(100)),
+    (
+        crate::taste::STRENGTH,
+        Default::Number(crate::taste::STRENGTH_DEFAULT),
+    ),
+    (crate::taste::SKIPS, Default::Flag(true)),
+    (
+        crate::taste::FADE_DAYS,
+        Default::Number(crate::taste::FADE_DAYS_DEFAULT),
+    ),
+    (
+        crate::taste::MOST,
+        Default::Number(crate::taste::MOST_DEFAULT),
+    ),
+    (
+        crate::taste::LEAST,
+        Default::Number(crate::taste::LEAST_DEFAULT),
+    ),
+    (
+        crate::taste::RADIO,
+        Default::Number(crate::taste::RADIO_DEFAULT),
+    ),
     (crate::jukebox::MOOD_DIAL, Default::Flag(true)),
     (
         crate::jukebox::MOOD_STRENGTH,
@@ -140,6 +166,10 @@ pub const DEFAULTS: &[(&str, Default)] = &[
     (crate::convert::CONVERT_CACHE_MB, Default::Number(2048)),
     (crate::submissions::UPLOAD_MAX_MB, Default::Number(15)),
     (crate::wishes_api::SEARCH_HISTORY, Default::Flag(true)),
+    (
+        crate::wishes_api::SEARCH_WAIT,
+        Default::Number(crate::wishes_api::SEARCH_WAIT_DEFAULT),
+    ),
     (crate::wishes_api::WISHLIST_EVERYONE, Default::Flag(false)),
     ("update_check", Default::Flag(true)),
     ("update_auto", Default::Flag(false)),

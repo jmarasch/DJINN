@@ -3,13 +3,14 @@
   import Icon from './Icon.svelte'
   import { toast } from './state.svelte'
   import { locale, t } from './i18n.svelte'
-  import type { Learned, PartyStyle, SmartPlaySettings } from './types'
+  import type { GoTaste, Learned, PartyStyle, SmartPlaySettings } from './types'
 
   // Which cards: the smart play settings, or the party styles.
   let { part = 'play' }: { part?: 'play' | 'styles' } = $props()
 
   let settings = $state<SmartPlaySettings | null>(null)
   let mood = $state<{ on: boolean; strength: number } | null>(null)
+  let taste = $state<GoTaste | null>(null)
   let styles = $state<PartyStyle[]>([])
   let active = $state<number | null>(null)
   let newName = $state('')
@@ -27,6 +28,20 @@
     styles = data.styles
     active = data.active
     mood = data.mood
+    if (part === 'play') taste = await api.goTaste()
+  }
+
+  let tasteTimer: ReturnType<typeof setTimeout>
+  function saveTaste() {
+    clearTimeout(tasteTimer)
+    tasteTimer = setTimeout(async () => {
+      if (!taste) return
+      try {
+        await api.saveGoTaste(taste)
+      } catch (e) {
+        toast(e instanceof Error ? e.message : t('common.save_failed_short'), true)
+      }
+    }, 200)
   }
 
   let moodTimer: ReturnType<typeof setTimeout>
@@ -122,7 +137,7 @@
 
 {#if settings}
   {#if part === 'play'}
-  <section class="card">
+  <section class="card" data-advanced>
     <h2>{t('sp.title')}</h2>
     <p class="small muted">
       {t('sp.intro')}
@@ -161,11 +176,62 @@
         <input type="checkbox" bind:checked={mood.on} onchange={saveMood} />
         {t('sp.mood_on')}
       </label>
-      <label class="slider">
+      <label class="slider" data-advanced>
         <span class="row-label">
           {t('sp.mood_strength')} <span class="muted">{strengthLabel(mood.strength)} ({mood.strength}%)</span>
         </span>
         <input type="range" min="0" max="100" step="5" bind:value={mood.strength} oninput={saveMood} disabled={!mood.on} />
+      </label>
+    </section>
+  {/if}
+
+  {#if taste}
+    <section class="card">
+      <h2>{t('sp.taste')}</h2>
+      <p class="small muted">{t('sp.taste_note')}</p>
+      <label class="slider">
+        <span class="row-label">
+          {t('sp.taste_strength')} <span class="muted">{taste.strength === 0 ? t('out.off') : `${taste.strength}%`}</span>
+        </span>
+        <input type="range" min="0" max="200" step="10" bind:value={taste.strength} oninput={saveTaste} />
+      </label>
+      <label class="switch">
+        <input type="checkbox" bind:checked={taste.skips} onchange={saveTaste} disabled={taste.strength === 0} />
+        {t('sp.taste_skips')}
+      </label>
+      <label class="slider" data-advanced>
+        <span class="row-label">
+          {t('sp.taste_radio')} <span class="muted">{taste.radio === 0 ? t('out.off') : `${taste.radio}%`}</span>
+        </span>
+        <input type="range" min="0" max="100" step="5" bind:value={taste.radio} oninput={saveTaste} disabled={taste.strength === 0} />
+      </label>
+      <label class="pick" data-advanced>
+        {t('sp.taste_fade')}
+        <select bind:value={taste.fade_days} onchange={saveTaste} disabled={taste.strength === 0}>
+          {#each [90, 180, 365] as days (days)}
+            <option value={days}>{t('sp.taste_fade_months', { n: Math.round(days / 30.4) })}</option>
+          {/each}
+          {#if ![0, 90, 180, 365].includes(taste.fade_days)}
+            <option value={taste.fade_days}>{t('sp.taste_fade_days', { n: taste.fade_days })}</option>
+          {/if}
+          <option value={0}>{t('sp.taste_fade_never')}</option>
+        </select>
+      </label>
+      <label class="pick" data-advanced>
+        {t('sp.taste_most')}
+        <select bind:value={taste.most} onchange={saveTaste} disabled={taste.strength === 0}>
+          {#each [...new Set([4, 8, 16, taste.most])].sort((a, b) => a - b) as n (n)}
+            <option value={n}>{t('sp.taste_times', { n })}</option>
+          {/each}
+        </select>
+      </label>
+      <label class="pick" data-advanced>
+        {t('sp.taste_least')}
+        <select bind:value={taste.least} onchange={saveTaste} disabled={taste.strength === 0}>
+          {#each [...new Set([10, 20, 50, taste.least])].sort((a, b) => a - b) as n (n)}
+            <option value={n}>{t('sp.taste_one_in', { n })}</option>
+          {/each}
+        </select>
       </label>
     </section>
   {/if}
@@ -259,6 +325,12 @@
     display: flex;
     flex-direction: row;
     justify-content: space-between;
+    font-size: 0.875rem;
+  }
+
+  .pick {
+    display: grid;
+    gap: 4px;
     font-size: 0.875rem;
   }
 

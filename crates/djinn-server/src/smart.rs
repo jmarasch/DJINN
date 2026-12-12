@@ -59,6 +59,9 @@ pub struct Catalog {
     heard: HashMap<i64, Vec<f32>>,
     /// Each song's artists and genres, for learning from parties.
     links: std::sync::Arc<SongLinks>,
+    /// Each song's own tag's and album's genres, with tags that run several
+    /// together ("Death Metal / R&B") taken apart, for GO's taste and blocks.
+    taste_genres: std::sync::Arc<HashMap<i64, Vec<String>>>,
 }
 
 /// Genres the AI hears in a song with none of its own: the best two, if
@@ -191,6 +194,7 @@ impl crate::jukebox::Mixer for SmartMixer {
         let session = Session {
             played: played.to_vec(),
             skipped: skipped.to_vec(),
+            ..Session::default()
         };
         rank(
             &catalog.radio_library(&index),
@@ -227,38 +231,41 @@ fn song_seeds(catalog: &Catalog, id: i64) -> djinn_library::radio::Seeds {
     }
 }
 
-/// Personal radio's songs from one song, in the order to play them: a weighted
-/// draw, so it's different each time. Empty without sound analysis. `played`
-/// pulls it along, and `skipped` keeps those and songs like them away.
-pub fn personal_radio(state: &AppState, id: i64, played: &[i64], skipped: &[i64]) -> Vec<i64> {
+/// Personal radio's songs from one song with their weights, best first, for
+/// a weighted draw. Empty without sound analysis. `played` pulls it along,
+/// and `skipped` keeps those and songs like them away.
+pub fn personal_radio(
+    state: &AppState,
+    id: i64,
+    played: &[i64],
+    skipped: &[i64],
+    reach: djinn_library::radio::Reach,
+) -> Vec<(i64, f32)> {
     let (Ok(catalog), Ok(index)) = (state.catalog.read(), state.sound.read()) else {
         return Vec::new();
     };
     let session = djinn_library::radio::Session {
         played: played.to_vec(),
         skipped: skipped.to_vec(),
+        reach,
     };
-    let ranked = djinn_library::radio::rank(
+    djinn_library::radio::rank(
         &catalog.radio_library(&index),
         &song_seeds(&catalog, id),
         &session,
         RADIO_SONGS,
-    );
-    draw_in_order(ranked, rand::random::<f32>)
+    )
 }
 
-/// Puts songs in a random order where heavier ones tend to come first: each
-/// gets a key from its weight and a random number, and the smallest goes first.
-fn draw_in_order(ranked: Vec<(i64, f32)>, mut random: impl FnMut() -> f32) -> Vec<i64> {
-    let mut keyed: Vec<(f32, i64)> = ranked
-        .into_iter()
-        .map(|(id, weight)| {
-            let roll = random().clamp(1e-6, 1.0);
-            (-roll.ln() / weight.max(1e-6), id)
-        })
-        .collect();
-    keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-    keyed.into_iter().map(|(_, id)| id).collect()
+/// Each song's genres for someone's taste and blocks: its own genre tag's
+/// and its album's (normalized, run-together tags taken apart), never what
+/// the AI heard, so liking or blocking a genre goes by what the music says.
+pub fn taste_genres(state: &AppState) -> std::sync::Arc<HashMap<i64, Vec<String>>> {
+    state
+        .catalog
+        .read()
+        .map(|catalog| std::sync::Arc::clone(&catalog.taste_genres))
+        .unwrap_or_default()
 }
 
 /// Songs radio considers at a time.
@@ -705,6 +712,25 @@ pub async fn refresh(state: &AppState) {
             .collect();
         let lead = leads(&led);
         let eras = eras(&facts, &lead);
+        let parts = |genres: &str| -> Vec<String> {
+            genres
+                .split([',', ';', '|', '/', '\\'])
+                .map(vibe::normalize)
+                .filter(|g| !g.is_empty())
+                .collect()
+        };
+        let taste_genres: HashMap<i64, Vec<String>> = facts
+            .iter()
+            .filter_map(|f| {
+                let mut genres = parts(&f.own_genres);
+                for genre in parts(&f.album_genres) {
+                    if !genres.contains(&genre) {
+                        genres.push(genre);
+                    }
+                }
+                (!genres.is_empty()).then_some((f.id, genres))
+            })
+            .collect();
         let index = SoundIndex::build(rows);
         let feelings = moods.map(|m| song_moods(&heard, &m)).unwrap_or_default();
         // Each artist's own genres, most voted first; for artists
@@ -859,6 +885,7 @@ pub async fn refresh(state: &AppState) {
                 artist_songs,
                 heard,
                 links,
+                taste_genres: std::sync::Arc::new(taste_genres),
             },
         )
     })
@@ -1509,31 +1536,6 @@ mod tests {
         let missing = "/api/tracks/999/styles/trap";
         let (status, _) = call(&state, Method::DELETE, missing, None, Some(&admin)).await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-    }
-}
-
-#[cfg(test)]
-mod draw_tests {
-    use super::draw_in_order;
-
-    #[test]
-    fn heavier_songs_tend_to_come_first_but_not_always() {
-        // A small repeating generator, so the test always sees the same rolls.
-        let mut state = 1u32;
-        let mut random = move || {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (state >> 8) as f32 / (1u32 << 24) as f32
-        };
-        let mut heavy_first = 0;
-        for _ in 0..1000 {
-            let order = draw_in_order(vec![(1, 1.0), (2, 3.0)], &mut random);
-            assert_eq!(order.len(), 2);
-            if order[0] == 2 {
-                heavy_first += 1;
-            }
-        }
-        // Three times the weight comes first about three times in four.
-        assert!((680..820).contains(&heavy_first), "{heavy_first}");
     }
 }
 

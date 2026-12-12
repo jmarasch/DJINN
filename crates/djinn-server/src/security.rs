@@ -170,6 +170,36 @@ pub const NODE_CSP: HeaderValue = HeaderValue::from_static(
      frame-ancestors 'none'",
 );
 
+/// The MilkDrop frame, which a visualizer screen shows its presets in.
+pub const MILKDROP_PAGE: &str = "/milkdrop.html";
+/// MilkDrop presets carry formulas Butterchurn turns into code, and its
+/// converter uses WebAssembly, so the frame may run both; in exchange it is
+/// sandboxed (no cookies, no storage, an origin of its own), may fetch
+/// nothing but its own built-in `data:` parts, and may only be framed by
+/// DJINN's own pages. Everything it needs comes from the screen in messages.
+pub const MILKDROP_CSP: HeaderValue = HeaderValue::from_static(
+    "default-src 'none'; script-src 'self' 'unsafe-eval' 'wasm-unsafe-eval'; \
+     style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src data:; \
+     object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; \
+     sandbox allow-scripts",
+);
+
+/// The headers for a page: the MilkDrop frame's own, else `csp`.
+pub fn set_page_headers(
+    headers: &mut HeaderMap,
+    path: &str,
+    csp: HeaderValue,
+    proxied_https: bool,
+) {
+    if path == MILKDROP_PAGE {
+        set_headers(headers, MILKDROP_CSP, proxied_https);
+        // Framed by DJINN's own pages only, which its CSP says.
+        headers.remove(header::X_FRAME_OPTIONS);
+    } else {
+        set_headers(headers, csp, proxied_https);
+    }
+}
+
 /// Bytes as lowercase hex.
 pub fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write;
@@ -212,7 +242,10 @@ pub fn random_text(len: usize, alphabet: &[u8]) -> anyhow::Result<String> {
 /// Whether two secrets match, taking the same time whatever differs, so
 /// nobody learns how much of a guess was right from how fast it was refused.
 pub fn same_secret(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    // black_box keeps the compiler from turning the fold back into an
+    // early-out comparison.
+    a.len() == b.len()
+        && std::hint::black_box(a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y))) == 0
 }
 
 /// Security headers for a response. HSTS only through a proxy's HTTPS: on
@@ -238,29 +271,51 @@ pub fn set_headers(headers: &mut HeaderMap, csp: HeaderValue, proxied_https: boo
 }
 
 /// Whether a browser says this request was made by a page from somewhere
-/// else. Cookies keep to their site but not their port, so another program on
-/// this computer could otherwise press DJINN's buttons for someone signed in.
-/// Forwarding headers mean a proxy may have changed the Host; pages can't add
-/// those to a request without asking first, which DJINN never allows.
+/// else. Cookies keep to their site but not their port, and SameSite=Lax
+/// still sends them from a sibling name (another.example.com), so another
+/// program or site could otherwise press DJINN's buttons for someone signed
+/// in. Browsers say where a request comes from in `Sec-Fetch-Site`, which
+/// pages can't set: only "same-origin" (or "none", typed by the person) is
+/// let through. Older browsers without it are checked by their Origin
+/// against the name they used: a proxy's forwarded host when it gives one,
+/// else the Host. Behind a proxy that changed the Host without saying what
+/// it was, an old browser can't be checked and is let through.
 fn from_another_origin(headers: &HeaderMap, authority: Option<&str>) -> bool {
+    if let Some(site) = headers.get("sec-fetch-site") {
+        return !matches!(site.to_str(), Ok("same-origin" | "none"));
+    }
     let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
         return false;
     };
-    if [
-        "x-forwarded-for",
-        "x-forwarded-host",
-        "cf-connecting-ip",
-        "forwarded",
-    ]
-    .iter()
-    .any(|name| headers.contains_key(*name))
-    {
-        return false;
-    }
-    let host = headers
-        .get(header::HOST)
+    let forwarded_host = headers
+        .get("x-forwarded-host")
         .and_then(|v| v.to_str().ok())
-        .or(authority);
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .or_else(|| {
+            headers
+                .get("forwarded")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.split(',').next())
+                .and_then(|first| {
+                    first.split(';').find_map(|pair| {
+                        let (key, value) = pair.trim().split_once('=')?;
+                        key.eq_ignore_ascii_case("host")
+                            .then(|| value.trim_matches('"'))
+                    })
+                })
+        });
+    let proxied = ["x-forwarded-for", "cf-connecting-ip", "forwarded"]
+        .iter()
+        .any(|name| headers.contains_key(*name));
+    let host = match forwarded_host {
+        Some(host) => Some(host),
+        None if proxied => return false,
+        None => headers
+            .get(header::HOST)
+            .and_then(|v| v.to_str().ok())
+            .or(authority),
+    };
     let Some(host) = host else { return false };
     let from = origin.split_once("://").map_or(origin, |(_, rest)| rest);
     !from.eq_ignore_ascii_case(host)
@@ -376,11 +431,13 @@ impl Limiter {
         if failures.len() > MAX_TRACKED {
             failures.retain(|_, times| times.iter().any(|t| now.duration_since(*t) < WINDOW));
         }
-        // Still full of recent names: forget the one quiet longest.
+        // Still full of recent names: forget the one with the fewest tries
+        // (quietest first), never one that's locked out while others aren't,
+        // so a flood of new names can't wipe a lockout.
         while failures.len() > MAX_TRACKED {
             let quietest = failures
                 .iter()
-                .min_by_key(|(_, times)| times.last().copied())
+                .min_by_key(|(_, times)| (times.len(), times.last().copied()))
                 .map(|(key, _)| key.clone());
             match quietest {
                 Some(key) => failures.remove(&key),
@@ -453,12 +510,50 @@ impl Limiter {
 
     /// How long until `account` from `ip` may try again; None if now. With no
     /// account, as for app keys that don't name one, only the address counts.
+    #[cfg(test)]
     pub fn wait(&self, account: Option<&str>, ip: Option<IpAddr>) -> Option<Duration> {
         Self::wait_for(&self.lock(), &tries_rules(account, ip), Instant::now())
     }
 
+    /// Counts a try before it's checked (so tries sent all at once count
+    /// too), or says how long until one is allowed. A right one is taken
+    /// back with [`Self::try_ok`].
+    pub fn begin_try(&self, account: Option<&str>, ip: Option<IpAddr>) -> Result<(), Duration> {
+        self.begin(&tries_rules(account, ip))
+    }
+
+    /// The try was right (or couldn't be checked): it doesn't count.
+    pub fn try_ok(&self, account: Option<&str>, ip: Option<IpAddr>) {
+        self.take_back(&tries_rules(account, ip));
+    }
+
+    #[cfg(test)]
     pub fn failed(&self, account: Option<&str>, ip: Option<IpAddr>) {
         Self::count(&mut self.lock(), &tries_rules(account, ip), Instant::now());
+    }
+
+    /// Counts a try at a key (a node's or a worker's) from an address before
+    /// it's checked, or says how long until one is allowed; a right key is
+    /// taken back with [`Self::key_ok`].
+    pub fn begin_key(
+        &self,
+        what: &str,
+        ip: Option<IpAddr>,
+        allowed: usize,
+    ) -> Result<(), Duration> {
+        let Some(ip) = ip else { return Ok(()) };
+        self.begin(&[Rule {
+            key: format!("{what}:{ip}"),
+            allowed,
+        }])
+    }
+
+    pub fn key_ok(&self, what: &str, ip: Option<IpAddr>, allowed: usize) {
+        let Some(ip) = ip else { return };
+        self.take_back(&[Rule {
+            key: format!("{what}:{ip}"),
+            allowed,
+        }]);
     }
 
     /// Counts something an address may only do so often, like making
@@ -567,8 +662,48 @@ mod tests {
                 ("origin", "https://music.example.com"),
                 ("x-forwarded-for", "1.2.3.4")
             ]),
-            "a proxy may have changed the Host"
+            "a proxy changed the Host and didn't say what it was"
         );
+        assert!(
+            !with(&[
+                ("host", "127.0.0.1:8067"),
+                ("origin", "https://music.example.com"),
+                ("x-forwarded-for", "1.2.3.4"),
+                ("x-forwarded-host", "music.example.com"),
+            ]),
+            "the name the proxy says the browser used"
+        );
+        assert!(
+            with(&[
+                ("host", "127.0.0.1:8067"),
+                ("origin", "https://other.example.com"),
+                ("x-forwarded-for", "1.2.3.4"),
+                ("x-forwarded-host", "music.example.com"),
+            ]),
+            "a sibling site behind the same proxy"
+        );
+        assert!(with(&[
+            ("host", "127.0.0.1:8067"),
+            ("origin", "https://other.example.com"),
+            (
+                "forwarded",
+                "for=1.2.3.4;host=music.example.com;proto=https"
+            ),
+        ]));
+        // Browsers that say where a request comes from are taken at their word.
+        assert!(with(&[
+            ("host", "127.0.0.1:8067"),
+            ("x-forwarded-for", "1.2.3.4"),
+            ("origin", "https://other.example.com"),
+            ("sec-fetch-site", "same-site"),
+        ]));
+        assert!(with(&[host, ("sec-fetch-site", "cross-site")]));
+        assert!(!with(&[
+            ("host", "127.0.0.1:8067"),
+            ("x-forwarded-for", "1.2.3.4"),
+            ("origin", "https://music.example.com"),
+            ("sec-fetch-site", "same-origin"),
+        ]));
     }
 
     #[test]
@@ -711,5 +846,19 @@ mod tests {
             limiter.failed(Some(&format!("name{i}")), None);
         }
         assert!(limiter.lock().len() <= MAX_TRACKED + 2);
+    }
+
+    #[test]
+    fn a_flood_of_new_names_doesnt_lift_a_lockout() {
+        let limiter = Limiter::default();
+        let at = Some(ip("8.8.8.8"));
+        for _ in 0..PAIR_TRIES {
+            limiter.failed(Some("victim"), at);
+        }
+        assert!(limiter.wait(Some("victim"), at).is_some());
+        for i in 0..MAX_TRACKED + 50 {
+            limiter.failed(Some(&format!("name{i}")), None);
+        }
+        assert!(limiter.wait(Some("victim"), at).is_some());
     }
 }

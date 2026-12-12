@@ -92,7 +92,7 @@ fn join(parent: &str, name: &str) -> String {
 /// The folder must be one of the library folders or inside one.
 async fn inside_library(state: &AppState, folder: &str) -> ApiResult<Vec<PathBuf>> {
     let roots = crate::folders::library_roots(state).await?;
-    if !roots.iter().any(|r| Path::new(folder).starts_with(r)) {
+    if !crate::editable::really_inside(Path::new(folder), &roots) {
         return Err(ApiError::bad_request("that isn't inside a library folder"));
     }
     Ok(roots)
@@ -596,9 +596,32 @@ async fn undo(
             "an undo can't be undone; make the change again",
         ));
     }
+    // Every place the undo writes: where each file is now, and where a move
+    // or replacement puts it back (a folder may have become view only since).
+    let mut touched: Vec<String> = Vec::new();
+    for edit in &edits {
+        touched.push(edit.path.clone());
+        match edit.kind.as_str() {
+            "rename" | "delete" | "folder" => {
+                touched.push(edit.before.clone());
+                touched.push(edit.after.clone());
+            }
+            "copy" | "folder-art" => touched.push(edit.after.clone()),
+            "replace" => {
+                let before: serde_json::Value =
+                    serde_json::from_str(&edit.before).unwrap_or_default();
+                if let Some(path) = before["path"].as_str() {
+                    touched.push(path.to_owned());
+                }
+                touched.push(edit.after.clone());
+            }
+            _ => {}
+        }
+    }
+    touched.retain(|p| !p.is_empty());
     all_editable(
         &state,
-        &edits.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
+        &touched.iter().map(String::as_str).collect::<Vec<_>>(),
     )
     .await?;
     let original_years = djinn_library::original_years(&state.store).await?;
@@ -980,11 +1003,32 @@ pub(crate) fn safe_name(name: &str) -> String {
         })
         .collect();
     let squeezed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
-    squeezed
+    let name: String = squeezed
         .trim_matches(|c: char| c == '.' || c == ' ')
         .chars()
         .take(180)
-        .collect()
+        .collect();
+    if windows_reserved(&name) {
+        format!("{name}_")
+    } else {
+        name
+    }
+}
+
+/// A name Windows keeps for devices (CON, NUL, COM1 to COM9, LPT1 to LPT9
+/// and so on), with or without an extension: a file can't be called that.
+pub(crate) fn windows_reserved(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|device| {
+            stem.strip_prefix(device)
+                .is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit() && n != "0")
+        })
 }
 
 /// A song's new place from the pattern, as folder names then the file name
@@ -1242,11 +1286,7 @@ async fn move_songs(
         (_, true) => None,
         (Some(folder), false) if !folder.trim().is_empty() => {
             let folder = PathBuf::from(folder.trim());
-            if !roots.iter().any(|r| folder.starts_with(r))
-                || folder
-                    .components()
-                    .any(|c| matches!(c, std::path::Component::ParentDir))
-            {
+            if !crate::editable::really_inside(&folder, &roots) {
                 return Err(ApiError::bad_request("that isn't inside a library folder"));
             }
             Some(folder)

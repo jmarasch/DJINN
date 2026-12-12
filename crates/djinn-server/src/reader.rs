@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -35,6 +35,12 @@ const MAX_ANSWERS: usize = 500;
 const WAIT: Duration = Duration::from_secs(20);
 /// Setting key: use the graphics card when the GPU pack is installed.
 const READER_GPU: &str = "ai_reader_gpu";
+/// Setting key: minutes with no searches before the reader rests (lets go
+/// of its memory, or the graphics card's); 0 keeps it loaded.
+pub const REST_MINUTES: &str = "ai_reader_rest_minutes";
+pub const REST_MINUTES_DEFAULT: i64 = 60;
+/// How long a search waits for a resting reader to load again.
+const WAKE_WAIT: Duration = Duration::from_secs(30);
 
 /// Where the reader runs.
 enum Backend {
@@ -74,6 +80,10 @@ pub struct ReaderState {
     gpu_failed: AtomicBool,
     /// Why the reader isn't on the graphics card, when it could be.
     gpu_note: Mutex<Option<String>>,
+    /// Let go of while it went unused: the next search loads it again.
+    resting: AtomicBool,
+    /// When it last read a search (or loaded), in ms.
+    last_used: AtomicI64,
 }
 
 impl ReaderState {
@@ -89,6 +99,8 @@ impl ReaderState {
             gpu_fetch: Fetch::default(),
             gpu_failed: AtomicBool::new(false),
             gpu_note: Mutex::new(None),
+            resting: AtomicBool::new(false),
+            last_used: AtomicI64::new(0),
         }
     }
 
@@ -164,6 +176,8 @@ pub struct ReaderStatus {
     /// Why the reader runs on the processor although it could use the
     /// graphics card.
     gpu_note: Option<String>,
+    /// Resting after going unused; loads again with the next search.
+    resting: bool,
 }
 
 pub async fn status(state: &AppState) -> ApiResult<ReaderStatus> {
@@ -184,6 +198,7 @@ pub async fn status(state: &AppState) -> ApiResult<ReaderStatus> {
         gpu_downloading: reader.gpu_fetch.progress(),
         gpu_error: reader.gpu_fetch.error(),
         gpu_note: reader.gpu_note.lock().ok().and_then(|n| n.clone()),
+        resting: reader.resting.load(Ordering::Acquire) && !reader.ready(),
     })
 }
 
@@ -229,38 +244,68 @@ async fn download_gpu(_: AdminUser, State(state): State<AppState>) -> ApiResult<
     if crate::gpu::installed(&reader.gpu_dir) {
         return Ok(StatusCode::NO_CONTENT);
     }
-    if !reader.gpu_fetch.begin(crate::gpu::PACK_ESTIMATE) {
-        return Ok(StatusCode::ACCEPTED);
-    }
     let task_state = state.clone();
     tokio::spawn(async move {
-        let reader = &task_state.ai.reader;
-        let progress_state = task_state.clone();
-        let result = crate::gpu::download(&reader.gpu_dir, &reader.gpu_fetch, move || {
-            let state = progress_state.clone();
-            Box::pin(async move { broadcast(&state).await })
-        })
-        .await;
-        reader.gpu_fetch.set_progress(None);
-        if result.is_err() {
-            // Nothing half done stays behind.
-            let _ = tokio::fs::remove_dir_all(&reader.gpu_dir).await;
+        if fetch_gpu_pack(&task_state).await {
+            reload(&task_state);
+            broadcast(&task_state).await;
         }
-        match result {
-            Ok(()) => {
-                tracing::info!("GPU pack installed");
-                reload(&task_state);
-            }
-            Err(_) if reader.gpu_fetch.cancelled() => tracing::info!("GPU pack download stopped"),
-            Err(e) => {
-                tracing::warn!(error = %e, "GPU pack download failed");
-                reader.gpu_fetch.set_error(Some(e));
-            }
-        }
-        broadcast(&task_state).await;
     });
-    broadcast(&state).await;
     Ok(StatusCode::ACCEPTED)
+}
+
+/// Fetches this version's GPU pack (or keeps the last version's when the
+/// release's is the same), then deletes other versions' packs. True if it
+/// was installed by this call; false if it failed or another fetch is
+/// already running.
+async fn fetch_gpu_pack(state: &AppState) -> bool {
+    let reader = &state.ai.reader;
+    if !reader.gpu_fetch.begin(crate::gpu::PACK_ESTIMATE) {
+        return false;
+    }
+    broadcast(state).await;
+    let progress_state = state.clone();
+    let result = crate::gpu::download(&reader.gpu_dir, &reader.gpu_fetch, move || {
+        let state = progress_state.clone();
+        Box::pin(async move { broadcast(&state).await })
+    })
+    .await;
+    reader.gpu_fetch.set_progress(None);
+    if result.is_err() {
+        // Nothing half done stays behind.
+        let _ = tokio::fs::remove_dir_all(&reader.gpu_dir).await;
+    }
+    let installed = match result {
+        Ok(()) => {
+            tracing::info!("GPU pack installed");
+            crate::gpu::remove_other_packs(&reader.gpu_dir).await;
+            true
+        }
+        Err(_) if reader.gpu_fetch.cancelled() => {
+            tracing::info!("GPU pack download stopped");
+            false
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "GPU pack download failed");
+            reader.gpu_fetch.set_error(Some(e));
+            false
+        }
+    };
+    broadcast(state).await;
+    installed
+}
+
+/// After an update the GPU pack the admin installed belongs to the old
+/// version, and the reader would quietly fall back to the processor: true
+/// when this version's should be fetched in its place.
+async fn gpu_pack_outdated(state: &AppState) -> bool {
+    let dir = &state.ai.reader.gpu_dir;
+    gpu_enabled(state).await.unwrap_or(true)
+        && crate::gpu::nvidia_present()
+        && !crate::gpu::installed(dir)
+        && crate::gpu::other_packs(dir)
+            .iter()
+            .any(|old| crate::gpu::installed(old))
 }
 
 async fn cancel_gpu_download(_: AdminUser, State(state): State<AppState>) -> StatusCode {
@@ -275,6 +320,8 @@ async fn remove_gpu(_: AdminUser, State(state): State<AppState>) -> ApiResult<St
     if reader.gpu_dir.exists() {
         tokio::fs::remove_dir_all(&reader.gpu_dir).await?;
     }
+    // Older versions' too, so it isn't fetched again at the next update.
+    crate::gpu::remove_other_packs(&reader.gpu_dir).await;
     reader.set_gpu_note(None);
     reload(&state);
     broadcast(&state).await;
@@ -338,6 +385,12 @@ pub fn start(state: &AppState) {
         {
             return;
         }
+        // Before loading, so the reader doesn't take the processor's memory
+        // while its pack comes; searches go without it meanwhile.
+        if gpu_pack_outdated(&state).await {
+            tracing::info!("the GPU pack is an older version's: fetching this version's");
+            fetch_gpu_pack(&state).await;
+        }
         broadcast(&state).await;
         let dir = reader.dir.clone();
         let gpu_dir = reader.gpu_dir.clone();
@@ -378,6 +431,10 @@ pub fn start(state: &AppState) {
                 reader.on_gpu.store(model.on_gpu(), Ordering::Release);
                 // Switched off while loading: drop it.
                 if enabled(&state).await.unwrap_or(false) {
+                    reader.resting.store(false, Ordering::Release);
+                    reader
+                        .last_used
+                        .store(djinn_store::now_ms(), Ordering::Release);
                     reader.set_model(Some(model));
                 }
             }
@@ -391,6 +448,57 @@ pub fn start(state: &AppState) {
     });
 }
 
+/// Loads a resting reader again for a search, waiting up to [`WAKE_WAIT`].
+/// `None` if it's off or doesn't load in time.
+async fn wake(state: &AppState) -> Option<Arc<tokio::sync::Mutex<Backend>>> {
+    let reader = &state.ai.reader;
+    if !reader.resting.load(Ordering::Acquire) && !reader.loading.load(Ordering::Acquire)
+        || !enabled(state).await.unwrap_or(false)
+    {
+        return None;
+    }
+    start(state);
+    let until = tokio::time::Instant::now() + WAKE_WAIT;
+    while tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if let Some(model) = reader.model() {
+            return Some(model);
+        }
+    }
+    None
+}
+
+/// Lets go of the reader to free its memory (or the graphics card's); the
+/// next search loads it again. After going unused, and when a party ends.
+pub async fn rest(state: &AppState, why: &str) {
+    let reader = &state.ai.reader;
+    if !reader.ready() || reader.loading.load(Ordering::Acquire) {
+        return;
+    }
+    reader.resting.store(true, Ordering::Release);
+    reader.set_model(None);
+    tracing::info!(why, "AI reader resting");
+    broadcast(state).await;
+}
+
+/// Runs for as long as DJINN does: rests the reader once it has read no
+/// search for the minutes the setting says.
+pub fn watch(state: AppState) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            let minutes = settings::number(&state.store, REST_MINUTES, REST_MINUTES_DEFAULT)
+                .await
+                .unwrap_or(REST_MINUTES_DEFAULT);
+            let last = state.ai.reader.last_used.load(Ordering::Acquire);
+            if minutes > 0 && djinn_store::now_ms() - last >= minutes * 60_000 {
+                rest(&state, "no searches lately").await;
+            }
+        }
+    });
+}
+
 /// Reads `query` with the model (or remembers it). `None` if the reader
 /// is off, busy for too long, or failed.
 pub async fn read(state: &AppState, query: &str) -> Option<Reading> {
@@ -398,7 +506,13 @@ pub async fn read(state: &AppState, query: &str) -> Option<Reading> {
     if let Some(reading) = reader.cached(query) {
         return Some(reading);
     }
-    let model = reader.model()?;
+    reader
+        .last_used
+        .store(djinn_store::now_ms(), Ordering::Release);
+    let model = match reader.model() {
+        Some(model) => model,
+        None => wake(state).await?,
+    };
     let mut turn = tokio::time::timeout(WAIT, model.lock_owned()).await.ok()?;
     // Someone asked the same while this one waited.
     if let Some(reading) = reader.cached(query) {

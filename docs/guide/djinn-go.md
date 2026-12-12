@@ -61,8 +61,37 @@ listeners. Tailscale addresses count as home.
   by that song's artist, and keeps going. Starting it while something plays doesn't interrupt: the radio
   lines up after the current song and anything you added. It leaves out songs you heard in the last few hours and puts ones
   you skipped lately at the end. Without sound analysis, it plays the same
-  artist and genre.
-- **Your music:** your liked songs, albums and artists (the heart), your
+  artist and genre. **Your account > Playing > Radio wanders** sets how far it
+  strays: **Close** plays the song's artist about one song in three and stays
+  in its genres, **Some** (the default) about one in six, and **Far** about one
+  in twelve, going anywhere that sounds like it. The Android app has it in
+  **Settings**, and both follow your account.
+- **Wild play learns your taste.** What you do counts for the song, its
+  album, its artist and its genres: a heart lifts them, a song played through
+  lifts it a little, an early skip (under 30 seconds) lowers it a little, and
+  **Skip, play less** lowers it a lot. Skip a lot of one artist's songs and
+  all their songs come up less, even ones you never heard; heart an artist
+  and all their songs come up more. Older listening counts less as time goes
+  on. Radio uses the same taste, more lightly, since you chose where it
+  starts. Nobody else's listening changes yours, and yours never changes the
+  party's. Genre pages have a heart too, which lifts the genre's songs like a
+  heart on an artist.
+- **Never play a song, artist, album or genre.** The crossed-out heart on an
+  artist's, album's or genre's page (or **Never Play This Song**, **Never
+  Play This Artist** and **Never Play This Album** in a song's menu) asks if
+  you're sure, then wild play, radio and the phone's suggested downloads leave
+  all of its songs out. Tick **Don't ask me again** to skip the question on
+  that device (turn it back on under **Never played for you**). On the player,
+  the crossed-out heart sits at the far end of the buttons below the song, so
+  it isn't hit by accident: it pauses the song and asks whether to never play
+  the song, its album or its artist again; choosing one stops the song, takes
+  everything that matches out of your queue and plays the next song. A genre
+  counts by the song's own genre tag and its album's. You can still find and
+  play them yourself, and lists and search show the crossed-out heart in
+  place of the heart. Tap it to play it again, or see everything in **Your
+  account > Never played for you** (in the Android app, **Settings**). Only
+  you are affected; the party plays as before.
+- **Your music:** your liked songs, albums, artists and genres (the heart), your
   playlists, and your history. Share a playlist with other GO listeners if
   your role allows it.
 - **Send to the party** requests the song at the party, like the party app
@@ -137,6 +166,13 @@ what the web player does, it can:
   either direction; tap for controls, or let the styles change by themselves.
   They react to the song's bass, mids, treble and beats. If they seem early or
   late, **Settings > Visuals > Timing** lines them up with what you hear.
+- **MilkDrop on the phone.** After the styles come DJINN's own MilkDrop
+  presets and every preset installed on the server (Admin > Visualizers), with
+  the textures they draw with, the same as node screens show. The app keeps
+  copies of the installed ones, so they draw away from home too, and fetches
+  changes each time it opens. A preset this phone can't draw is left out, and
+  Settings can try it again. MilkDrop works the phone harder than the other
+  styles, so it uses more battery.
 - **Work with the rest of the phone:** lock screen and headset buttons, a home
   screen widget, voice requests, Android Auto, and Cast to a Chromecast or
   Google TV.

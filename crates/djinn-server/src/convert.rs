@@ -136,6 +136,11 @@ pub async fn converted_as(
             .map_err(|_| anyhow::anyhow!("lock poisoned"))?;
         Arc::clone(busy.entry(target.clone()).or_default())
     };
+    let _leave = Leave {
+        busy: &state.converter.busy,
+        target: target.clone(),
+        lock: Arc::clone(&lock),
+    };
     let _guard = lock.lock().await;
     if target.exists() {
         touch(&target);
@@ -171,15 +176,31 @@ pub async fn converted_as(
         .await
         .map_err(anyhow::Error::from)?;
     tracing::info!(path = %path.display(), kbps, secs = started.elapsed().as_secs(), "song converted");
-    if let Ok(mut busy) = state.converter.busy.lock() {
-        busy.remove(&target);
-    }
     let limit = settings::number(&state.store, CONVERT_CACHE_MB, DEFAULT_CACHE_MB).await?;
     let dir = cache_dir(state);
     tokio::task::spawn_blocking(move || {
         trim(&dir, u64::try_from(limit).unwrap_or(0) * 1024 * 1024)
     });
     Ok(target)
+}
+
+/// Takes a file's entry out of the busy list when the last one waiting on it
+/// is done, whether it converted, was cached or failed.
+struct Leave<'a> {
+    busy: &'a Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    target: PathBuf,
+    lock: Arc<tokio::sync::Mutex<()>>,
+}
+
+impl Drop for Leave<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut busy) = self.busy.lock() {
+            // The list's own copy and this one: nobody else is waiting.
+            if Arc::strong_count(&self.lock) <= 3 {
+                busy.remove(&self.target);
+            }
+        }
+    }
 }
 
 /// Marks a cached file as just used, so it's kept longest.

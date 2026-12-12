@@ -356,17 +356,25 @@ pub async fn check_own_password(
     password: String,
 ) -> ApiResult<bool> {
     let bucket = format!("own:{}", user.username);
-    if let Some(wait) = state.limiter.wait(Some(&bucket), None) {
-        return Err(too_many_tries(wait));
+    // Counted before checking, so guesses sent all at once count too.
+    state
+        .limiter
+        .begin_try(Some(&bucket), None)
+        .map_err(too_many_tries)?;
+    let checked = async {
+        let Some((_, hash)) = state.store.user_credentials(&user.username).await? else {
+            return Ok(false);
+        };
+        verify_password(password, hash).await
     }
-    let Some((_, hash)) = state.store.user_credentials(&user.username).await? else {
-        return Ok(false);
-    };
-    let ok = verify_password(password, hash).await?;
-    if !ok {
-        state.limiter.failed(Some(&bucket), None);
+    .await;
+    match checked {
+        Ok(false) => Ok(false),
+        other => {
+            state.limiter.try_ok(Some(&bucket), None);
+            other
+        }
     }
-    Ok(ok)
 }
 
 pub(crate) fn too_many_tries(wait: std::time::Duration) -> ApiError {
@@ -1015,12 +1023,18 @@ struct BootstrapRequest {
     password: String,
 }
 
+/// One first-start at a time: checking that no admin exists and making one
+/// happen together, so two browsers in the same moment can't both become the
+/// first admin (or one an admin and the other a node).
+static SETTING_UP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Creates the first admin using the one-time token printed at startup.
 async fn bootstrap(
     State(state): State<AppState>,
     device: Device,
     Json(body): Json<BootstrapRequest>,
 ) -> ApiResult<impl IntoResponse> {
+    let _one_at_a_time = SETTING_UP.lock().await;
     if !setup_allowed(&state, &body.token).await? {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
@@ -1053,11 +1067,13 @@ struct BootstrapNode {
 }
 
 /// On a fresh install, makes this box a node instead of a main DJINN, with
-/// the same one-time token; DJINN starts again as a node.
+/// the same one-time token; DJINN starts again as a node. The browser that
+/// did it owns the node (`node_mode::OWNER_COOKIE`).
 async fn bootstrap_node(
     State(state): State<AppState>,
     Json(body): Json<BootstrapNode>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<axum::response::Response> {
+    let _one_at_a_time = SETTING_UP.lock().await;
     if !setup_allowed(&state, &body.token).await? {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
@@ -1071,9 +1087,14 @@ async fn bootstrap_node(
     if let Ok(mut token) = state.bootstrap_token.lock() {
         *token = None;
     }
+    let owner = crate::node_mode::new_owner(&state.store).await?;
     tracing::info!("set up as a node; starting again");
     state.update.restart(&state.shutdown_request);
-    Ok(StatusCode::ACCEPTED)
+    Ok((
+        StatusCode::ACCEPTED,
+        [(axum::http::header::SET_COOKIE, owner)],
+    )
+        .into_response())
 }
 
 async fn list_users(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Vec<User>>> {

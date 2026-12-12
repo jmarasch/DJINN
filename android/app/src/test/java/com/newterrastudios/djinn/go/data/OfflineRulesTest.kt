@@ -28,6 +28,13 @@ class OfflineRulesTest {
     }
 
     @Test
+    fun `setting the clock back doesn't make the phone look home again`() {
+        val now = 1_000 * day
+        assertEquals(WhenAway.Lock, whenAway(now + 5 * day, now, KeepRules()))
+        assertEquals("a clock a little off", WhenAway.Nothing, whenAway(now + day / 2, now, KeepRules()))
+    }
+
+    @Test
     fun `the admin chooses the time and what happens`() {
         val now = 1_000 * day
         assertEquals(WhenAway.Delete, whenAway(now - 8 * day, now, KeepRules(away = "delete", awayDays = 7)))

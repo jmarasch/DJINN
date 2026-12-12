@@ -422,6 +422,8 @@ const ROUTES: &[(Method, &str, Access)] = &[
     (Method::DELETE, "/api/me/app-password", Access::Listener),
     (Method::GET, "/api/search", Access::Listener),
     (Method::GET, "/api/search/ask", Access::Listener),
+    (Method::GET, "/api/search/lyrics", Access::Listener),
+    (Method::GET, "/api/search/wait", Access::Listener),
     (Method::GET, "/api/tracks", Access::Listener),
     (Method::GET, "/api/tracks/jumps", Access::Listener),
     (Method::GET, "/api/tracks/*", Access::Listener),
@@ -459,6 +461,9 @@ const ROUTES: &[(Method, &str, Access)] = &[
     (Method::POST, "/api/go/plays", Access::Listener),
     (Method::GET, "/api/go/history", Access::Listener),
     (Method::GET, "/api/go/year", Access::Listener),
+    (Method::GET, "/api/go/milkdrop", Access::Listener),
+    (Method::GET, "/api/go/milkdrop/*", Access::Listener),
+    (Method::GET, "/api/go/milkdrop-textures/*", Access::Listener),
     (Method::GET, "/api/go/resume", Access::Listener),
     (Method::PUT, "/api/go/resume", Access::Listener),
     (Method::GET, "/api/go/prefs", Access::Listener),
@@ -491,6 +496,11 @@ const ROUTES: &[(Method, &str, Access)] = &[
     ),
     (Method::GET, "/api/go/radio/*", Access::Listener),
     (Method::GET, "/api/go/wild", Access::Listener),
+    (Method::PUT, "/api/go/genre-likes/*", Access::Listener),
+    (Method::DELETE, "/api/go/genre-likes/*", Access::Listener),
+    (Method::GET, "/api/go/blocks", Access::Listener),
+    (Method::PUT, "/api/go/blocks/*/*", Access::Listener),
+    (Method::DELETE, "/api/go/blocks/*/*", Access::Listener),
     (Method::POST, "/api/go/party/*", Access::Listener),
     (Method::GET, "/api/go/submissions", Access::Listener),
     (Method::POST, "/api/go/submissions", Access::Listener),
@@ -714,26 +724,23 @@ async fn play(
     let token = new_token()?;
     let now = Instant::now();
     if let Ok(mut grants) = state.go.grants.lock() {
-        grants.retain(|_, g| g.expires > now);
-        grants.insert(
-            token.clone(),
-            Grant {
-                user_id: me.user.id,
-                username: me.user.name().to_owned(),
-                session_id: me.session_id,
-                title: match &track.artist {
-                    Some(artist) => format!("{artist} - {}", track.title),
-                    None => track.title.clone(),
-                },
-                path,
-                max_streams: permissions.max_streams,
-                downloads: permissions.downloads,
-                convert_kbps: convert_kbps.filter(|_| convert),
-                vbr: false,
-                offline: false,
-                expires: now + GRANT_LIFE,
+        let grant = Grant {
+            user_id: me.user.id,
+            username: me.user.name().to_owned(),
+            session_id: me.session_id,
+            title: match &track.artist {
+                Some(artist) => format!("{artist} - {}", track.title),
+                None => track.title.clone(),
             },
-        );
+            path,
+            max_streams: permissions.max_streams,
+            downloads: permissions.downloads,
+            convert_kbps: convert_kbps.filter(|_| convert),
+            vbr: false,
+            offline: false,
+            expires: now + GRANT_LIFE,
+        };
+        keep_grant(&mut grants, token.clone(), grant, now);
     }
     let url = format!("/go/stream/{token}");
     Ok(Json(PlayLinks {
@@ -830,23 +837,20 @@ async fn offline_link(
     let token = new_token()?;
     let now = Instant::now();
     if let Ok(mut grants) = state.go.grants.lock() {
-        grants.retain(|_, g| g.expires > now);
-        grants.insert(
-            token.clone(),
-            Grant {
-                user_id: me.user.id,
-                username: me.user.name().to_owned(),
-                session_id: me.session_id,
-                title: track.title,
-                path,
-                max_streams: 0,
-                downloads: true,
-                convert_kbps: kbps,
-                vbr: query.vbr,
-                offline: true,
-                expires: now + GRANT_LIFE,
-            },
-        );
+        let grant = Grant {
+            user_id: me.user.id,
+            username: me.user.name().to_owned(),
+            session_id: me.session_id,
+            title: track.title,
+            path,
+            max_streams: 0,
+            downloads: true,
+            convert_kbps: kbps,
+            vbr: query.vbr,
+            offline: true,
+            expires: now + GRANT_LIFE,
+        };
+        keep_grant(&mut grants, token.clone(), grant, now);
     }
     Ok(Json(OfflineLink {
         url: format!("/go/stream/{token}"),
@@ -856,6 +860,38 @@ async fn offline_link(
         convert_refused: wanted.is_some() && !allowed,
         version,
     }))
+}
+
+/// Play links kept per device and in all: plenty for any queue, and a stop
+/// for a loop asking for links until the memory runs out. The oldest go
+/// first.
+const GRANTS_PER_SESSION: usize = 500;
+const GRANTS_IN_ALL: usize = 20_000;
+
+/// Keeps a new play link, making room under the limits.
+fn keep_grant(grants: &mut HashMap<String, Grant>, token: String, grant: Grant, now: Instant) {
+    grants.retain(|_, g| g.expires > now);
+    let session = grant.session_id;
+    let oldest = |grants: &HashMap<String, Grant>, mine: bool| {
+        grants
+            .iter()
+            .filter(|(_, g)| !mine || g.session_id == session)
+            .min_by_key(|(_, g)| g.expires)
+            .map(|(token, _)| token.clone())
+    };
+    while grants.values().filter(|g| g.session_id == session).count() >= GRANTS_PER_SESSION {
+        let Some(token) = oldest(grants, true) else {
+            break;
+        };
+        grants.remove(&token);
+    }
+    while grants.len() >= GRANTS_IN_ALL {
+        let Some(token) = oldest(grants, false) else {
+            break;
+        };
+        grants.remove(&token);
+    }
+    grants.insert(token, grant);
 }
 
 #[derive(Deserialize)]
@@ -871,6 +907,7 @@ async fn stream(
     State(state): State<AppState>,
     Path(token): Path<String>,
     Query(query): Query<StreamQuery>,
+    device: crate::auth::Device,
     request: Request,
 ) -> Response {
     let now = Instant::now();
@@ -890,6 +927,33 @@ async fn stream(
             return ApiError::new(StatusCode::FORBIDDEN, "this link has expired").into_response()
         }
         Err(e) => return ApiError::from(e).into_response(),
+    }
+    // The account's role as it is now, not when the link was made: a role
+    // changed since, or GO taken away (or away from home), applies at once.
+    let user = match state.store.user(grant.user_id).await {
+        Ok(Some(user)) => user,
+        Ok(None) => return ApiError::forbidden().into_response(),
+        Err(e) => return ApiError::from(e).into_response(),
+    };
+    match crate::auth::go_refusal(&state, &user, &device).await {
+        Ok(None) => {}
+        Ok(Some((_, message))) => {
+            return ApiError::new(StatusCode::FORBIDDEN, message).into_response()
+        }
+        Err(e) => return e.into_response(),
+    }
+    let permissions = match state.store.permissions(&user).await {
+        Ok(permissions) => permissions,
+        Err(e) => return ApiError::from(e).into_response(),
+    };
+    // Keeping songs on the phone needs the downloads permission too.
+    if grant.offline && !permissions.downloads {
+        return ApiError::forbidden().into_response();
+    }
+    let mut grant = grant;
+    grant.downloads &= permissions.downloads;
+    if !grant.offline {
+        grant.max_streams = permissions.max_streams;
     }
     if query.download && !grant.downloads {
         return ApiError::forbidden().into_response();
@@ -2625,6 +2689,18 @@ mod tests {
         let (status, _, _) = call(Method::PUT, "/api/go/prefs".into(), Some(odd)).await;
         assert!(status.is_client_error());
 
+        // How far radio wanders: the usual until changed, and an older app
+        // that sends only the tap keeps it.
+        assert_eq!(field(&text, "radio_wander"), "some");
+        let far = r#"{"radio_wander":"far"}"#.to_owned();
+        let (status, _, _) = call(Method::PUT, "/api/go/prefs".into(), Some(far)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let play = r#"{"tap":"play"}"#.to_owned();
+        call(Method::PUT, "/api/go/prefs".into(), Some(play)).await;
+        let (_, text, _) = call(Method::GET, "/api/go/prefs".into(), None).await;
+        assert_eq!(field(&text, "radio_wander"), "far");
+        assert_eq!(field(&text, "tap"), "play");
+
         let body = format!(r#"{{"name":"Road trip","songs":[{},{}]}}"#, ids[2], ids[0]);
         let (status, text, _) = call(Method::POST, "/api/go/playlists".into(), Some(body)).await;
         assert_eq!(status, StatusCode::CREATED, "{text}");
@@ -2727,6 +2803,62 @@ mod tests {
         assert!(!wild.is_empty());
         assert!(!wild.contains(&ids[0]), "heard just now");
         assert!(!wild.contains(&ids[1]), "lined up");
+
+        // Never play this artist: wild play and radio leave them out until
+        // unblocked, and the list says so under their name.
+        let band = state
+            .store
+            .track(ids[0])
+            .await
+            .unwrap()
+            .unwrap()
+            .artist_id
+            .unwrap();
+        let (status, _, _) = call(Method::PUT, format!("/api/go/blocks/artist/{band}"), None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, text, _) = call(Method::GET, "/api/go/blocks".into(), None).await;
+        assert!(
+            text.contains(r#""kind":"artist""#) && text.contains(r#""name":"Band""#),
+            "{text}"
+        );
+        let (_, text, _) = call(Method::GET, "/api/go/wild".into(), None).await;
+        assert_eq!(text, "[]", "only the blocked artist's songs");
+        let (_, text, _) = call(Method::GET, format!("/api/go/radio/{}", ids[3]), None).await;
+        let radio: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+        assert_eq!(radio.len(), 1, "only the song it started from: {text}");
+        let (status, _, _) = call(Method::PUT, "/api/go/blocks/artist/999999".into(), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _, _) = call(
+            Method::DELETE,
+            format!("/api/go/blocks/artist/{band}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, text, _) = call(Method::GET, "/api/go/wild".into(), None).await;
+        assert_ne!(text, "[]");
+        // A genre, by name, with odd characters.
+        let genre = "/api/go/blocks/genre/Death%20Metal%20%2F%20R%26B";
+        let (status, _, _) = call(Method::PUT, genre.into(), None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, text, _) = call(Method::GET, "/api/go/blocks".into(), None).await;
+        assert!(text.contains(r#""name":"Death Metal / R&B""#), "{text}");
+        call(Method::DELETE, genre.into(), None).await;
+
+        // Hearts on genres.
+        let (status, _, _) =
+            call(Method::PUT, "/api/go/genre-likes/Synth%20Pop".into(), None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (_, text, _) = call(Method::GET, "/api/go/likes/ids".into(), None).await;
+        assert!(text.contains(r#""genres":["synth pop"]"#), "{text}");
+        let (_, text, _) = call(Method::GET, "/api/go/likes".into(), None).await;
+        assert!(text.contains(r#""name":"Synth Pop""#), "{text}");
+        call(
+            Method::DELETE,
+            "/api/go/genre-likes/Synth%20Pop".into(),
+            None,
+        )
+        .await;
 
         // Away from home (tests have no address), the party is out of reach.
         let (status, _, _) = call(Method::POST, format!("/api/go/party/{}", ids[1]), None).await;

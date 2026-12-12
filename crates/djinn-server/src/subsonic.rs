@@ -192,6 +192,9 @@ fn escape(text: &str, out: &mut String) {
 /// A call's parameters, from the URL and a form body; names can repeat.
 struct Params(Vec<(String, String)>);
 
+/// The most values one list parameter takes.
+const MAX_VALUES: usize = 10_000;
+
 impl Params {
     fn get(&self, key: &str) -> Option<&str> {
         self.0
@@ -200,11 +203,14 @@ impl Params {
             .map(|(_, v)| v.as_str())
     }
 
+    /// Every value of `key`, at most MAX_VALUES of them: a starred list, a
+    /// playlist or a play queue, each one write, never a flood of them.
     fn all(&self, key: &str) -> Vec<&str> {
         self.0
             .iter()
             .filter(|(k, _)| k == key)
             .map(|(_, v)| v.as_str())
+            .take(MAX_VALUES)
             .collect()
     }
 
@@ -414,7 +420,17 @@ async fn sign_in(state: &AppState, params: &Params, device: &Device) -> Result<U
         .is_none()
         .then(|| format!("app:{account}"));
     let tries = tries.as_deref();
-    if let Some(wait) = state.limiter.wait(tries, device.addr) {
+    // Before looking the account up, so a missing password says nothing
+    // about whether the name exists.
+    if params.get("apiKey").is_none()
+        && params.get("p").is_none()
+        && (params.get("t").is_none() || params.get("s").is_none())
+    {
+        return Err(Failure::missing("p or t and s"));
+    }
+    // Counted before checking (taken back when right), so tries sent all at
+    // once count too.
+    if let Err(wait) = state.limiter.begin_try(tries, device.addr) {
         return Err(Failure::new(
             40,
             format!(
@@ -426,13 +442,8 @@ async fn sign_in(state: &AppState, params: &Params, device: &Device) -> Result<U
     let found = if let Some(key) = params.get("apiKey") {
         state.store.subsonic_key_account(key).await?
     } else {
-        // Before looking the account up, so a missing password says nothing
-        // about whether the name exists.
-        if params.get("p").is_none() && (params.get("t").is_none() || params.get("s").is_none()) {
-            return Err(Failure::missing("p or t and s"));
-        }
         let Some((user, secret)) = state.store.subsonic_account(&account).await? else {
-            return Err(refuse(state, device, tries, &account, None).await);
+            return Err(refuse(state, device, &account, None).await);
         };
         let ok = match (params.get("p"), params.get("t"), params.get("s")) {
             (Some(p), _, _) => {
@@ -450,13 +461,14 @@ async fn sign_in(state: &AppState, params: &Params, device: &Device) -> Result<U
             _ => return Err(Failure::missing("p or t and s")),
         };
         if !ok {
-            return Err(refuse(state, device, tries, &account, Some(user.id)).await);
+            return Err(refuse(state, device, &account, Some(user.id)).await);
         }
         Some(user)
     };
     let Some(user) = found else {
-        return Err(refuse(state, device, tries, &account, None).await);
+        return Err(refuse(state, device, &account, None).await);
     };
+    state.limiter.try_ok(tries, device.addr);
     if state.store.is_locked(user.id).await? {
         return Err(Failure::new(
             50,
@@ -475,14 +487,8 @@ async fn sign_in(state: &AppState, params: &Params, device: &Device) -> Result<U
     Ok(user)
 }
 
-async fn refuse(
-    state: &AppState,
-    device: &Device,
-    tries: Option<&str>,
-    account: &str,
-    user_id: Option<i64>,
-) -> Failure {
-    state.limiter.failed(tries, device.addr);
+async fn refuse(state: &AppState, device: &Device, account: &str, user_id: Option<i64>) -> Failure {
+    // The try was counted when it began.
     let _ = crate::auth::log_sign_in(state, device, account, user_id, "wrong_password").await;
     Failure::new(40, "wrong username or app password")
 }

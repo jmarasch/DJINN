@@ -9,6 +9,7 @@
   import { likes, playList, startRadio, toggleLike } from '../player.svelte'
   import SongList from '../SongList.svelte'
   import LikeButton from '../LikeButton.svelte'
+  import BlockButton from '../BlockButton.svelte'
   import SortChoice from '../../lib/SortChoice.svelte'
   import { albumOrders, releaseYear, sortAlbums, type AlbumSort } from '../../lib/albumSort'
 
@@ -73,6 +74,7 @@
     >
       <Icon name={likes.artist.has(artist.id) ? 'heart' : 'heart-outline'} />
     </button>
+    <BlockButton kind="artist" ref={artist.id} name={artist.name} />
   </div>
   {#if songs.length}
     <h2>{t('library.songs')}{#if songTotal}<span class="muted small">{` (${songTotal.toLocaleString(locale.code)})`}</span>{/if}</h2>

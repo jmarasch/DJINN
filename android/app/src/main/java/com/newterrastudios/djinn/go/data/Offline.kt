@@ -262,6 +262,11 @@ class Prefs(context: Context, private val scope: () -> String = { "" }) {
         set(value) = prefs.edit { putLong("update_declined", value) }
 
     /** Genres as a map rather than a list. */
+    /** "Are you sure?" before never playing something, on this phone. */
+    var askBeforeBlocking: Boolean
+        get() = prefs.getBoolean("ask_before_blocking", true)
+        set(value) = prefs.edit { putBoolean("ask_before_blocking", value) }
+
     var genreCloud: Boolean
         get() = prefs.getBoolean("genre_cloud", false)
         set(value) = prefs.edit { putBoolean("genre_cloud", value) }
@@ -293,6 +298,10 @@ class Prefs(context: Context, private val scope: () -> String = { "" }) {
     var likedIds: Set<Long>
         get() = prefs.getStringSet(own("liked"), emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
         set(value) = prefs.edit { putStringSet(own("liked"), value.map { it.toString() }.toSet()) }
+    /** What you asked never to hear, as `kind:ref`, for shuffling kept songs offline. */
+    var blocked: Set<String>
+        get() = prefs.getStringSet(own("blocked"), emptySet()).orEmpty()
+        set(value) = prefs.edit { putStringSet(own("blocked"), value) }
     /** The playlists as last seen, for adding to while offline. */
     var playlists: String?
         get() = prefs.getString(own("playlists"), null)
@@ -300,6 +309,10 @@ class Prefs(context: Context, private val scope: () -> String = { "" }) {
     var visuals: Int
         get() = prefs.getInt("visuals", 0)
         set(value) = prefs.edit { putInt("visuals", value) }
+    /** The MilkDrop preset chosen (`own:<name>`, `added:<name>`), or empty for the style. */
+    var visualsMilk: String
+        get() = prefs.getString("visuals_milk", "").orEmpty()
+        set(value) = prefs.edit { putString("visuals_milk", value) }
     /** Full screen moves through the styles by itself. */
     var visualsAuto: Boolean
         get() = prefs.getBoolean("visuals_auto", false)
@@ -415,7 +428,11 @@ enum class WhenAway { Nothing, Lock, Delete }
 /** What the admin's rules say to do with kept songs, given the last word from the server. */
 fun whenAway(lastContact: Long, now: Long, rules: KeepRules): WhenAway {
     // Never having reached the server isn't being away.
-    if (lastContact == 0L || now - lastContact <= rules.awayDays * DAY_MS) return WhenAway.Nothing
+    if (lastContact == 0L) return WhenAway.Nothing
+    // A clock set back to before the last word from the server can't count
+    // as just now: it counts as away for good.
+    val rolledBack = now < lastContact - DAY_MS
+    if (!rolledBack && now - lastContact <= rules.awayDays * DAY_MS) return WhenAway.Nothing
     return when (rules.away) {
         "off" -> WhenAway.Nothing
         "delete" -> WhenAway.Delete
@@ -595,12 +612,26 @@ class OfflineStore(
             } catch (_: IOException) {
                 // An older server: the language stays as it was.
             }
-        } catch (_: IOException) {
-            when (whenAway(prefs.lastContact, now, prefs.keepRules)) {
-                WhenAway.Nothing -> prefs.awayLocked = false
-                WhenAway.Lock -> prefs.awayLocked = true
-                WhenAway.Delete -> deleteEverything()
+        } catch (e: ApiException) {
+            // The server answered and said no (this account may no longer use
+            // GO): kept songs lock until it says yes again. Other answers
+            // (the server unwell) count as not reaching it.
+            if (e.status == 401 || e.status == 403) {
+                prefs.awayLocked = true
+            } else {
+                away(now)
             }
+        } catch (_: IOException) {
+            away(now)
+        }
+    }
+
+    /** The server couldn't be reached: what the admin's rules say to do. */
+    private suspend fun away(now: Long) {
+        when (whenAway(prefs.lastContact, now, prefs.keepRules)) {
+            WhenAway.Nothing -> prefs.awayLocked = false
+            WhenAway.Lock -> prefs.awayLocked = true
+            WhenAway.Delete -> deleteEverything()
         }
     }
 

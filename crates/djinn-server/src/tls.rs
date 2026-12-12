@@ -35,10 +35,17 @@ pub const ENCRYPTION: &str = "go_encryption";
 const CERTIFICATE: &str = "djinn.crt";
 const KEY: &str = "djinn.key";
 /// How long a connection has to say anything.
-const FIRST_BYTE: Duration = Duration::from_secs(30);
+const FIRST_BYTE: Duration = Duration::from_secs(10);
 const HANDSHAKE: Duration = Duration::from_secs(10);
 /// Connections still deciding what they are; more than this are dropped.
+/// One address gets only a few of them, so a silent crowd from one place
+/// can't keep everyone else out.
 const MAX_UNDECIDED: usize = 256;
+const MAX_UNDECIDED_FROM_ONE: usize = 16;
+/// A connection with nothing read or written for this long is closed. Live
+/// updates send a keep-alive every 15 seconds and streams send all the time,
+/// so only connections held open doing nothing reach it.
+const IDLE: Duration = Duration::from_secs(5 * 60);
 /// A client gets this long to finish sending its first request's headers.
 const REQUEST_HEAD: Duration = Duration::from_secs(30);
 /// Connections open at once on a port, and from one address (a proxy counts as
@@ -270,7 +277,24 @@ impl RequestHead {
 struct Held {
     inner: Box<dyn Stream>,
     head: Option<RequestHead>,
+    /// Closes the connection after IDLE with nothing read or written.
+    idle: Pin<Box<Sleep>>,
     _open: Open,
+}
+
+impl Held {
+    fn new(inner: Box<dyn Stream>, head: Duration, open: Open) -> Self {
+        Self {
+            inner,
+            head: Some(RequestHead::new(head)),
+            idle: Box::pin(tokio::time::sleep(IDLE)),
+            _open: open,
+        }
+    }
+
+    fn busy(&mut self) {
+        self.idle.as_mut().reset(tokio::time::Instant::now() + IDLE);
+    }
 }
 
 impl AsyncRead for Held {
@@ -282,6 +306,13 @@ impl AsyncRead for Held {
         let this = self.get_mut();
         let before = buf.filled().len();
         let polled = Pin::new(&mut this.inner).poll_read(cx, buf);
+        match &polled {
+            Poll::Ready(Ok(())) if buf.filled().len() > before => this.busy(),
+            Poll::Pending if this.idle.as_mut().poll(cx).is_ready() => {
+                return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+            }
+            _ => {}
+        }
         if let Some(head) = &mut this.head {
             match &polled {
                 Poll::Ready(Ok(())) => {
@@ -307,7 +338,12 @@ impl AsyncWrite for Held {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+        let this = self.get_mut();
+        let polled = Pin::new(&mut this.inner).poll_write(cx, buf);
+        if matches!(polled, Poll::Ready(Ok(n)) if n > 0) {
+            this.busy();
+        }
+        polled
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -323,7 +359,12 @@ impl AsyncWrite for Held {
         cx: &mut Context<'_>,
         bufs: &[IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().inner).poll_write_vectored(cx, bufs)
+        let this = self.get_mut();
+        let polled = Pin::new(&mut this.inner).poll_write_vectored(cx, bufs);
+        if matches!(polled, Poll::Ready(Ok(n)) if n > 0) {
+            this.busy();
+        }
+        polled
     }
 
     fn is_write_vectored(&self) -> bool {
@@ -405,7 +446,11 @@ async fn accept_loop(
     ready: mpsc::Sender<(Box<dyn Stream>, Peer)>,
     limits: Limits,
 ) {
-    let undecided = Arc::new(Semaphore::new(MAX_UNDECIDED));
+    let undecided = Openings::new(Limits {
+        open: MAX_UNDECIDED,
+        from_one_address: MAX_UNDECIDED_FROM_ONE,
+        request_head: limits.request_head,
+    });
     let openings = Openings::new(limits);
     loop {
         let (stream, peer) = match tcp.accept().await {
@@ -417,10 +462,11 @@ async fn accept_loop(
                 continue;
             }
         };
-        let Some(open) = openings.open(peer.ip().to_canonical()) else {
+        let ip = peer.ip().to_canonical();
+        let Some(permit) = undecided.open(ip) else {
             continue;
         };
-        let Ok(permit) = Arc::clone(&undecided).try_acquire_owned() else {
+        let Some(open) = openings.open(ip) else {
             continue;
         };
         // Notices phones that went away without saying so, which would
@@ -435,11 +481,7 @@ async fn accept_loop(
             let sorted = sort(stream, &encryption).await;
             drop(permit);
             if let Some((inner, tls)) = sorted {
-                let held: Box<dyn Stream> = Box::new(Held {
-                    inner,
-                    head: Some(RequestHead::new(limits.request_head)),
-                    _open: open,
-                });
+                let held: Box<dyn Stream> = Box::new(Held::new(inner, limits.request_head, open));
                 let _ = ready.send((held, Peer { addr: peer, tls })).await;
             }
         });

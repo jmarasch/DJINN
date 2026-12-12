@@ -36,12 +36,60 @@ pub fn router() -> Router<AppState> {
             get(my_sessions).delete(end_my_other_sessions),
         )
         .route("/me/sessions/{session}", delete(end_my_session))
+        .route("/me/admin-level", get(admin_level).put(set_admin_level))
         .route(
             "/me/app-password",
             get(app_password)
                 .post(new_app_password)
                 .delete(remove_app_password),
         )
+}
+
+/// How much of Admin an admin sees: `basic` (everyday settings) or
+/// `advanced` (everything). Only what's shown changes; hidden settings keep
+/// working. Each admin's own, `basic` until they choose Advanced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AdminLevel {
+    Basic,
+    Advanced,
+}
+
+fn admin_level_key(user: i64) -> String {
+    format!("admin_level.{user}")
+}
+
+#[derive(Serialize, Deserialize)]
+struct LevelBody {
+    level: AdminLevel,
+}
+
+async fn admin_level(
+    AdminUser(me): AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<LevelBody>> {
+    let stored = state.store.get_setting(&admin_level_key(me.id)).await?;
+    let level = match stored.as_deref() {
+        Some("advanced") => AdminLevel::Advanced,
+        _ => AdminLevel::Basic,
+    };
+    Ok(Json(LevelBody { level }))
+}
+
+async fn set_admin_level(
+    AdminUser(me): AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<LevelBody>,
+) -> ApiResult<Json<LevelBody>> {
+    let value = match body.level {
+        AdminLevel::Basic => "basic",
+        AdminLevel::Advanced => "advanced",
+    };
+    state
+        .store
+        .set_setting(&admin_level_key(me.id), value)
+        .await?;
+    Ok(Json(body))
 }
 
 async fn list_roles(
@@ -382,6 +430,42 @@ mod tests {
     use crate::test_util::{call, get_body, session};
     use axum::http::Method;
     use djinn_store::Role;
+
+    #[tokio::test]
+    async fn each_admin_has_their_own_level() {
+        let state = AppState::for_tests().await;
+        let ana = session(&state, "ana", Role::Admin).await;
+        let bo = session(&state, "bo", Role::Admin).await;
+        let sam = session(&state, "sam", Role::User).await;
+        let (_, text) = get_body(&state, "/api/me/admin-level", &ana).await;
+        assert_eq!(text, r#"{"level":"basic"}"#, "a new admin starts on Basic");
+        let advanced = Some(r#"{"level":"advanced"}"#);
+        let (status, _) = call(
+            &state,
+            Method::PUT,
+            "/api/me/admin-level",
+            advanced,
+            Some(&ana),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, text) = get_body(&state, "/api/me/admin-level", &ana).await;
+        assert_eq!(text, r#"{"level":"advanced"}"#);
+        let (_, text) = get_body(&state, "/api/me/admin-level", &bo).await;
+        assert_eq!(text, r#"{"level":"basic"}"#, "another admin's stays theirs");
+        let (status, _) = call(
+            &state,
+            Method::PUT,
+            "/api/me/admin-level",
+            advanced,
+            Some(&sam),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let odd = Some(r#"{"level":"expert"}"#);
+        let (status, _) = call(&state, Method::PUT, "/api/me/admin-level", odd, Some(&bo)).await;
+        assert!(status.is_client_error());
+    }
 
     #[tokio::test]
     async fn roles_invites_and_signups() {

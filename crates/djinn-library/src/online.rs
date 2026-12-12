@@ -493,7 +493,7 @@ impl Services {
             {
                 continue;
             }
-            let Ok(bytes) = response.bytes().await else {
+            let Ok(bytes) = crate::fetch::body(response, crate::fetch::MAX_IMAGE).await else {
                 continue;
             };
             if bytes.len() > 20 * 1024 * 1024 {
@@ -534,6 +534,7 @@ impl Services {
             reqwest::Client::builder()
                 .user_agent(agent)
                 .timeout(Duration::from_secs(15))
+                .redirect(crate::fetch::redirects())
                 .build()
                 .map_err(|e| LibraryError::Task(format!("http client: {e}")))
         };
@@ -681,13 +682,15 @@ impl Services {
             Err(_) => return Fetch::Failed,
         };
         match response.status() {
-            s if s.is_success() => match response.bytes().await {
-                Ok(bytes) if art::mime_type(&bytes).starts_with("image/") => {
-                    Fetch::Found(bytes.to_vec())
+            s if s.is_success() => {
+                match crate::fetch::body(response, crate::fetch::MAX_IMAGE).await {
+                    Ok(bytes) if art::mime_type(&bytes).starts_with("image/") => {
+                        Fetch::Found(bytes.to_vec())
+                    }
+                    Ok(_) => Fetch::NotFound,
+                    Err(_) => Fetch::Failed,
                 }
-                Ok(_) => Fetch::NotFound,
-                Err(_) => Fetch::Failed,
-            },
+            }
             reqwest::StatusCode::NOT_FOUND => Fetch::NotFound,
             _ => Fetch::Failed,
         }
@@ -748,10 +751,13 @@ impl Services {
         let (Some(url), Some(page)) = (image.thumburl, image.descriptionurl) else {
             return Fetch::NotFound;
         };
+        if !crate::fetch::on_host(&url, "upload.wikimedia.org") {
+            return Fetch::NotFound;
+        }
         let Some(response) = send(self.web.get(url)).await else {
             return Fetch::Failed;
         };
-        match response.bytes().await {
+        match crate::fetch::body(response, crate::fetch::MAX_IMAGE).await {
             Ok(bytes) if art::mime_type(&bytes).starts_with("image/") => {
                 Fetch::Found(CommonsPhoto {
                     bytes: bytes.to_vec(),
@@ -807,6 +813,7 @@ impl Services {
                 let credit = i.credit();
                 Some((i.thumburl?, credit, i.descriptionurl?))
             })
+            .filter(|(url, ..)| crate::fetch::on_host(url, "upload.wikimedia.org"))
             .take(options.max_count)
             .collect();
         // A few at a time: the images come from Commons' file servers, not
@@ -820,7 +827,9 @@ impl Services {
                 let request = self.web.get(url);
                 jobs.spawn(async move {
                     let bytes = match send(request).await {
-                        Some(response) => response.bytes().await.ok(),
+                        Some(response) => crate::fetch::body(response, crate::fetch::MAX_IMAGE)
+                            .await
+                            .ok(),
                         None => None,
                     };
                     (i, bytes, credit, page)
@@ -884,6 +893,9 @@ impl Services {
         };
         let mut answer = None;
         for url in deezer_picture_urls(url) {
+            if !crate::fetch::on_host(&url, "dzcdn.net") {
+                continue;
+            }
             if let Some(response) = send(self.web.get(&url)).await {
                 answer = Some(response);
                 break;
@@ -892,10 +904,8 @@ impl Services {
         let Some(response) = answer else {
             return Fetch::Failed;
         };
-        match response.bytes().await {
-            Ok(bytes) if art::mime_type(&bytes).starts_with("image/") => {
-                Fetch::Found(bytes.to_vec())
-            }
+        match crate::fetch::body(response, crate::fetch::MAX_IMAGE).await {
+            Ok(bytes) if art::mime_type(&bytes).starts_with("image/") => Fetch::Found(bytes),
             Ok(_) => Fetch::NotFound,
             Err(_) => Fetch::Failed,
         }

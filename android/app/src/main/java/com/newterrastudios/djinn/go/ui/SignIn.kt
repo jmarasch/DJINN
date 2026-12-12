@@ -117,7 +117,7 @@ fun ConnectScreen(
     val finder = remember { ServerFinder(context) }
     val heard by finder.servers.collectAsState()
     // A known server may have moved; its certificate proves it's the same one.
-    LaunchedEffect(heard) { heard.forEach { account.moved(it.id, it.address) } }
+    LaunchedEffect(heard) { heard.forEach { account.followIfSame(it.id, it.address) } }
     val found = heard.filter { server -> saved.none { it.id == server.id } }
     LaunchedEffect(Unit) {
         // Newer Android only lets an app hear the network with permission.

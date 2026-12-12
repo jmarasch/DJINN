@@ -9,7 +9,11 @@
 //! waiting, accepted (with the room to play), or "unknown node", which after
 //! being accepted means kicked: the node wipes its cache at once. Once
 //! accepted, the node's page only shows status, so nobody on the network can
-//! repoint it; leaving goes through Main's Kick.
+//! repoint it; leaving goes through Main's Kick. Before that (waiting,
+//! declined, kicked) only its owner may point it at a Main: the browser
+//! that set it up or paired it (`OWNER_COOKIE`), the node's own screen and
+//! tray, or someone who types the owner code it shows there and on its
+//! console. Only a node that's never had a Main is anyone's.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -180,6 +184,9 @@ pub struct FoundMain {
     pub joining: bool,
 }
 
+/// Manage cookies: until when each works, and the address it works from.
+type Managers = std::collections::HashMap<String, (std::time::Instant, Option<String>)>;
+
 /// The node's running parts.
 #[derive(Clone)]
 pub struct Node {
@@ -206,7 +213,9 @@ pub struct Node {
     held: Arc<AtomicBool>,
     /// Browsers let in to manage this node (by a link from Main's Admin >
     /// Nodes > Manage), and until when.
-    managers: Arc<Mutex<std::collections::HashMap<String, std::time::Instant>>>,
+    /// The address each was let in from: the cookie only works from there,
+    /// since the node's page is plain HTTP on the home network.
+    managers: Arc<Mutex<Managers>>,
     /// Putting an update from Main in place now; and when the last try
     /// failed, so it isn't tried again on every check-in.
     updating: Arc<AtomicBool>,
@@ -218,7 +227,18 @@ pub struct Node {
     levels: djinn_engine::Levels,
     /// Helping with AI lyrics while idle.
     ai: Arc<crate::node_ai::Helper>,
+    /// Takes unsigned test builds from Main (`[node] test_builds` in its
+    /// own config), not only signed releases.
+    test_builds: bool,
+    /// When wrong owner codes were typed lately.
+    code_misses: Arc<Mutex<VecDeque<std::time::Instant>>>,
+    /// The MilkDrop presets and textures Main says to keep copies of (None
+    /// until a Main that says so answers).
+    milk_wanted: Arc<Mutex<Option<MilkWanted>>>,
 }
+
+/// Presets, then textures, by name and version.
+type MilkWanted = (Vec<crate::milkdrop::Kept>, Vec<crate::milkdrop::Kept>);
 
 /// After a failed update, how long before trying again.
 const UPDATE_RETRY: Duration = Duration::from_secs(10 * 60);
@@ -227,6 +247,69 @@ const UPDATE_RETRY: Duration = Duration::from_secs(10 * 60);
 const MANAGE_COOKIE: &str = "djinn_node_manage";
 /// How long a browser stays let in after opening a manage link.
 const MANAGE_FOR: Duration = Duration::from_secs(12 * 60 * 60);
+
+/// The cookie that says a browser owns this node: it set the node up, or
+/// paired it, or was given the owner code. Only an owner (or the node's own
+/// screen and tray) may point a node that hasn't joined at a Main; a node
+/// that's never had one is anyone's, like a fresh install's setup page.
+pub const OWNER_COOKIE: &str = "djinn_node_owner";
+/// SHA-256 of each owner cookie handed out, newest first, one per line.
+const NODE_OWNERS: &str = "node_owners";
+const OWNERS_KEPT: usize = 8;
+/// Set on the node's Dev page by its owner: "1" takes Main's unsigned test
+/// builds. Never from Main: that would let Main choose the node's program.
+const NODE_TEST_BUILDS: &str = "node_test_builds";
+/// The owner code, shown on the node's own screen and console.
+const NODE_OWNER_CODE: &str = "node_owner_code";
+const CODE_LETTERS: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
+/// Wrong owner codes allowed in CODE_WINDOW, from anyone.
+const CODE_TRIES: usize = 10;
+const CODE_WINDOW: Duration = Duration::from_secs(10 * 60);
+
+/// The node's owner code ("abcd-efgh"), made the first time.
+pub async fn owner_code(store: &Store) -> anyhow::Result<String> {
+    if let Some(code) = store
+        .get_setting(NODE_OWNER_CODE)
+        .await?
+        .filter(|c| !c.is_empty())
+    {
+        return Ok(code);
+    }
+    let letters = crate::security::random_text(8, CODE_LETTERS)?;
+    let code = format!("{}-{}", &letters[..4], &letters[4..]);
+    store.set_setting(NODE_OWNER_CODE, &code).await?;
+    Ok(code)
+}
+
+/// A new owner cookie, kept (as its hash) among the last few: the
+/// Set-Cookie header value for it.
+pub async fn new_owner(store: &Store) -> anyhow::Result<String> {
+    let value = crate::security::random_hex(32)?;
+    let hash = crate::security::hex(&Sha256::digest(value.as_bytes()));
+    let kept = store.get_setting(NODE_OWNERS).await?.unwrap_or_default();
+    let owners: Vec<&str> = std::iter::once(hash.as_str())
+        .chain(kept.lines().filter(|l| !l.is_empty()))
+        .take(OWNERS_KEPT)
+        .collect();
+    store.set_setting(NODE_OWNERS, &owners.join("\n")).await?;
+    // Ten years: an owner is an owner until the node is set up again.
+    Ok(format!(
+        "{OWNER_COOKIE}={value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=315360000"
+    ))
+}
+
+/// Whether a code typed matches the owner code, ignoring capitals, spaces
+/// and the dash.
+fn same_code(typed: &str, code: &str) -> bool {
+    let plain = |s: &str| -> String {
+        s.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|c| c.to_ascii_lowercase())
+            .collect()
+    };
+    let (typed, code) = (plain(typed), plain(code));
+    !code.is_empty() && crate::security::same_secret(typed.as_bytes(), code.as_bytes())
+}
 
 impl Node {
     pub async fn new(store: Store, cache_dir: PathBuf) -> anyhow::Result<Node> {
@@ -296,7 +379,30 @@ impl Node {
                     .parent()
                     .map_or_else(|| PathBuf::from("ai-listener"), |d| d.join("ai-listener")),
             )?),
+            test_builds: false,
+            code_misses: Arc::default(),
+            milk_wanted: Arc::default(),
         })
+    }
+
+    /// Takes unsigned test builds: its config says so, or its owner switched
+    /// it on on the node's Dev page.
+    async fn takes_test_builds(&self) -> bool {
+        self.test_builds
+            || self
+                .store
+                .get_setting(NODE_TEST_BUILDS)
+                .await
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("1")
+    }
+
+    /// Lets this node take unsigned test builds from Main.
+    pub fn with_test_builds(mut self, allowed: bool) -> Self {
+        self.test_builds = allowed;
+        self
     }
 
     /// The AI lyrics helper.
@@ -397,6 +503,46 @@ impl Node {
         self.store.set_setting(NODE_ID, &id).await?;
         self.store.set_setting(NODE_SECRET, &secret).await?;
         Ok((id, secret))
+    }
+
+    /// Whether this browser holds an owner cookie.
+    async fn is_owner(&self, headers: &axum::http::HeaderMap) -> bool {
+        let Some(value) = cookie_value(headers, OWNER_COOKIE) else {
+            return false;
+        };
+        let hash = crate::security::hex(&Sha256::digest(value.as_bytes()));
+        let kept = self
+            .store
+            .get_setting(NODE_OWNERS)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        kept.lines()
+            .any(|owner| crate::security::same_secret(owner.as_bytes(), hash.as_bytes()))
+    }
+
+    /// Checks a typed owner code, refusing everyone for a while after too
+    /// many wrong ones.
+    async fn check_code(&self, typed: &str) -> Result<(), String> {
+        let now = std::time::Instant::now();
+        let too_many = self.code_misses.lock().is_ok_and(|mut misses| {
+            while misses.front().is_some_and(|at| now - *at > CODE_WINDOW) {
+                misses.pop_front();
+            }
+            misses.len() >= CODE_TRIES
+        });
+        if too_many {
+            return Err("too many wrong codes: try again in a few minutes".into());
+        }
+        let code = owner_code(&self.store).await.map_err(|e| e.to_string())?;
+        if same_code(typed, &code) {
+            return Ok(());
+        }
+        if let Ok(mut misses) = self.code_misses.lock() {
+            misses.push_back(now);
+        }
+        Err("that isn't this node's code".into())
     }
 
     /// Points this node at a Main and asks to join. Not once joined: that
@@ -531,7 +677,7 @@ impl Node {
                     "name": status.name,
                     "secret": secret,
                     "version": env!("DJINN_RELEASE_VERSION"),
-                    "platform": format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+                    "platform": platform(),
                 });
                 client
                     .post(format!("{main}/api/nodes/join"))
@@ -638,6 +784,15 @@ impl Node {
             s.visuals = serde_json::from_value(answer["visuals"].clone()).ok();
             s.rooms = serde_json::from_value(answer["rooms"].clone()).unwrap_or_default();
         });
+        if answer.get("milkdrop").is_some() {
+            let wanted = (
+                serde_json::from_value(answer["milkdrop"].clone()).unwrap_or_default(),
+                serde_json::from_value(answer["milkdrop_textures"].clone()).unwrap_or_default(),
+            );
+            if let Ok(mut milk) = self.milk_wanted.lock() {
+                *milk = Some(wanted);
+            }
+        }
         if let Ok(mut page) = MAIN_PAGE.lock() {
             *page = self
                 .status()
@@ -752,7 +907,8 @@ impl Node {
         Ok(false)
     }
 
-    /// Takes a newer DJINN from Main: downloads it over the pinned
+    /// Takes a newer DJINN from Main: checks it's a signed release (or a
+    /// test build this node allows), downloads it over the pinned
     /// connection, checks its sum, puts it in place and starts again.
     fn start_update(&self, update: crate::node_builds::NodeUpdate) {
         let recently_failed = self
@@ -781,6 +937,12 @@ impl Node {
         &self,
         update: &crate::node_builds::NodeUpdate,
     ) -> Result<(), String> {
+        crate::node_builds::may_install(
+            update,
+            env!("DJINN_RELEASE_VERSION"),
+            &platform(),
+            self.takes_test_builds().await,
+        )?;
         let (main, pin) = self
             .joined_main()
             .await
@@ -1055,6 +1217,40 @@ impl Node {
         }
     }
 
+    /// Where copies of Main's installed MilkDrop presets and their textures
+    /// are kept (inside the cache, so a kicked node loses them too).
+    fn milk_dir(&self) -> PathBuf {
+        self.cache_dir.join("milkdrop")
+    }
+
+    /// Keeps copies of the MilkDrop presets installed on Main and the
+    /// textures they use, so the screen draws them without asking Main
+    /// (and while Main is away).
+    async fn run_milkdrop(self) {
+        loop {
+            let wanted = self.milk_wanted.lock().ok().and_then(|w| w.clone());
+            if let Some((presets, textures)) = wanted {
+                if let Some((main, client, auth)) = self.main_client(Duration::from_secs(60)).await
+                {
+                    let dir = self.milk_dir();
+                    let fetch = |path: String| {
+                        let request = client
+                            .get(format!("{main}{path}"))
+                            .header("authorization", auth.clone());
+                        async move {
+                            let answer = request.send().await?.error_for_status()?;
+                            anyhow::Ok(answer.bytes().await?.to_vec())
+                        }
+                    };
+                    if let Err(e) = keep_milkdrop(&dir, &presets, &textures, fetch).await {
+                        tracing::debug!(error = %format!("{e:#}"), "couldn't copy MilkDrop presets");
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(15)).await;
+        }
+    }
+
     /// Downloads one song into the cache.
     async fn fetch(
         &self,
@@ -1254,7 +1450,7 @@ impl Node {
     /// Sends settings changed on this node's page to Main, which keeps them.
     /// Asks Main whether a manage link is real and for this node; if so,
     /// lets the browser in and gives back its cookie value.
-    async fn let_in(&self, token: &str) -> Result<String, String> {
+    async fn let_in(&self, token: &str, from: Option<String>) -> Result<String, String> {
         let (main, pin) = self
             .joined_main()
             .await
@@ -1275,8 +1471,8 @@ impl Node {
         let cookie = crate::security::random_hex(16).map_err(|e| e.to_string())?;
         if let Ok(mut managers) = self.managers.lock() {
             let now = std::time::Instant::now();
-            managers.retain(|_, until| *until > now);
-            managers.insert(cookie.clone(), now + MANAGE_FOR);
+            managers.retain(|_, (until, _)| *until > now);
+            managers.insert(cookie.clone(), (now + MANAGE_FOR, from));
         }
         Ok(cookie)
     }
@@ -1287,9 +1483,12 @@ impl Node {
             return false;
         };
         let now = std::time::Instant::now();
-        self.managers
-            .lock()
-            .is_ok_and(|managers| managers.get(&cookie).is_some_and(|until| *until > now))
+        let from = peer_of(headers);
+        self.managers.lock().is_ok_and(|managers| {
+            managers
+                .get(&cookie)
+                .is_some_and(|(until, at)| *until > now && *at == from)
+        })
     }
 
     async fn save_audio(&self, audio: &crate::nodes::AudioSettings) -> Result<(), String> {
@@ -1591,6 +1790,11 @@ fn plain_error(e: &reqwest::Error) -> String {
     }
 }
 
+/// This computer's system and processor, as nodes tell Main ("linux-aarch64").
+fn platform() -> String {
+    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
 /// Main's base URL from what was typed: "192.168.1.10", "djinn.local:8066",
 /// "http://..." all become "https://host:port" (nodes always encrypt).
 pub fn main_url(typed: &str) -> Option<String> {
@@ -1750,6 +1954,8 @@ pub fn router(node: Node) -> Router {
         .route("/api/node/join/qr.svg", get(join_qr))
         .route("/api/node/connect", post(connect))
         .route("/api/node/ask-again", post(ask_again))
+        .route("/api/node/owner", get(owner_state).post(become_owner))
+        .route("/api/node/dev", get(dev_options).put(set_dev_options))
         .route("/api/node/audio", get(get_audio).put(put_audio))
         .route(
             "/api/node/manage",
@@ -1761,6 +1967,10 @@ pub fn router(node: Node) -> Router {
         .route("/api/node/restart", post(restart))
         .route("/api/node/reboot", post(reboot))
         .route("/api/node/levels", get(levels))
+        .route("/api/node/milkdrop", get(milkdrop_list))
+        .route("/api/node/milkdrop/{name}", get(milkdrop_text))
+        .route("/api/node/milkdrop-textures", get(milkdrop_textures))
+        .route("/api/node/milkdrop-textures/{name}", get(milkdrop_texture))
         // The AI lyrics helper's worker, passed on to Main.
         .route("/api/ai-work/next", post(crate::node_ai::next))
         .route("/api/ai-work/song/{id}", get(crate::node_ai::song))
@@ -1768,7 +1978,34 @@ pub fn router(node: Node) -> Router {
         .fallback(crate::web::static_handler)
         .layer(axum::middleware::from_fn(crate::security::same_origin))
         .layer(axum::middleware::from_fn(node_headers))
+        .layer(axum::middleware::from_fn(note_peer))
         .with_state(node)
+}
+
+/// Where the node's page notes the address a request came from, for the
+/// manage cookie. Whatever a browser sent under this name is dropped first.
+const PEER_HEADER: &str = "x-djinn-node-peer";
+
+async fn note_peer(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    request.headers_mut().remove(PEER_HEADER);
+    let peer = request
+        .extensions()
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| c.0.ip().to_canonical().to_string());
+    if let Some(value) = peer.and_then(|p| axum::http::HeaderValue::from_str(&p).ok()) {
+        request.headers_mut().insert(PEER_HEADER, value);
+    }
+    next.run(request).await
+}
+
+fn peer_of(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get(PEER_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
 }
 
 /// The same security headers as Main's pages, with the node's own policy.
@@ -1777,8 +2014,14 @@ async fn node_headers(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    let path = request.uri().path().to_owned();
     let mut response = next.run(request).await;
-    crate::security::set_headers(response.headers_mut(), crate::security::NODE_CSP, false);
+    crate::security::set_page_headers(
+        response.headers_mut(),
+        &path,
+        crate::security::NODE_CSP,
+        false,
+    );
     response
 }
 
@@ -1786,10 +2029,277 @@ async fn node_headers(
 /// (`node_audio::levels_events`). Nothing private, so no sign-in.
 async fn levels(
     State(node): State<Node>,
+    axum::extract::Query(query): axum::extract::Query<LevelsQuery>,
 ) -> axum::response::sse::Sse<
     impl futures_util::Stream<Item = Result<axum::response::sse::Event, std::convert::Infallible>>,
 > {
-    crate::node_audio::levels_events(node.levels)
+    crate::node_audio::levels_events(node.levels, query.full)
+}
+
+/// The MilkDrop presets installed on Main, for the screen settings here
+/// (the copies kept here while Main is away).
+async fn milkdrop_list(State(node): State<Node>) -> axum::response::Response {
+    let answer = from_main(&node, "/api/nodes/milkdrop".to_owned()).await;
+    if answer.status().is_success() {
+        return answer;
+    }
+    let kept = read_kept(&node.milk_dir());
+    let list: Vec<serde_json::Value> = kept
+        .presets
+        .keys()
+        .map(|name| serde_json::json!({ "name": name, "group": "", "bytes": 0, "installed": true }))
+        .collect();
+    axum::Json(list).into_response()
+}
+
+/// The textures kept here (Main's, until the first copies are made).
+async fn milkdrop_textures(State(node): State<Node>) -> axum::response::Response {
+    let kept = read_kept(&node.milk_dir());
+    if kept.textures.is_empty() {
+        return from_main(&node, "/api/nodes/milkdrop-textures".to_owned()).await;
+    }
+    let list: Vec<serde_json::Value> = kept
+        .textures
+        .iter()
+        .map(|(name, version)| serde_json::json!({ "name": name, "bytes": 0, "version": version }))
+        .collect();
+    axum::Json(list).into_response()
+}
+
+/// A texture: the copy kept here, else Main's.
+async fn milkdrop_texture(
+    State(node): State<Node>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> axum::response::Response {
+    if !crate::milkdrop::name_ok(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let dir = node.milk_dir().join("textures");
+    if let Some((bytes, kind)) = kept_texture(&dir, &name) {
+        return (
+            [
+                (axum::http::header::CONTENT_TYPE, kind),
+                (axum::http::header::CACHE_CONTROL, "no-cache"),
+            ],
+            bytes,
+        )
+            .into_response();
+    }
+    from_main(
+        &node,
+        format!("/api/nodes/milkdrop-textures/{}", url_part(&name)),
+    )
+    .await
+}
+
+/// An added MilkDrop preset's text from Main, for this node's screen.
+async fn milkdrop_text(
+    State(node): State<Node>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+) -> axum::response::Response {
+    if !crate::milkdrop::name_ok(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let copy = node.milk_dir().join("presets").join(format!("{name}.milk"));
+    if let Ok(bytes) = std::fs::read(&copy) {
+        return (
+            [
+                (
+                    axum::http::header::CONTENT_TYPE,
+                    "text/plain; charset=utf-8",
+                ),
+                (axum::http::header::CACHE_CONTROL, "no-cache"),
+            ],
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
+            .into_response();
+    }
+    from_main(&node, format!("/api/nodes/milkdrop/{}", url_part(&name))).await
+}
+
+/// A name as one part of an address.
+fn url_part(name: &str) -> String {
+    name.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// What's kept in the MilkDrop copies' folder: each preset's and texture's
+/// version, as Main gave it.
+#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+struct KeptMilk {
+    presets: std::collections::BTreeMap<String, String>,
+    textures: std::collections::BTreeMap<String, String>,
+}
+
+const KEPT_MILK: &str = "kept.json";
+/// The biggest copy taken (a texture is at most a few MB).
+const MAX_MILK_COPY: usize = 16 * 1024 * 1024;
+
+fn read_kept(dir: &Path) -> KeptMilk {
+    std::fs::read(dir.join(KEPT_MILK))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
+}
+
+fn write_kept(dir: &Path, kept: &KeptMilk) -> std::io::Result<()> {
+    let partial = dir.join(format!("{KEPT_MILK}.part"));
+    std::fs::write(&partial, serde_json::to_vec(kept)?)?;
+    std::fs::rename(partial, dir.join(KEPT_MILK))
+}
+
+/// A kept texture's bytes and type, found by name (any case).
+fn kept_texture(dir: &Path, name: &str) -> Option<(Vec<u8>, &'static str)> {
+    for (ext, kind) in [("png", "image/png"), ("jpg", "image/jpeg")] {
+        let entries = std::fs::read_dir(dir).ok()?;
+        let found = entries.flatten().find(|e| {
+            e.file_name()
+                .to_str()
+                .and_then(|f| f.strip_suffix(&format!(".{ext}")))
+                .is_some_and(|stem| stem.eq_ignore_ascii_case(name))
+        });
+        if let Some(entry) = found {
+            return Some((std::fs::read(entry.path()).ok()?, kind));
+        }
+    }
+    None
+}
+
+/// Brings the copies in line with what Main lists: fetches new and changed
+/// ones with `fetch` (a path on Main to its bytes), and removes the rest.
+async fn keep_milkdrop<F, Fut>(
+    dir: &Path,
+    presets: &[crate::milkdrop::Kept],
+    textures: &[crate::milkdrop::Kept],
+    fetch: F,
+) -> anyhow::Result<()>
+where
+    F: Fn(String) -> Fut,
+    Fut: std::future::Future<Output = anyhow::Result<Vec<u8>>>,
+{
+    let preset_dir = dir.join("presets");
+    let texture_dir = dir.join("textures");
+    std::fs::create_dir_all(&preset_dir)?;
+    std::fs::create_dir_all(&texture_dir)?;
+    let mut kept = read_kept(dir);
+    let before = serde_json::to_vec(&kept)?;
+    // Gone from Main's list: removed here.
+    kept.presets.retain(|name, _| {
+        let wanted = presets.iter().any(|p| &p.name == name);
+        if !wanted {
+            let _ = std::fs::remove_file(preset_dir.join(format!("{name}.milk")));
+        }
+        wanted
+    });
+    kept.textures.retain(|name, _| {
+        let wanted = textures.iter().any(|t| &t.name == name);
+        if !wanted {
+            for ext in ["png", "jpg"] {
+                let _ = std::fs::remove_file(texture_dir.join(format!("{name}.{ext}")));
+            }
+        }
+        wanted
+    });
+    for preset in presets {
+        if !crate::milkdrop::name_ok(&preset.name)
+            || kept.presets.get(&preset.name) == Some(&preset.version)
+        {
+            continue;
+        }
+        let bytes = fetch(format!("/api/nodes/milkdrop/{}", url_part(&preset.name))).await?;
+        if bytes.len() > MAX_MILK_COPY {
+            continue;
+        }
+        let partial = preset_dir.join(format!(".{}.part", preset.name));
+        std::fs::write(&partial, &bytes)?;
+        std::fs::rename(&partial, preset_dir.join(format!("{}.milk", preset.name)))?;
+        kept.presets
+            .insert(preset.name.clone(), preset.version.clone());
+        write_kept(dir, &kept)?;
+    }
+    for texture in textures {
+        if !crate::milkdrop::name_ok(&texture.name)
+            || kept.textures.get(&texture.name) == Some(&texture.version)
+        {
+            continue;
+        }
+        let bytes = fetch(format!(
+            "/api/nodes/milkdrop-textures/{}",
+            url_part(&texture.name)
+        ))
+        .await?;
+        if bytes.len() > MAX_MILK_COPY {
+            continue;
+        }
+        let ext = if bytes.starts_with(b"\x89PNG") {
+            "png"
+        } else {
+            "jpg"
+        };
+        for old in ["png", "jpg"] {
+            let _ = std::fs::remove_file(texture_dir.join(format!("{}.{old}", texture.name)));
+        }
+        let partial = texture_dir.join(format!(".{}.part", texture.name));
+        std::fs::write(&partial, &bytes)?;
+        std::fs::rename(
+            &partial,
+            texture_dir.join(format!("{}.{ext}", texture.name)),
+        )?;
+        kept.textures
+            .insert(texture.name.clone(), texture.version.clone());
+        write_kept(dir, &kept)?;
+    }
+    if serde_json::to_vec(&kept)? != before {
+        write_kept(dir, &kept)?;
+    }
+    Ok(())
+}
+
+/// Passes a small read on to Main over the pinned connection.
+async fn from_main(node: &Node, path: String) -> axum::response::Response {
+    let Some((main, client, auth)) = node.main_client(Duration::from_secs(10)).await else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let answer = client
+        .get(format!("{main}{path}"))
+        .header("authorization", auth)
+        .send()
+        .await;
+    let Ok(answer) = answer else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let status = StatusCode::from_u16(answer.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let kind = answer
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("text/plain; charset=utf-8")
+        .to_owned();
+    match answer.bytes().await {
+        Ok(body) if body.len() <= MAX_MILK_COPY => (
+            status,
+            [
+                (axum::http::header::CONTENT_TYPE, kind),
+                (axum::http::header::CACHE_CONTROL, "no-cache".to_owned()),
+            ],
+            body,
+        )
+            .into_response(),
+        _ => StatusCode::BAD_GATEWAY.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct LevelsQuery {
+    /// Every sample of the sound too, for MilkDrop presets.
+    #[serde(default)]
+    full: bool,
 }
 
 #[derive(Serialize)]
@@ -1849,10 +2359,11 @@ struct ManageBody {
 /// may manage the node for a while.
 async fn manage(
     State(node): State<Node>,
+    headers: axum::http::HeaderMap,
     Json(body): Json<ManageBody>,
 ) -> ApiResult<axum::response::Response> {
     let cookie = node
-        .let_in(&body.token)
+        .let_in(&body.token, peer_of(&headers))
         .await
         .map_err(|e| ApiError::new(StatusCode::FORBIDDEN, e))?;
     let set = format!(
@@ -2103,18 +2614,178 @@ struct Connect {
     name: String,
 }
 
-async fn connect(State(node): State<Node>, Json(body): Json<Connect>) -> ApiResult<Json<Status>> {
+/// A request from this computer itself: its own screen, tray or a browser
+/// on it, by a loopback connection with a loopback name (so a web page
+/// whose name was pointed at 127.0.0.1 doesn't count).
+struct Here(bool);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Here {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let loopback = parts
+            .extensions
+            .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+            .is_some_and(|peer| peer.0.ip().to_canonical().is_loopback());
+        let host = parts
+            .headers
+            .get(axum::http::header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .unwrap_or_default();
+        let name = match host.rsplit_once(':') {
+            Some((name, port)) if port.parse::<u16>().is_ok() => name,
+            _ => host,
+        };
+        let local_name = matches!(name, "localhost" | "127.0.0.1" | "[::1]");
+        Ok(Here(loopback && local_name))
+    }
+}
+
+/// Only an owner, or the node itself, may point a node that has had a Main
+/// somewhere else: anyone else on the network could take it over.
+async fn must_own(node: &Node, here: &Here, headers: &axum::http::HeaderMap) -> ApiResult<()> {
+    if here.0 || node.is_owner(headers).await {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::FORBIDDEN,
+        "only this node's owner can do that: use the browser that set it up, \
+         the node's own screen, or enter the code the node shows",
+    ))
+}
+
+/// A response with the node's status, and an owner cookie for a browser
+/// that hasn't got one (so whoever paired the node can change it later).
+async fn status_for_owner(
+    node: &Node,
+    headers: &axum::http::HeaderMap,
+) -> ApiResult<axum::response::Response> {
+    let status = Json(node.status());
+    if node.is_owner(headers).await {
+        return Ok(status.into_response());
+    }
+    let cookie = new_owner(&node.store).await?;
+    Ok(([(axum::http::header::SET_COOKIE, cookie)], status).into_response())
+}
+
+async fn connect(
+    State(node): State<Node>,
+    here: Here,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<Connect>,
+) -> ApiResult<axum::response::Response> {
+    if node.status().pairing != Pairing::Setup {
+        must_own(&node, &here, &headers).await?;
+    }
     node.connect(&body.address, &body.name)
+        .await
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e))?;
+    status_for_owner(&node, &headers).await
+}
+
+async fn ask_again(
+    State(node): State<Node>,
+    here: Here,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Json<Status>> {
+    must_own(&node, &here, &headers).await?;
+    node.ask_again()
         .await
         .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e))?;
     Ok(Json(node.status()))
 }
 
-async fn ask_again(State(node): State<Node>) -> ApiResult<Json<Status>> {
-    node.ask_again()
+#[derive(Serialize)]
+struct OwnerState {
+    /// This browser may point the node at a Main.
+    owner: bool,
+    /// The owner code, only for the node's own screen.
+    code: Option<String>,
+}
+
+async fn owner_state(
+    State(node): State<Node>,
+    here: Here,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Json<OwnerState>> {
+    let code = if here.0 {
+        Some(owner_code(&node.store).await?)
+    } else {
+        None
+    };
+    Ok(Json(OwnerState {
+        owner: here.0 || node.is_owner(&headers).await,
+        code,
+    }))
+}
+
+/// The node's Dev page: options only for testing, for its owner only.
+#[derive(Serialize, Deserialize)]
+struct DevOptions {
+    /// Take Main's unsigned test builds.
+    test_builds: bool,
+    /// The config file already says so (the switch can't turn it off).
+    #[serde(default)]
+    test_builds_in_config: bool,
+}
+
+async fn dev_options(
+    State(node): State<Node>,
+    here: Here,
+    headers: axum::http::HeaderMap,
+) -> ApiResult<Json<DevOptions>> {
+    must_own(&node, &here, &headers).await?;
+    let on = node.store.get_setting(NODE_TEST_BUILDS).await?.as_deref() == Some("1");
+    Ok(Json(DevOptions {
+        test_builds: on,
+        test_builds_in_config: node.test_builds,
+    }))
+}
+
+async fn set_dev_options(
+    State(node): State<Node>,
+    here: Here,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<DevOptions>,
+) -> ApiResult<Json<DevOptions>> {
+    must_own(&node, &here, &headers).await?;
+    node.store
+        .set_setting(NODE_TEST_BUILDS, if body.test_builds { "1" } else { "" })
+        .await?;
+    if body.test_builds {
+        tracing::warn!("this node now takes unsigned test builds from its main DJINN");
+    } else {
+        tracing::info!("this node takes only signed releases again");
+    }
+    // A test build turned down a moment ago can come now.
+    if let Ok(mut failed) = node.update_failed.lock() {
+        *failed = None;
+    }
+    dev_options(State(node), here, headers).await
+}
+
+#[derive(Deserialize)]
+struct OwnerBody {
+    code: String,
+}
+
+/// The owner code typed: this browser becomes an owner.
+async fn become_owner(
+    State(node): State<Node>,
+    Json(body): Json<OwnerBody>,
+) -> ApiResult<axum::response::Response> {
+    node.check_code(&body.code)
         .await
-        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e))?;
-    Ok(Json(node.status()))
+        .map_err(|e| ApiError::new(StatusCode::FORBIDDEN, e))?;
+    let cookie = new_owner(&node.store).await?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(axum::http::header::SET_COOKIE, cookie)],
+    )
+        .into_response())
 }
 
 /// "Stop" ticked in the tray icon.
@@ -2297,6 +2968,7 @@ pub async fn serve(
     store: Store,
     db_path: &Path,
     listen: std::net::SocketAddr,
+    test_builds: bool,
     stop: Arc<tokio::sync::Notify>,
     until: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
@@ -2307,11 +2979,17 @@ pub async fn serve(
     std::fs::create_dir_all(&cache_dir)?;
     STARTED.get_or_init(std::time::Instant::now);
     let _ = LISTEN.set(listen);
-    let node = Node::new(store.clone(), cache_dir).await?;
+    let node = Node::new(store.clone(), cache_dir)
+        .await?
+        .with_test_builds(test_builds);
+    if test_builds {
+        tracing::warn!("this node takes unsigned test builds from its main DJINN");
+    }
     tokio::spawn(node.clone().run());
     tokio::spawn(node.clone().run_clock());
     tokio::spawn(node.clone().run_audio());
     tokio::spawn(node.clone().run_cache());
+    tokio::spawn(node.clone().run_milkdrop());
     tokio::spawn(crate::node_ai::run(node.clone(), node.ai()));
     let (picks, mut picked) = tokio::sync::mpsc::unbounded_channel();
     let _ = ROOM_PICKS.set(picks);
@@ -2347,7 +3025,11 @@ pub async fn serve(
     let ending = Arc::new(Notify::new());
     let signal = Arc::clone(&ending);
     let serving = std::future::IntoFuture::into_future(
-        axum::serve(listener, router(node)).with_graceful_shutdown(async move {
+        axum::serve(
+            listener,
+            router(node).into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .with_graceful_shutdown(async move {
             until.await;
             signal.notify_one();
         }),
@@ -2378,6 +3060,63 @@ pub fn restart_requested() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn milkdrop_copies_follow_mains_list() {
+        use crate::milkdrop::Kept;
+        let dir = std::env::temp_dir().join(format!("djinn-node-milk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let kept = |name: &str, version: &str| Kept {
+            name: name.into(),
+            version: version.into(),
+        };
+        let asked = std::sync::Mutex::new(Vec::<String>::new());
+        let fetch = |path: String| {
+            asked.lock().unwrap().push(path.clone());
+            async move {
+                if path.contains("textures") {
+                    Ok(b"\x89PNG picture".to_vec())
+                } else {
+                    Ok(format!("preset from {path}").into_bytes())
+                }
+            }
+        };
+        let presets = [kept("Warm Glow", "1"), kept("B", "1")];
+        let textures = [kept("rock", "1")];
+        keep_milkdrop(&dir, &presets, &textures, fetch)
+            .await
+            .unwrap();
+        assert_eq!(asked.lock().unwrap().len(), 3);
+        assert!(asked
+            .lock()
+            .unwrap()
+            .contains(&"/api/nodes/milkdrop/Warm%20Glow".to_owned()));
+        assert!(dir.join("presets/Warm Glow.milk").exists());
+        assert_eq!(
+            kept_texture(&dir.join("textures"), "ROCK").unwrap().1,
+            "image/png"
+        );
+
+        // Nothing new: nothing fetched. One changed and one gone.
+        asked.lock().unwrap().clear();
+        keep_milkdrop(&dir, &presets, &textures, fetch)
+            .await
+            .unwrap();
+        assert!(asked.lock().unwrap().is_empty());
+        keep_milkdrop(&dir, &[kept("B", "2")], &[], fetch)
+            .await
+            .unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["/api/nodes/milkdrop/B"]);
+        assert!(!dir.join("presets/Warm Glow.milk").exists());
+        assert!(kept_texture(&dir.join("textures"), "rock").is_none());
+        let list = read_kept(&dir);
+        assert_eq!(
+            list.presets.into_iter().collect::<Vec<_>>(),
+            [("B".to_owned(), "2".to_owned())]
+        );
+        assert!(list.textures.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn main_page_opens_over_plain_http() {
@@ -2738,6 +3477,148 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_an_owner_or_the_node_itself_points_it_at_another_main() {
+        use tower::ServiceExt;
+        let dir = std::env::temp_dir().join(format!("djinn-node-owner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::open_in_memory().await.unwrap();
+        let node = Node::new(store.clone(), dir).await.unwrap();
+        let app = router(node.clone());
+        let send = |path: &str, body: &str, cookie: Option<&str>, from: Option<(&str, &str)>| {
+            let mut req = axum::http::Request::builder()
+                .method("POST")
+                .uri(path)
+                .header(axum::http::header::CONTENT_TYPE, "application/json");
+            if let Some(c) = cookie {
+                req = req.header(axum::http::header::COOKIE, format!("{OWNER_COOKIE}={c}"));
+            }
+            let mut req = req.body(axum::body::Body::from(body.to_owned())).unwrap();
+            if let Some((peer, host)) = from {
+                req.extensions_mut().insert(axum::extract::ConnectInfo(
+                    peer.parse::<std::net::SocketAddr>().unwrap(),
+                ));
+                req.headers_mut()
+                    .insert(axum::http::header::HOST, host.parse().unwrap());
+            }
+            app.clone().oneshot(req)
+        };
+        let cookie_of = |res: &axum::response::Response| {
+            res.headers()
+                .get(axum::http::header::SET_COOKIE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.split(';').next())
+                .and_then(|v| v.split_once('='))
+                .map(|(_, v)| v.to_owned())
+        };
+        let to = r#"{"address":"192.168.1.10"}"#;
+
+        // A node that's never had a Main is anyone's; whoever points it
+        // somewhere becomes its owner.
+        let res = send("/api/node/connect", to, None, None).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let owner = cookie_of(&res).expect("an owner cookie");
+        assert_eq!(node.status().pairing, Pairing::Waiting);
+
+        // After that, a stranger on the network can't move it.
+        let elsewhere = r#"{"address":"203.0.113.5"}"#;
+        let res = send("/api/node/connect", elsewhere, None, None)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send("/api/node/ask-again", "", Some("forged"), None)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            node.status().main.as_deref(),
+            Some("https://192.168.1.10:8066")
+        );
+
+        // Its owner can, and gets no second cookie.
+        let res = send("/api/node/connect", to, Some(&owner), None)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert!(cookie_of(&res).is_none());
+
+        // So can the node's own screen, but not a page whose name was
+        // pointed at this computer.
+        let res = send(
+            "/api/node/connect",
+            to,
+            None,
+            Some(("127.0.0.1:50000", "localhost:8066")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let res = send(
+            "/api/node/connect",
+            to,
+            None,
+            Some(("127.0.0.1:50000", "evil.example:8066")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let res = send(
+            "/api/node/connect",
+            to,
+            None,
+            Some(("192.168.1.20:50000", "localhost:8066")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+
+        // The owner code makes another browser an owner; wrong codes run out.
+        let code = owner_code(&store).await.unwrap();
+        assert_eq!(code.len(), 9);
+        let res = send("/api/node/owner", r#"{"code":"aaaa-aaaa"}"#, None, None)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let typed = format!(r#"{{"code":" {} "}}"#, code.to_uppercase().replace('-', ""));
+        let res = send("/api/node/owner", &typed, None, None).await.unwrap();
+        assert_eq!(res.status(), StatusCode::NO_CONTENT);
+        let second = cookie_of(&res).expect("an owner cookie");
+        let res = send("/api/node/connect", to, Some(&second), None)
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        assert_eq!(owner_code(&store).await.unwrap(), code, "the code stays");
+        for _ in 0..CODE_TRIES {
+            let _ = send("/api/node/owner", r#"{"code":"zzzz-zzzz"}"#, None, None).await;
+        }
+        let right = format!(r#"{{"code":"{code}"}}"#);
+        let res = send("/api/node/owner", &right, None, None).await.unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::FORBIDDEN,
+            "locked out for a while"
+        );
+
+        // The Dev page is the owner's too.
+        let put = |cookie: Option<&str>| {
+            let mut req = axum::http::Request::builder()
+                .method("PUT")
+                .uri("/api/node/dev")
+                .header(axum::http::header::CONTENT_TYPE, "application/json");
+            if let Some(c) = cookie {
+                req = req.header(axum::http::header::COOKIE, format!("{OWNER_COOKIE}={c}"));
+            }
+            app.clone().oneshot(
+                req.body(axum::body::Body::from(r#"{"test_builds":true}"#))
+                    .unwrap(),
+            )
+        };
+        assert_eq!(put(None).await.unwrap().status(), StatusCode::FORBIDDEN);
+        assert!(!node.takes_test_builds().await);
+        assert_eq!(put(Some(&owner)).await.unwrap().status(), StatusCode::OK);
+        assert!(node.takes_test_builds().await);
+    }
+
+    #[tokio::test]
     async fn only_a_managing_browser_sees_the_log_and_diagnostics_until_it_exits() {
         use tower::ServiceExt;
         let dir = std::env::temp_dir().join(format!("djinn-node-manage-{}", std::process::id()));
@@ -2767,10 +3648,10 @@ mod tests {
             assert_eq!(res.status(), StatusCode::FORBIDDEN, "{path}");
         }
 
-        node.managers
-            .lock()
-            .unwrap()
-            .insert("let-in".to_owned(), std::time::Instant::now() + MANAGE_FOR);
+        node.managers.lock().unwrap().insert(
+            "let-in".to_owned(),
+            (std::time::Instant::now() + MANAGE_FOR, None),
+        );
         for path in [
             "/api/node/diagnostics",
             "/api/node/log",

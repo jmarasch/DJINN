@@ -52,6 +52,7 @@
       <li>{t('ab.c2')}</li>
       <li>{t('ab.c3')}</li>
       <li>{t('ab.c4')}</li>
+      <li>{t('ab.c5')}</li>
     </ul>
   </section>
   {/if}
