@@ -38,8 +38,12 @@ pub enum ProblemKind {
     /// The same album filed twice (a copy in another folder, or under
     /// another name).
     DuplicateAlbums,
-    /// The same file twice in one album.
+    /// The same file twice in one folder.
     IdenticalFiles,
+    /// Copies of a song in one folder at one track number, found by name,
+    /// identification or sound (`djinn_library::duplicates`). The store
+    /// can't work these out: the server fills in their count and rows.
+    Duplicates,
     /// A track or disc number of 0 or less, or a length of 0.
     BogusValues,
     /// Under 10 seconds or over 3 hours long.
@@ -76,7 +80,7 @@ pub enum ProblemKind {
 }
 
 impl ProblemKind {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::MissingFolder,
         Self::Unreadable,
         Self::BadName,
@@ -92,6 +96,7 @@ impl ProblemKind {
         Self::AlbumNoGenre,
         Self::DuplicateAlbums,
         Self::IdenticalFiles,
+        Self::Duplicates,
         Self::BogusValues,
         Self::OddLength,
         Self::LowBitrate,
@@ -135,6 +140,7 @@ impl ProblemKind {
             Self::AlbumNoGenre => "album_no_genre",
             Self::DuplicateAlbums => "duplicate_albums",
             Self::IdenticalFiles => "identical_files",
+            Self::Duplicates => "duplicates",
             Self::BogusValues => "bogus_values",
             Self::OddLength => "odd_length",
             Self::LowBitrate => "low_bitrate",
@@ -172,6 +178,7 @@ impl ProblemKind {
                 | Self::ReportedLyrics
                 | Self::DuplicateAlbums
                 | Self::IdenticalFiles
+                | Self::Duplicates
         )
     }
 
@@ -757,6 +764,7 @@ impl Store {
                 return Ok(i64::try_from(self.album_twins().await?.len()).unwrap_or(i64::MAX))
             }
             K::IdenticalFiles => sqlx::query_scalar(concat!("SELECT COUNT(*) ", identical_from!())),
+            K::Duplicates => return Ok(0),
             K::BogusValues => sqlx::query_scalar(concat!("SELECT COUNT(*) ", bogus_from!())),
             K::OddLength => sqlx::query_scalar(concat!("SELECT COUNT(*) ", odd_length_from!())),
             K::LowBitrate => sqlx::query_scalar(concat!("SELECT COUNT(*) ", low_bitrate_from!())),
@@ -956,6 +964,7 @@ impl Store {
                 " GROUP BY t.id ORDER BY noticed_at DESC LIMIT ? OFFSET ?"
             )),
             K::DuplicateAlbums => return self.duplicate_album_rows(offset, limit).await,
+            K::Duplicates => return Ok(Vec::new()),
             K::ArtistVariants => return self.artist_variant_rows(offset, limit).await,
             K::IdenticalFiles => sqlx::query_as(concat!(
                 song_columns!("'The same file twice in this folder'", "NULL"),

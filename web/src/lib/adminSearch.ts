@@ -195,6 +195,7 @@ export const adminEntries: AdminEntry[] = [
   // Problems
   { label: 'Problems', text: 'admin.home.problems', tab: 'editor', keywords: 'broken missing unsupported tags reported diagnostics' },
   { label: 'Possible duplicates', text: 'dup.title', tab: 'editor', keywords: 'copies duplicate same song' },
+  { label: 'Duplicates', text: 'prob.duplicates', tab: 'editor', keywords: 'copies duplicate same song twice folder problems' },
   { label: 'Check the library every night', text: 'sc.on', tab: 'editor', keywords: 'nightly scheduled check summary', key: 'scheduled_check' },
   // AI
   { label: 'Listen to songs with AI', text: 'ai.listen_on', tab: 'ai', keywords: 'ai listening clap genres' },

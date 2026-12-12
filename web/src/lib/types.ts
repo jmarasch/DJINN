@@ -883,6 +883,7 @@ export type ProblemKind =
   | 'album_no_genre'
   | 'duplicate_albums'
   | 'identical_files'
+  | 'duplicates'
   | 'bogus_values'
   | 'odd_length'
   | 'low_bitrate'

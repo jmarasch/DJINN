@@ -106,7 +106,8 @@ async fn run(state: &AppState) -> anyhow::Result<Summary> {
         if kind == ProblemKind::Reported {
             reports = count;
         }
-        if kind.is_trouble() && !hidden.contains(&kind) {
+        // Copies are counted on their own below.
+        if kind.is_trouble() && kind != ProblemKind::Duplicates && !hidden.contains(&kind) {
             trouble += count;
         }
     }

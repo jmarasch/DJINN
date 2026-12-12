@@ -21,7 +21,7 @@ Problems come in two groups:
   and files DJINN can't open, names it can't read, formats it doesn't play,
   songs with unreadable tags, songs that won't play, what listeners
   reported, and copies (albums filed twice, the same file twice in one
-  folder).
+  folder, duplicates).
 - **Worth a Look:** things that work but could be better, like gaps in tags,
   messy titles or missing lyrics.
 
@@ -64,6 +64,12 @@ in and plays."
   together, so you can set aside the copy you don't keep.
 - **The same file twice in one folder:** same track number, size, length and
   title.
+- **Duplicates:** two or more copies of a song in one folder at the same
+  track number, found the same ways as [Possible duplicates](#possible-duplicates)
+  (by name, identification or sound), so it also catches copies that differ
+  in size or name. Each row is a copy you could remove, with the one to keep
+  named under it, so **Quarantine...** with this kind ticked takes only the
+  extra copies.
 
 **Tags:**
 
@@ -130,7 +136,8 @@ the same folder at the same disc and track number (or both with none) are
 listed; **Also list copies in other folders or at another track** shows the
 rest. A song and its instrumental, a cappella, karaoke, acoustic, demo, live,
 remix or other version are never copies of each other, however alike they
-sound.
+sound. With the switch off, the card lists the same copies as the
+**Duplicates** kind under Problems.
 
 The auto mix treats every copy of a song as played when one plays (see
 [Party and Queue](party-and-queue.md#repeats)).

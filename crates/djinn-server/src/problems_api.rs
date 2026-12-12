@@ -128,9 +128,35 @@ pub async fn counts(state: &AppState, max_age_ms: i64) -> anyhow::Result<Vec<(Pr
             return Ok(counts.clone());
         }
     }
-    let counts = state.store.problem_counts().await?;
+    let mut counts = state.store.problem_counts().await?;
+    let copies = crate::duplicates::current(state)
+        .await?
+        .problem_rows()
+        .len();
+    for (kind, count) in &mut counts {
+        if *kind == ProblemKind::Duplicates {
+            *count = i64::try_from(copies).unwrap_or(i64::MAX);
+        }
+    }
     *cache = Some((djinn_store::now_ms(), counts.clone()));
     Ok(counts)
+}
+
+/// A page of a kind's rows. Duplicates come from the server's groups of
+/// copies, the rest from the store.
+pub async fn items(
+    state: &AppState,
+    kind: ProblemKind,
+    offset: i64,
+    limit: i64,
+) -> anyhow::Result<Vec<ProblemItem>> {
+    if kind != ProblemKind::Duplicates {
+        return Ok(state.store.problems(kind, offset, limit).await?);
+    }
+    let rows = crate::duplicates::current(state).await?.problem_rows();
+    let skip = usize::try_from(offset).unwrap_or(0);
+    let take = usize::try_from(limit).unwrap_or(0);
+    Ok(rows.into_iter().skip(skip).take(take).collect())
 }
 
 async fn summary(
@@ -174,7 +200,7 @@ async fn list(
 ) -> ApiResult<Json<Vec<ProblemItem>>> {
     let kind = ProblemKind::parse(&kind).ok_or_else(ApiError::not_found)?;
     let limit = page.limit.unwrap_or(PAGE).clamp(1, MAX_PAGE);
-    Ok(Json(state.store.problems(kind, page.offset, limit).await?))
+    Ok(Json(items(&state, kind, page.offset, limit).await?))
 }
 
 #[derive(Deserialize, Serialize)]
@@ -211,8 +237,8 @@ async fn csv(_: AdminUser, State(state): State<AppState>) -> ApiResult<impl Into
     for kind in ProblemKind::ALL {
         let mut offset = 0;
         loop {
-            let items = state.store.problems(kind, offset, MAX_PAGE).await?;
-            for item in &items {
+            let page = items(&state, kind, offset, MAX_PAGE).await?;
+            for item in &page {
                 let row = [
                     kind.as_str(),
                     item.path.as_deref().unwrap_or(""),
@@ -225,7 +251,7 @@ async fn csv(_: AdminUser, State(state): State<AppState>) -> ApiResult<impl Into
                 out.push_str(&cells.join(","));
                 out.push('\n');
             }
-            if (items.len() as i64) < MAX_PAGE {
+            if (page.len() as i64) < MAX_PAGE {
                 break;
             }
             offset += MAX_PAGE;

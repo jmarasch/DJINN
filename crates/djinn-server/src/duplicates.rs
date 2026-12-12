@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use djinn_library::duplicates::{self, Group, Reason, MAX_SHIFT, MIN_OVERLAP};
-use djinn_store::DuplicateCandidate;
+use djinn_store::{DuplicateCandidate, ProblemItem};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AdminUser;
@@ -76,6 +76,32 @@ impl Duplicates {
             );
         }
         shown
+    }
+
+    /// Library Problems' Duplicates rows: the copies the card lists with
+    /// `across` off, each but the one to keep (its file is the detail),
+    /// so quarantining the kind takes only the extra copies.
+    pub fn problem_rows(&self) -> Vec<ProblemItem> {
+        let mut rows = Vec::new();
+        for group in self.shown(false) {
+            let Some(keep) = group.songs.first().and_then(|id| self.songs.get(id)) else {
+                continue;
+            };
+            for song in group.songs[1..].iter().filter_map(|id| self.songs.get(id)) {
+                rows.push(ProblemItem {
+                    path: Some(song.path.clone()),
+                    detail: keep.path.clone(),
+                    track_id: Some(song.id),
+                    album_id: song.album_id,
+                    title: Some(song.title.clone()),
+                    artist: song.artist.clone(),
+                    album: song.album.clone(),
+                    noticed_at: None,
+                });
+            }
+        }
+        rows.sort_by(|a, b| a.path.cmp(&b.path));
+        rows
     }
 
     /// The other copies of a song, if it has any.
@@ -367,6 +393,20 @@ mod tests {
             vec![vec![4, 5], vec![8, 9]]
         );
         assert_eq!(found.shown(true).len(), 3);
+
+        // Problems lists each copy but the one to keep, naming that one.
+        let rows: Vec<_> = found
+            .problem_rows()
+            .into_iter()
+            .map(|r| (r.track_id, r.detail))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (Some(5), "/m/A/Album/08 Song.flac".to_owned()),
+                (Some(9), "C:\\Loose\\song.mp3".to_owned()),
+            ]
+        );
     }
     use crate::test_util::{call, get_body, session};
     use axum::http::Method;
