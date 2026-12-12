@@ -1683,7 +1683,10 @@ mod tests {
         let house = crate::visuals::house(&state).await.unwrap();
         assert!(!house.styles.contains(&format!("{ADDED}A")));
         assert!(!house.styles.is_empty());
-        std::fs::remove_dir_all(&home).unwrap();
+        // Windows refuses while the test database is still open; a leftover
+        // temp folder is harmless.
+        drop(state);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
