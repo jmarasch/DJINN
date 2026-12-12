@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use djinn_store::DuplicateCandidate;
 use serde::Serialize;
 
-use crate::playlist_match::{artist_names, core_title};
+use crate::playlist_match::{artist_names, core_title, folded};
 
 /// Copies found by name must be this close in length.
 const NAME_GAP_MS: i64 = 3_000;
@@ -25,6 +25,41 @@ const DIFFERENT_SOUND: f32 = 0.65;
 /// how much must overlap (about 12 seconds).
 pub const MAX_SHIFT: usize = 16;
 pub const MIN_OVERLAP: usize = 100;
+
+/// Words in a title that make it another version of the song: an
+/// instrumental isn't a copy of the sung one, however alike they sound.
+/// Several words name one version ("a cappella" and "acapella").
+const VERSIONS: &[(&str, &[&str])] = &[
+    ("instrumental", &["instrumental", "instr"]),
+    (
+        "a cappella",
+        &["a cappella", "a capella", "acapella", "acappella"],
+    ),
+    ("karaoke", &["karaoke"]),
+    ("acoustic", &["acoustic", "unplugged"]),
+    ("demo", &["demo"]),
+    ("live", &["live"]),
+    ("remix", &["remix", "rmx"]),
+    ("dub", &["dub"]),
+    ("reprise", &["reprise"]),
+    ("orchestral", &["orchestral", "symphonic"]),
+    ("extended", &["extended"]),
+];
+
+/// Which versions a title names, as many times as it names them ("Live
+/// Wire (Live)" names "live" twice, "Live Wire" once).
+fn versions(title: &str) -> Vec<&'static str> {
+    let words = format!(" {} ", folded(title));
+    let mut found = Vec::new();
+    for (version, spellings) in VERSIONS {
+        for spelling in *spellings {
+            let times = words.matches(&format!(" {spelling} ")).count();
+            found.extend(std::iter::repeat_n(*version, times));
+        }
+    }
+    found.sort_unstable();
+    found
+}
 
 /// Why songs were grouped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -54,10 +89,13 @@ pub fn find(
     similar: impl Fn(&[u32], &[u32]) -> f32,
 ) -> Vec<Group> {
     let prints: Vec<Option<Vec<u32>>> = songs.iter().map(|s| s.print_values()).collect();
+    let kinds: Vec<Vec<&str>> = songs.iter().map(|s| versions(&s.title)).collect();
     let mut links = Links::new(songs.len());
+    // Never two versions of a song (the sung one and its instrumental),
+    // however they were found.
     let allowed = |i: usize, j: usize| {
         let (a, b) = (songs[i].id, songs[j].id);
-        !dismissed.contains(&(a.min(b), a.max(b)))
+        !dismissed.contains(&(a.min(b), a.max(b))) && kinds[i] == kinds[j]
     };
     let close = |i: usize, j: usize, gap: i64| match (songs[i].duration_ms, songs[j].duration_ms) {
         (Some(x), Some(y)) => (x - y).abs() <= gap,
@@ -294,6 +332,40 @@ mod tests {
         assert_eq!(groups[0].songs.len(), 2);
         assert!(groups[0].songs.contains(&1) && groups[0].songs.contains(&2));
         assert_eq!(groups[0].reasons, [Reason::Sound]);
+    }
+
+    #[test]
+    fn versions_of_a_song_are_not_copies() {
+        // A single with its instrumental, both also on two albums: the sung
+        // ones are copies, the instrumentals are copies, never one of each,
+        // however alike they sound.
+        let mut songs = Vec::new();
+        for (n, base) in [(0, 10), (1, 20), (2, 30)] {
+            let mut sung = song(base, "Don't Pray For Me", "Band", 222_000 + n);
+            sung.print = print(&[7]);
+            let mut bare = song(
+                base + 1,
+                "Don't Pray For Me (Instrumental)",
+                "Band",
+                224_000 + n,
+            );
+            bare.print = print(&[7]);
+            songs.extend([sung, bare]);
+        }
+        let mut groups = find(&songs, &HashSet::new(), same_first);
+        for group in &mut groups {
+            group.songs.sort_unstable();
+        }
+        groups.sort_by_key(|g| g.songs.clone());
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].songs, [10, 20, 30]);
+        assert_eq!(groups[1].songs, [11, 21, 31]);
+
+        assert_eq!(versions("Live Wire"), ["live"]);
+        assert_eq!(versions("Live Wire (Live)"), ["live", "live"]);
+        assert_eq!(versions("Song - A Cappella"), versions("Song (Acapella)"));
+        assert!(versions("Deliver Us").is_empty(), "whole words only");
+        assert!(versions("Song (Remastered 2011)").is_empty());
     }
 
     #[test]

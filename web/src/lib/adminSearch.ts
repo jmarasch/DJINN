@@ -39,7 +39,7 @@ export const adminEntries: AdminEntry[] = [
     key: 'avoid_copies',
   },
   {
-    label: 'Also list copies in different albums', text: 'dup.across',
+    label: 'Also list copies in other folders or at another track', text: 'dup.across',
     tab: 'library',
     keywords: 'duplicates copies songs albums greatest hits',
     key: 'duplicates_across_albums',

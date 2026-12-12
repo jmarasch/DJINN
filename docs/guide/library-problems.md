@@ -21,7 +21,7 @@ Problems come in two groups:
   and files DJINN can't open, names it can't read, formats it doesn't play,
   songs with unreadable tags, songs that won't play, what listeners
   reported, and copies (albums filed twice, the same file twice in one
-  album).
+  folder).
 - **Worth a Look:** things that work but could be better, like gaps in tags,
   messy titles or missing lyrics.
 
@@ -55,13 +55,15 @@ in and plays."
 **Copies:**
 
 - **Albums filed twice:** albums by one artist that hold almost the same
-  songs (at least 85% of the larger one's song titles, nearly the same number
-  of songs, and nearly the same total length): a copy in another folder, or
-  the same album under a slightly different name such as "(Remastered)". A
-  deluxe edition with extra songs, or a live album with the studio track
-  list, isn't listed. **Compare in the Editor** shows both albums' songs
+  songs (at least 85% of the larger one's songs, with the same title at the
+  same disc and track number, nearly the same number of songs, and nearly the
+  same total length): a copy in another folder, or the same album under a
+  slightly different name such as "(Remastered)". A deluxe edition with
+  extra songs, a live album with the studio track list, or the same songs in
+  another order, isn't listed. **Compare in the Editor** shows both albums' songs
   together, so you can set aside the copy you don't keep.
-- **The same file twice in one album:** same size, length and title.
+- **The same file twice in one folder:** same track number, size, length and
+  title.
 
 **Tags:**
 
@@ -122,10 +124,13 @@ than once, by:
   which also finds copies that are named differently).
 
 Each group lists the copy DJINN would keep first. **Not Duplicates** tells
-DJINN two songs aren't copies, so it stops listing them. A song on both its
-album and a greatest hits is fine, so by default only copies in the same
-album (or with no album) are listed; **Also list copies in different albums**
-shows the rest.
+DJINN two songs aren't copies, so it stops listing them. A song on its
+single, its album and a greatest hits is fine, so by default only copies in
+the same folder at the same disc and track number (or both with none) are
+listed; **Also list copies in other folders or at another track** shows the
+rest. A song and its instrumental, a cappella, karaoke, acoustic, demo, live,
+remix or other version are never copies of each other, however alike they
+sound.
 
 The auto mix treats every copy of a song as played when one plays (see
 [Party and Queue](party-and-queue.md#repeats)).

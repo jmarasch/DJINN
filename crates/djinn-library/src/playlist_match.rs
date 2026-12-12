@@ -46,7 +46,7 @@ const NOISE: &[&str] = &[
 ];
 
 /// Lowercase with accents, punctuation and extra spaces gone, `&` as "and".
-fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     let text = text.replace('&', " and ").to_lowercase();
     let mut out = String::with_capacity(text.len());
     let mut space = false;

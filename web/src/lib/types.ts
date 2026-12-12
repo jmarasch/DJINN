@@ -1013,7 +1013,7 @@ export interface DuplicateListing {
   total: number
   songs: number
   groups: DuplicateGroup[]
-  /** Copies in different albums are listed too. */
+  /** Copies in other folders or at another track are listed too. */
   across_albums: boolean
   sound_analysis: boolean
 }
