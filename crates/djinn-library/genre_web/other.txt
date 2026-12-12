@@ -9,30 +9,23 @@ Soundtrack = soundtracks, ost, original soundtrack [1930-]
   Musical = musical theatre, musical theater, show tunes, broadway [1900-]
   Library music = production music, stock music [1950-]
 
-Easy listening = easy listening music [1950-]
+Easy listening = easy listening music, space age pop, beautiful music [1950-]
   Lounge [1950-]
   Exotica [1955-1965]
-  Space age pop [1955-1965]
-  Beautiful music [1960-]
   Cabaret [1880-]
   Vaudeville [1880-1930] ~ musical
 
-New age = new age music [1970-] ~ ambient
+New age = new age music, celtic new age, neoclassical new age [1970-] ~ ambient
   Relaxation = meditation, healing [1970-]
-  Celtic new age [1985-] ~ celtic
-  Neoclassical new age [1975-] ~ neoclassical
 
-Experimental = avant garde, avantgarde, experimental music [1910-]
-  Noise = noise music [1975-] ~ industrial
+Experimental = avant garde, avantgarde, experimental music, lowercase [1910-]
+  Noise = noise music, harsh noise wall, hnw, japanoise [1975-] ~ industrial
     Harsh noise [1980-]
-      Harsh noise wall = hnw [2000-]
-    Japanoise [1980-]
   Musique concrete [1948-]
   Sound collage = plunderphonics [1950-]
   Drone = drone music [1960-] ~ drone metal
   Free improvisation = free improv [1960-]
   Field recording = field recordings, soundscape [1950-]
-  Lowercase [2000-] ~ glitch
 
 Religious = religious music, church music, sacred music [1000-]
   Gospel = gospel music [1920-]
@@ -54,11 +47,10 @@ Comedy = comedy music, humor, humour [1900-]
   Novelty = novelty song, novelty music
   Stand up comedy = stand up, sketch comedy
 
-Spoken word = spoken, speech
+Spoken word = spoken, speech, interview, interviews
   Audiobook = audio book
   Audio drama = radio drama, radio play
   Poetry
-  Interview = interviews
 
 Children's music = childrens, children, kids, kids music
   Lullaby = lullabies
@@ -66,13 +58,12 @@ Children's music = childrens, children, kids, kids music
 
 World = world music [1980-]
   Worldbeat [1985-] ~ pop
-  African = african music
+  African = african music, mbalax
     Afrobeat [1970-] ~ funk, jazz
     Afrobeats = afropop [2010-] ~ dancehall
     Highlife [1920-]
     Juju [1920-]
     Soukous [1960-]
-    Mbalax [1970-]
     Desert blues = tishoumaren [1980-] ~ blues
   Asian = asian music
     Bollywood = filmi [1930-]

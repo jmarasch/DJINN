@@ -2,15 +2,12 @@
 
 Latin = latin music, latin american music [1900-]
   Son cubano = son [1900-]
-  Salsa [1960-] < son cubano
-  Mambo [1940-]
-  Cha cha cha = cha cha [1950-]
+  Salsa = latin boogaloo, boogaloo [1960-] < son cubano
+  Mambo = cha cha cha, cha cha [1940-]
   Bolero [1900-]
-  Latin boogaloo = boogaloo [1963-1970] ~ rhythm and blues
   Merengue [1900-]
   Bachata [1960-]
-  Cumbia [1940-]
-    Digital cumbia [2000-] ~ electronic
+  Cumbia = digital cumbia [1940-]
   Tango [1880-]
     Nuevo tango [1955-] ~ jazz
   Samba [1910-]
@@ -28,6 +25,5 @@ Latin = latin music, latin american music [1900-]
     Ranchera [1900-]
     Norteno [1920-]
     Banda [1950-]
-    Corrido = corridos [1900-]
-      Corridos tumbados [2016-] ~ trap
+    Corrido = corridos, corridos tumbados [1900-]
     Tejano = tex mex [1945-] ~ country
