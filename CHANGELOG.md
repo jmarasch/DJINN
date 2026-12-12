@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026.12.11 (December 11, 2026)
+
+### DJINN GO
+
+- **Wild play learns your taste** at four levels: the song, its album, its artist and its genres. A heart lifts, a song played through lifts a little, an early skip lowers a little and "play less" lowers a lot. Older listening counts half after six months. Admin > Smart Play has a DJINN GO card for how much it counts and its limits. The party's mix never uses anyone's taste.
+- **Radio uses your taste lightly**, and you choose how far it wanders: Close, Some (as before) or Far, under Your account > Playing (Settings on Android).
+- **Radio and wild play spread artists out**, so an artist with hundreds of songs near a sound no longer takes over a whole evening.
+- **Never play a song, album, artist or genre.** A crossed-out heart on artist, album and genre pages and in song menus keeps wild play, radio and suggested downloads from picking them; playing them on purpose still works. The player has the same button at the far end of its row: it pauses, asks song, album or artist, takes every match out of the queue and plays the next song. "Don't ask me again" skips the question on that device. Search and lists show the crossed-out heart for anything you blocked, and Your account > Never played for you lists them all.
+- **Hearts on genres**, in web GO, the party app and Android, shown with your other likes.
+- **Android Auto** shows song pictures in the car's half-screen player.
+
+### Search
+
+- **Lyrics search:** switch between Everything and Lyrics under the search box to find a song by a line you remember, in the party app, web GO and Android.
+- **When search boxes search** is a house setting: one second after typing stops by default, or only on Enter. Half-typed words no longer fill the search history.
+
+### Visualizers
+
+- **MilkDrop presets** on node screens, the Visualizer page and the Android app. DJINN comes with 13 of its own, made after its styles.
+- **Add your own:** upload presets or whole packs (with their textures) to Admin > Visualizers > MilkDrop Library, browse them in groups with thumbnails, preview them, and install the ones you want. Nodes keep copies for when Main is away.
+- How long presets fade into each other is a setting, from a cut to ten seconds.
+
+### Admin
+
+- **Basic and Advanced:** each admin chooses how much Admin shows, in Admin > System > Settings shown. Basic hides the fine-tuning; Find a setting still finds everything.
+- **Nodes have a Dev page** with options only for testing, for the node's owner only.
+
+### Server
+
+- **Less memory over time:** DJINN hands memory back after its startup jobs.
+- **The AI rests when unused:** the search reader lets go of its model after an hour with no searches, and the lyrics listener stops when it has nothing to do, freeing memory and the graphics card until they're needed.
+- The AI reader's graphics card pack now follows updates instead of quietly falling back to the processor.
+
+### Security
+
+- **Nodes can't be taken over from the network:** a node installs only signed DJINN releases from its main DJINN and checks the signature itself, and while it isn't joined only its owner can point it at a main DJINN.
+- **The rest of November's security review:** library editor writes refuse links out of allowed folders, requests from other sites are refused behind a proxy too, the encrypted port limits idle and silent connections, backup restores can't fill the disk, internet lookups follow only public HTTPS, play links are capped and recheck the account, and more.
+- **DJINN GO for Android:** sign-in tokens are encrypted with a key Android's keystore holds, each saved server only accepts its own certificate, and kept songs lock when the server refuses the account.
+- Dependency updates for RUSTSEC-2026-0649, 0650 and 0659.
+
 ## 2026.11.27 (November 27, 2026)
 
 ### Library editor
