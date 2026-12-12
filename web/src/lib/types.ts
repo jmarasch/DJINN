@@ -1790,8 +1790,8 @@ export interface ProtectedStatus {
   /** This session has the protected areas open (always true when off). */
   open: boolean
   seconds_left: number | null
+  /** The admin has two-step turned on, so the strictest level asks for a code. */
   two_step: boolean
-  can_open: boolean
   audit_on: boolean
   audit_count: number
   /** The host's recovery command was used (until dismissed). */

@@ -34,6 +34,9 @@ pub const AUDIT_ON: &str = "audit_enabled";
 const IDLE: Duration = Duration::from_secs(10 * 60);
 /// ...and at the latest after this long, however busy.
 const MOST: Duration = Duration::from_secs(60 * 60);
+/// How long a fresh password check counts for the one dangerous action it
+/// was asked for (making an admin, say).
+const CONFIRM_FOR: Duration = Duration::from_secs(2 * 60);
 /// What must be typed to turn the lock off.
 const OFF_WORD: &str = "OFF";
 
@@ -41,6 +44,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/protected", get(status))
         .route("/protected/enter", post(enter))
+        .route("/protected/confirm", post(confirm))
         .route("/protected/leave", post(leave))
         .route("/protected/level", put(set_level))
         .route(
@@ -103,6 +107,9 @@ struct Grant {
     level: Level,
     started: Instant,
     last_used: Instant,
+    /// When the password was last checked for one dangerous action; used up
+    /// by it.
+    confirmed: Option<Instant>,
 }
 
 /// Which sessions have the protected areas open.
@@ -117,6 +124,16 @@ impl Elevations {
     }
 
     fn open(&self, session: i64, user_id: i64, level: Level) {
+        self.open_with(session, user_id, level, None);
+    }
+
+    /// Opens the session and marks it freshly confirmed for one dangerous
+    /// action.
+    fn confirm(&self, session: i64, user_id: i64, level: Level) {
+        self.open_with(session, user_id, level, Some(Instant::now()));
+    }
+
+    fn open_with(&self, session: i64, user_id: i64, level: Level, confirmed: Option<Instant>) {
         let now = Instant::now();
         let mut grants = self.lock();
         grants.retain(|_, g| Self::alive(g, now));
@@ -127,6 +144,7 @@ impl Elevations {
                 level,
                 started: now,
                 last_used: now,
+                confirmed,
             },
         );
     }
@@ -165,6 +183,26 @@ impl Elevations {
         Some(idle.min(most).as_secs())
     }
 
+    /// Uses up a fresh confirmation, if the session has one within
+    /// `CONFIRM_FOR` and its unlock stands.
+    fn take_confirmation(&self, session: i64, user_id: i64, level: Level) -> bool {
+        let now = Instant::now();
+        let mut grants = self.lock();
+        let Some(g) = grants.get_mut(&session) else {
+            return false;
+        };
+        if g.user_id != user_id || g.level < level || !Self::alive(g, now) {
+            return false;
+        }
+        match g.confirmed.take() {
+            Some(at) if now.duration_since(at) < CONFIRM_FOR => {
+                g.last_used = now;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn close(&self, session: i64) -> bool {
         self.lock().remove(&session).is_some()
     }
@@ -189,6 +227,21 @@ impl FromRequestParts<AppState> for Elevated {
     }
 }
 
+/// An admin who has just confirmed this action with their password (see
+/// `require_confirmed`), or any admin when the lock is off. Rejects with 428
+/// otherwise.
+pub struct Confirmed(pub User);
+
+impl FromRequestParts<AppState> for Confirmed {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        let session = CurrentSession::from_request_parts(parts, state).await?;
+        require_confirmed(state, &session).await?;
+        Ok(Self(session.user))
+    }
+}
+
 /// What `Elevated` checks, for routes where only some requests need it (a
 /// change to an admin's account, say): an admin with the protected areas
 /// open, or the lock off. 423 otherwise.
@@ -207,6 +260,30 @@ pub async fn require_open(state: &AppState, session: &CurrentSession) -> ApiResu
     Err(ApiError::new(
         StatusCode::LOCKED,
         "this needs the protected area unlocked first",
+    ))
+}
+
+/// For the few actions dangerous enough to ask for the password again even
+/// with the protected areas open (making an admin, changing another admin's
+/// account, turning off someone's two-step, purging the audit trail): a
+/// password check from `/protected/confirm` in the last two minutes, used up
+/// by this action. 428 otherwise, which the pages answer by asking for the
+/// password. Nothing is asked while the lock is off.
+pub async fn require_confirmed(state: &AppState, session: &CurrentSession) -> ApiResult<()> {
+    if !session.user.is_admin() {
+        return Err(ApiError::forbidden());
+    }
+    let wanted = level(state).await?;
+    if wanted == Level::Off
+        || state
+            .elevations
+            .take_confirmation(session.session_id, session.user.id, wanted)
+    {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        StatusCode::PRECONDITION_REQUIRED,
+        "confirm this with your password first",
     ))
 }
 
@@ -246,8 +323,6 @@ struct Status {
     seconds_left: Option<u64>,
     /// Two-step sign-in is set up on this account.
     two_step: bool,
-    /// This account can open the areas at the current level.
-    can_open: bool,
     audit_on: bool,
     audit_count: i64,
     /// The host's recovery command was used (until an admin dismisses it).
@@ -267,7 +342,6 @@ async fn status(
         open: wanted == Level::Off || left.is_some(),
         seconds_left: if wanted == Level::Off { None } else { left },
         two_step,
-        can_open: wanted != Level::Max || two_step,
         audit_on: settings::flag(&state.store, AUDIT_ON, true).await?,
         audit_count: state.store.audit_count().await?,
         recovery_used: state.store.recovery_used().await?,
@@ -328,7 +402,8 @@ struct Proof {
     code: String,
 }
 
-/// Checks the signed-in admin's password and, when `need_code`, a two-step
+/// Checks the signed-in admin's password and, when `need_code` and the admin
+/// has two-step turned on, a two-step
 /// code. Wrong tries are counted and the lock-outs are the sign-in's.
 async fn prove(
     state: &AppState,
@@ -346,10 +421,9 @@ async fn prove(
     if !need_code {
         return Ok(());
     }
+    // Two-step is only asked of admins who have it turned on.
     if state.store.two_step_secret(user.id).await?.is_none() {
-        return Err(ApiError::bad_request(
-            "set up two-step sign-in on your account first (Account page); the strictest level needs it",
-        ));
+        return Ok(());
     }
     two_step::prove_code(state, user, device, "area", &proof.code).await
 }
@@ -389,6 +463,37 @@ async fn enter(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Checks the password again for one dangerous action (see
+/// `require_confirmed`); opens the protected areas too, if they weren't.
+async fn confirm(
+    AdminUser(user): AdminUser,
+    session: CurrentSession,
+    device: Device,
+    State(state): State<AppState>,
+    Json(body): Json<Proof>,
+) -> ApiResult<StatusCode> {
+    let wanted = level(&state).await?;
+    if wanted == Level::Off {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    if let Err(e) = prove(&state, &user, &device, body, wanted == Level::Max).await {
+        audit(
+            &state,
+            &user,
+            device.ip.as_deref(),
+            "confirm_failed",
+            &format!("level {}: {}", wanted.as_str(), e.message()),
+        )
+        .await;
+        return Err(e);
+    }
+    state
+        .elevations
+        .confirm(session.session_id, user.id, wanted);
+    audit(&state, &user, device.ip.as_deref(), "confirmed", "").await;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Closes the protected areas again (leaving the screen, or Lock now).
 async fn leave(
     AdminUser(user): AdminUser,
@@ -413,10 +518,10 @@ struct NewLevel {
 }
 
 /// Changes how strict the lock is. Needs the password; leaving the
-/// strictest level needs a two-step code too, so a stolen password can't
-/// loosen the lock (an admin without two-step can't leave it at all, or a
-/// second admin made without two-step would be a way around it); turning it
-/// off needs the confirmation word.
+/// strictest level needs a two-step code too from an admin who has two-step
+/// turned on, so a stolen password alone can't loosen their lock (an admin
+/// without two-step gives the password only); turning it off needs the
+/// confirmation word.
 async fn set_level(
     AdminUser(user): AdminUser,
     device: Device,
@@ -427,12 +532,6 @@ async fn set_level(
     let to = body.level;
     if to == now {
         return Ok(StatusCode::NO_CONTENT);
-    }
-    let two_step = state.store.two_step_secret(user.id).await?.is_some();
-    if to == Level::Max && !two_step {
-        return Err(ApiError::bad_request(
-            "the strictest level needs two-step sign-in on your account; set it up on your Account page first",
-        ));
     }
     if to == Level::Off && body.confirm.trim() != OFF_WORD {
         return Err(ApiError::bad_request(format!(
@@ -516,7 +615,7 @@ struct Purged {
 /// Deletes every record. While the trail is on, one record of the purge
 /// itself is written afterwards; turn it off first for no trace.
 async fn purge_audit(
-    Elevated(user): Elevated,
+    Confirmed(user): Confirmed,
     device: Device,
     State(state): State<AppState>,
 ) -> ApiResult<Json<Purged>> {
@@ -600,7 +699,7 @@ mod tests {
                 .0
             }
         };
-        // At the default level (max) nothing opens without two-step.
+        // Locked at the default level (max) until the password is entered.
         assert_eq!(put(r#"{"enabled":false}"#).await, StatusCode::LOCKED);
         // Medium: the password opens it.
         state.store.set_setting(LEVEL, "medium").await.unwrap();
@@ -651,9 +750,8 @@ mod tests {
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
-    /// What a stolen admin session (and even its password) can't do while the
-    /// areas are locked: loosen the lock, make or change admins, strip
-    /// two-step, or reset DJINN.
+    /// What a stolen admin session can't do without the password: loosen the
+    /// lock, make or change admins, strip two-step, or reset DJINN.
     #[tokio::test]
     async fn a_session_alone_cant_get_around_the_lock() {
         let state = AppState::for_tests().await;
@@ -689,16 +787,16 @@ mod tests {
             async move { call(&state, method, &uri, Some(&body), Some(&who)).await.0 }
         };
 
-        // An admin without two-step can't take the lock down from the top.
-        let off = format!(r#"{{"level":"off","password":"right","confirm":"{OFF_WORD}"}}"#);
+        // The lock can't be taken down without the password.
+        let off = format!(r#"{{"level":"off","password":"wrong","confirm":"{OFF_WORD}"}}"#);
         let status = send(Method::PUT, "/api/protected/level".into(), off).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
         assert_eq!(level(&state).await.unwrap(), Level::Max);
 
         let new_admin =
             r#"{"username":"sneaky","password":"three words here","role":"admin","role_id":1}"#;
         let status = send(Method::POST, "/api/users".into(), new_admin.into()).await;
-        assert_eq!(status, StatusCode::LOCKED);
+        assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
         let new_user =
             r#"{"username":"friend","password":"three words here","role":"user","role_id":1}"#;
         let status = send(Method::POST, "/api/users".into(), new_user.into()).await;
@@ -707,15 +805,142 @@ mod tests {
         let users = format!("/api/users/{}", other.id);
         let new_password = r#"{"password":"three words here"}"#;
         let status = send(Method::PATCH, users.clone(), new_password.into()).await;
-        assert_eq!(status, StatusCode::LOCKED);
+        assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
         let status = send(Method::DELETE, format!("{users}/two-step"), String::new()).await;
-        assert_eq!(status, StatusCode::LOCKED);
+        assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
 
         let reset = |what: &str| format!(r#"{{"what":"{what}"}}"#);
         let status = send(Method::POST, "/api/system/reset".into(), reset("settings")).await;
         assert_eq!(status, StatusCode::LOCKED);
         let status = send(Method::POST, "/api/system/reset".into(), reset("queue")).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    /// An admin with the password set to "right" and a fresh session, for the
+    /// tests below.
+    async fn admin_with_password(state: &AppState) -> String {
+        let admin = session(state, "admin", Role::Admin).await;
+        let (me, _) = state
+            .store
+            .user_credentials("admin")
+            .await
+            .unwrap()
+            .unwrap();
+        let hash = crate::auth::hash_password("right".into()).await.unwrap();
+        state.store.set_password(me.id, &hash).await.unwrap();
+        use sha2::{Digest, Sha256};
+        state
+            .store
+            .create_session(
+                me.id,
+                &Sha256::digest(b"token-admin"),
+                djinn_store::now_ms() + 60_000,
+            )
+            .await
+            .unwrap();
+        admin
+    }
+
+    /// Two-step is only asked of admins who have it: without it, the strictest
+    /// level opens, and can be left, with the password alone.
+    #[tokio::test]
+    async fn without_two_step_the_password_is_enough() {
+        let state = AppState::for_tests().await;
+        let admin = admin_with_password(&state).await;
+        assert_eq!(level(&state).await.unwrap(), Level::Max);
+        let send = |method: Method, uri: &'static str, body: String| {
+            let state = state.clone();
+            let who = admin.clone();
+            async move { call(&state, method, uri, Some(&body), Some(&who)).await.0 }
+        };
+        let status = send(
+            Method::POST,
+            "/api/protected/enter",
+            r#"{"password":"right"}"#.into(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let medium = r#"{"level":"medium","password":"right"}"#;
+        let status = send(Method::PUT, "/api/protected/level", medium.into()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(level(&state).await.unwrap(), Level::Medium);
+        // Back to the strictest level is allowed too.
+        let max = r#"{"level":"max","password":"right"}"#;
+        let status = send(Method::PUT, "/api/protected/level", max.into()).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(level(&state).await.unwrap(), Level::Max);
+        // The password is still needed.
+        let wrong = r#"{"level":"medium","password":"nope"}"#;
+        let status = send(Method::PUT, "/api/protected/level", wrong.into()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    /// Making an admin asks for the password again even with the areas open,
+    /// and one confirmation covers one such action.
+    #[tokio::test]
+    async fn making_an_admin_asks_for_the_password_again() {
+        let state = AppState::for_tests().await;
+        let admin = admin_with_password(&state).await;
+        state.store.set_setting(LEVEL, "medium").await.unwrap();
+        let send = |method: Method, uri: &'static str, body: String| {
+            let state = state.clone();
+            let who = admin.clone();
+            async move { call(&state, method, uri, Some(&body), Some(&who)).await.0 }
+        };
+        let status = send(
+            Method::POST,
+            "/api/protected/enter",
+            r#"{"password":"right"}"#.into(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let make = |name: &str| {
+            format!(
+                r#"{{"username":"{name}","password":"three words here","role":"admin","role_id":1}}"#
+            )
+        };
+        // Unlocked is not enough.
+        let status = send(Method::POST, "/api/users", make("first")).await;
+        assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
+        let status = send(
+            Method::POST,
+            "/api/protected/confirm",
+            r#"{"password":"nope"}"#.into(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        let status = send(
+            Method::POST,
+            "/api/protected/confirm",
+            r#"{"password":"right"}"#.into(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let status = send(Method::POST, "/api/users", make("first")).await;
+        assert_eq!(status, StatusCode::CREATED);
+        // Used up: the next admin asks again.
+        let status = send(Method::POST, "/api/users", make("second")).await;
+        assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
+        // Purging the audit trail too.
+        let status = send(Method::DELETE, "/api/protected/audit", String::new()).await;
+        assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
+        let status = send(
+            Method::POST,
+            "/api/protected/confirm",
+            r#"{"password":"right"}"#.into(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let status = send(Method::DELETE, "/api/protected/audit", String::new()).await;
+        assert_eq!(status, StatusCode::OK);
+        // Ordinary protected actions still only need the unlock.
+        let status = send(
+            Method::PUT,
+            "/api/protected/audit",
+            r#"{"enabled":true}"#.into(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
     }
 
     #[tokio::test]

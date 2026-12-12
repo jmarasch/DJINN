@@ -168,8 +168,8 @@
         </label>
       {/each}
     </div>
-    {#if target === 'max' && !status.two_step}
-      <p class="small bad">{t('pa.max_needs')}</p>
+    {#if !status.two_step}
+      <p class="small muted">{t('pa.no_two_step')}</p>
     {/if}
     {#if changing}
       <form

@@ -491,6 +491,7 @@ export const api = {
   startLibraryCompare: () => post<void>('/library/compare'),
   protectedStatus: () => get<ProtectedStatus>('/protected'),
   protectedEnter: (password: string, code: string) => post<void>('/protected/enter', { password, code }),
+  protectedConfirm: (password: string, code: string) => post<void>('/protected/confirm', { password, code }),
   protectedLeave: () => post<void>('/protected/leave'),
   lockedAccounts: () => get<number[]>('/protected/locked'),
   unlockAccount: (id: number) => post<void>(`/users/${id}/unlock`),

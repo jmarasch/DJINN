@@ -105,9 +105,9 @@ otherwise behind it.
 **Admin > Protected Areas** sets **How Strict** it is:
 
 - **Max** (the default and the recommended level): opening a protected area
-  asks for your password and a code from your authenticator app. It needs
-  two-step sign-in set up on your account (**Your Account**), so until then
-  an admin at Max can't open protected areas.
+  asks for your password and a code from your authenticator app. An admin
+  who hasn't set up two-step sign-in (**Your Account**) is only asked for
+  the password, so for them Max works like Medium.
 - **Medium:** your password only.
 - **Off:** no lock. The page warns that anyone who can sign in as an admin
   could then change or delete your files, and asks you to type OFF.
@@ -116,9 +116,13 @@ An unlock belongs to your session. It ends when you leave Admin, when you
 choose **Lock now**, after ten minutes without use, or after an hour at
 most. The Library Editor asks every time it opens, and locks again when its
 window closes. Changing the level needs your password, and leaving Max needs
-a code too, so a stolen password alone can't loosen the lock (an admin
-without two-step can't leave Max at all). The server enforces the lock, not
-just the screen.
+a code too from an admin who has two-step, so a stolen password alone can't
+loosen their lock. The server enforces the lock, not just the screen.
+
+A few changes ask for your password again every time, even with the
+protected areas unlocked: making an admin (or making someone an admin),
+changing another admin's account, turning off someone's two-step sign-in,
+and deleting the audit trail. Each confirmation covers that one change.
 
 **Audit trail.** **Keep an audit trail** (on by default) records each
 unlock, failed try, change of level and library change made through a
