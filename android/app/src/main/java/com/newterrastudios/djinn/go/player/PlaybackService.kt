@@ -321,6 +321,9 @@ class PlaybackService : MediaLibraryService() {
             // Counts as heard for a moment at least, so the report isn't dropped.
             if (heardMs <= 0) heardMs = 1
             report(playLess = true)
+            // Reported: the song change that follows mustn't report it again.
+            hearing = null
+            hearingFor = null
             if (player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
             } else {
