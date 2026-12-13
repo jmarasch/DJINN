@@ -180,7 +180,7 @@ export const adminEntries: AdminEntry[] = [
   { label: 'More pictures, as a slideshow', text: 'libx.more_pictures', tab: 'library', keywords: 'artist pictures slideshow', key: 'artist_pictures' },
   { label: 'Picture download limits', text: 'libx.picture_limits', tab: 'library', keywords: 'image cache size pixels' },
   { label: 'Artist picture sources', text: 'libx.sources', tab: 'library', keywords: 'fanart audiodb unsplash commons api key' },
-  { label: 'MusicBrainz', tab: 'library', keywords: 'covers genres lookup contact' },
+  { label: 'MusicBrainz', text: 'gsrc.title', tab: 'library', keywords: 'covers genres lookup contact' },
   {
     label: 'Show genres in their containers', text: 'gg.on',
     tab: 'genres',
@@ -243,7 +243,7 @@ export const adminEntries: AdminEntry[] = [
     keywords: 'ai lyrics vocals strippers demucs separate parallel',
     key: 'ai_listener_strippers',
   },
-  { label: 'Spotify account for album lookups', text: 'libx.spotify', tab: 'library', keywords: 'spotify client id secret album lookup' },
+  { label: 'Spotify account for album lookups', text: 'gsrc.title', tab: 'library', keywords: 'spotify client id secret album lookup' },
   { label: 'Album info sources', text: 'gsrc.title', tab: 'library', keywords: 'album info genre sources order priority discogs deezer apple musicbrainz spotify token' },
   { label: 'Clear and rebuild genres', text: 'gr.title', tab: 'library', keywords: 'genre clear rebuild reset wipe tags' },
   { label: 'Write genres to files', text: 'gwf.title', tab: 'library', keywords: 'genre write files tags retag' },

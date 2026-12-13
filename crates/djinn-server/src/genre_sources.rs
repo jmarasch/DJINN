@@ -74,6 +74,29 @@ pub fn router() -> Router<AppState> {
 }
 
 /// The accounts the sources may use.
+/// 1 to look albums up online (Admin > Library > Album Info Sources). Before
+/// it existed album lookups ran while any online lookup was on, so that's
+/// its default.
+pub const ALBUM_LOOKUPS: &str = "album_lookups";
+
+/// Whether album lookups are switched on.
+pub async fn lookups_wanted(store: &djinn_store::Store) -> bool {
+    let before = settings::lookups_on(store).await;
+    settings::flag(store, ALBUM_LOOKUPS, before)
+        .await
+        .unwrap_or(before)
+}
+
+/// MusicBrainz's tick box in the list is its one switch (album covers,
+/// release years and artist matches too).
+async fn musicbrainz_on(store: &djinn_store::Store) -> anyhow::Result<bool> {
+    let contact = store
+        .get_setting(settings::MUSICBRAINZ_CONTACT)
+        .await?
+        .unwrap_or_default();
+    settings::flag(store, settings::MUSICBRAINZ, !contact.trim().is_empty()).await
+}
+
 async fn accounts(state: &AppState) -> anyhow::Result<Accounts> {
     let discogs = state
         .store
@@ -115,7 +138,7 @@ pub fn start(state: &AppState) {
 }
 
 async fn run(state: &AppState) -> anyhow::Result<()> {
-    if !settings::lookups_on(&state.store).await {
+    if !lookups_wanted(&state.store).await {
         // Nothing will be asked: songs take their files' known genres.
         return choose_again(state).await;
     }
@@ -159,7 +182,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
 /// The sources lookups will ask (none while lookups are off): until each has
 /// answered for an album, its songs don't fall back to their files' genres.
 async fn asking(state: &AppState) -> anyhow::Result<Vec<Source>> {
-    if !settings::lookups_on(&state.store).await {
+    if !lookups_wanted(&state.store).await {
         return Ok(Vec::new());
     }
     Ok(sources::asking(&state.store, &accounts(state).await?).await?)
@@ -195,8 +218,9 @@ struct SourceRow {
 struct Status {
     sources: Vec<SourceRow>,
     has_discogs_token: bool,
-    /// Online lookups are on (the sources are only asked then).
-    lookups_on: bool,
+    musicbrainz_contact: String,
+    /// Album lookups are switched on (the sources are only asked then).
+    on: bool,
     running: bool,
     progress: Progress,
     last: Option<Summary>,
@@ -211,6 +235,7 @@ async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<S
     let order = sources::order(&state.store)
         .await
         .map_err(anyhow::Error::from)?;
+    let mb_on = musicbrainz_on(&state.store).await?;
     let job = &state.scan.genres;
     let last = job.last.lock().ok().and_then(|l| l.clone());
     let mut unknown = sources::unknown_words(&state.store)
@@ -222,12 +247,21 @@ async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<S
             .into_iter()
             .map(|s| SourceRow {
                 source: s.source,
-                on: s.on,
+                on: if s.source == Source::Musicbrainz {
+                    mb_on
+                } else {
+                    s.on
+                },
                 missing: accounts.missing(s.source),
             })
             .collect(),
         has_discogs_token: accounts.discogs.is_some(),
-        lookups_on: settings::lookups_on(&state.store).await,
+        musicbrainz_contact: state
+            .store
+            .get_setting(settings::MUSICBRAINZ_CONTACT)
+            .await?
+            .unwrap_or_default(),
+        on: lookups_wanted(&state.store).await,
         running: job.running.load(Ordering::Acquire),
         progress: job.progress.lock().map(|p| p.clone()).unwrap_or_default(),
         finished_at: last.as_ref().map(|(_, at)| *at),
@@ -244,6 +278,12 @@ struct SaveRequest {
     /// A new Discogs token; empty removes it; left out keeps it.
     #[serde(default)]
     discogs_token: Option<String>,
+    /// The contact MusicBrainz asks for; left out keeps it.
+    #[serde(default)]
+    musicbrainz_contact: Option<String>,
+    /// Album lookups on or off; left out keeps it.
+    #[serde(default)]
+    on: Option<bool>,
 }
 
 /// A Discogs personal access token: letters and digits only.
@@ -257,6 +297,7 @@ async fn save(
     Json(body): Json<SaveRequest>,
 ) -> ApiResult<StatusCode> {
     let mut ask = false;
+    let had_musicbrainz = settings::musicbrainz(&state.store).await?.is_some();
     if let Some(token) = body.discogs_token {
         let token = token.trim();
         if !token.is_empty() && !token_ok(token) {
@@ -270,13 +311,36 @@ async fn save(
             .await?;
         ask = !token.is_empty();
     }
+    if let Some(contact) = body.musicbrainz_contact {
+        let contact = contact.trim();
+        if contact.chars().count() > 200 {
+            return Err(ApiError::bad_request("that contact is too long"));
+        }
+        state
+            .store
+            .set_setting(settings::MUSICBRAINZ_CONTACT, contact)
+            .await?;
+        ask = true;
+    }
+    if let Some(on) = body.on {
+        settings::set_flag(&state.store, ALBUM_LOOKUPS, on).await?;
+        ask = on;
+    }
     if let Some(list) = body.sources {
+        if let Some(mb) = list.iter().find(|s| s.source == Source::Musicbrainz) {
+            settings::set_flag(&state.store, settings::MUSICBRAINZ, mb.on).await?;
+        }
         let text = serde_json::to_string(&list).map_err(anyhow::Error::from)?;
         let tidy = sources::parse_order(Some(&text));
         let text = serde_json::to_string(&tidy).map_err(anyhow::Error::from)?;
         state.store.set_setting(sources::ORDER, &text).await?;
         choose_again(&state).await?;
         ask = true;
+    }
+    // MusicBrainz newly on adds covers, years and genres to artists and
+    // albums already checked.
+    if !had_musicbrainz && settings::musicbrainz(&state.store).await?.is_some() {
+        crate::library_api::start_artist_lookup(&state, true);
     }
     if ask {
         start(&state);

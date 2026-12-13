@@ -671,7 +671,7 @@ export const api = {
     put<void>('/spotify', { client_id: clientId, client_secret: clientSecret }),
   /** Where genres come from (Admin > Library) and Clear and rebuild genres. */
   genreSources: () => get<import('./types').GenreSources>('/genre-sources'),
-  saveGenreSources: (body: { sources?: import('./types').GenreSourceSetting[]; discogs_token?: string }) =>
+  saveGenreSources: (body: { sources?: import('./types').GenreSourceSetting[]; discogs_token?: string; musicbrainz_contact?: string; on?: boolean }) =>
     put<void>('/genre-sources', body),
   genreLookupNow: () => post<void>('/genre-sources/lookup'),
   rebuildGenres: () => post<void>('/genre-sources/rebuild'),

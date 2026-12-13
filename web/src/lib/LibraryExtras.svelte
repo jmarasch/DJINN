@@ -60,39 +60,10 @@
   const lookups = $derived(settings.online_artist_info || settings.musicbrainz)
   const mb = (bytes: number) => (bytes / (1024 * 1024)).toLocaleString(locale.code, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
-  let spotifyId = $state('')
-  let spotifySecret = $state('')
-  let spotifySaved = $state<{ client_id: string | null; has_secret: boolean } | null>(null)
-  let spotifyBusy = $state(false)
-
-  async function loadSpotify() {
-    try {
-      spotifySaved = await api.spotify()
-      spotifyId = spotifySaved.client_id ?? ''
-    } catch {
-      spotifySaved = null
-    }
-  }
-
-  async function saveSpotify(remove = false) {
-    spotifyBusy = true
-    try {
-      await api.setSpotify(remove ? '' : spotifyId, remove ? '' : spotifySecret)
-      spotifySecret = ''
-      toast(remove ? t('libx.spotify_removed') : t('libx.spotify_ok'))
-      await loadSpotify()
-    } catch (e) {
-      toast(e instanceof Error ? e.message : t('common.save_failed'), true)
-    } finally {
-      spotifyBusy = false
-    }
-  }
-
   let hasYoutubeKey = $state(false)
   let youtubeKey = $state('')
 
   onMount(() => {
-    void loadSpotify()
     api
       .youtubeKey()
       .then((status) => (hasYoutubeKey = status.has_key))
@@ -208,6 +179,27 @@
       </label>
     </section>
 
+    {#if lookups}
+      <section class="card" data-advanced>
+        <h3>{t('libx.looking_up')}</h3>
+        {#if app.lookup.running}
+          <p class="small"><span class="spinner" aria-hidden="true"></span> {t('libx.looking_now')}</p>
+        {:else if app.lookup.last && app.lookup.finished_at}
+          <p class="small muted">
+            {t('libx.last_lookup', { when: when(app.lookup.finished_at), checked: app.lookup.last.checked })}{settings.online_artist_info
+              ? t('libx.last_photos', { photos: app.lookup.last.photos, bios: app.lookup.last.bios })
+              : ''}{settings.musicbrainz
+              ? t('libx.last_covers', { covers: app.lookup.last.covers, genres: app.lookup.last.genres })
+              : ''}{t('libx.found')}
+          </p>
+        {/if}
+        <div class="row-buttons">
+          <button disabled={app.lookup.running} onclick={() => lookUp(false)}>{t('libx.look_up_new')}</button>
+          <button onclick={() => lookUp(true)}>{t('libx.recheck_all')}</button>
+        </div>
+      </section>
+    {/if}
+
     <section class="card" data-advanced>
       <h3>{t('libx.browse')}</h3>
       <p class="small muted">{t('libx.browse_note')}</p>
@@ -270,62 +262,7 @@
 <div class="section" data-advanced>
   <h2 class="group">{t('libx.sec_albums')}</h2>
   <div class="grid">
-    <section class="card" data-advanced>
-      <label class="switch big">
-        <input
-          type="checkbox"
-          bind:checked={settings.musicbrainz}
-          disabled={!settings.musicbrainz && !settings.musicbrainz_contact.trim()}
-          onchange={() => save()}
-        />
-        <b>MusicBrainz</b>
-      </label>
-      <p class="small muted">
-        {t('libx.musicbrainz_note')}
-      </p>
-      <form
-        class="inline"
-        onsubmit={(e) => {
-          e.preventDefault()
-          save(t('common.saved'))
-        }}
-      >
-        <label>
-          {t('libx.contact')}
-          <input
-            type="text"
-            bind:value={settings.musicbrainz_contact}
-            placeholder="you@example.com"
-            maxlength="200"
-            autocapitalize="none"
-          />
-        </label>
-        <button>{t('common.save')}</button>
-      </form>
-    </section>
-
-    {#if lookups}
-      <section class="card" data-advanced>
-        <h3>{t('libx.looking_up')}</h3>
-        {#if app.lookup.running}
-          <p class="small"><span class="spinner" aria-hidden="true"></span> {t('libx.looking_now')}</p>
-        {:else if app.lookup.last && app.lookup.finished_at}
-          <p class="small muted">
-            {t('libx.last_lookup', { when: when(app.lookup.finished_at), checked: app.lookup.last.checked })}{settings.online_artist_info
-              ? t('libx.last_photos', { photos: app.lookup.last.photos, bios: app.lookup.last.bios })
-              : ''}{settings.musicbrainz
-              ? t('libx.last_covers', { covers: app.lookup.last.covers, genres: app.lookup.last.genres })
-              : ''}{t('libx.found')}
-          </p>
-        {/if}
-        <div class="row-buttons">
-          <button disabled={app.lookup.running} onclick={() => lookUp(false)}>{t('libx.look_up_new')}</button>
-          <button onclick={() => lookUp(true)}>{t('libx.recheck_all')}</button>
-        </div>
-      </section>
-    {/if}
-
-    <div class="full"><GenreSources /></div>
+    <div class="full"><GenreSources changed={async () => (settings = await api.settings())} /></div>
   </div>
 </div>
 
@@ -371,42 +308,6 @@
 <div class="section" data-advanced>
   <h2 class="group">{t('libx.sec_services')}</h2>
   <div class="grid">
-    <section class="card" data-advanced>
-      <h3>{t('libx.spotify', { state: spotifySaved?.client_id ? t('common.on') : t('common.off') })}</h3>
-      <p class="small muted">
-        {t('libx.spotify_note')}
-      </p>
-      <form
-        class="inline"
-        onsubmit={(e) => {
-          e.preventDefault()
-          void saveSpotify()
-        }}
-      >
-        <label>
-          {t('libx.client_id')}
-          <input bind:value={spotifyId} autocomplete="off" spellcheck="false" maxlength="64" placeholder={t('libx.client_id_hint')} />
-        </label>
-        <label>
-          {t('libx.client_secret')}
-          <SecretInput
-            bind:value={spotifySecret}
-            label={t('libx.spotify_secret')}
-            placeholder={spotifySaved?.has_secret ? t('libx.secret_saved') : t('libx.secret_hint')}
-          />
-        </label>
-        <button disabled={spotifyBusy || !spotifyId.trim() || (!spotifySecret.trim() && !spotifySaved?.has_secret)}>
-          {spotifyBusy ? t('common.checking') : t('common.save')}
-        </button>
-        {#if spotifySaved?.client_id}<button type="button" disabled={spotifyBusy} onclick={() => saveSpotify(true)}>{t('common.remove')}</button>{/if}
-      </form>
-      <p class="small muted">
-        {t('libx.spotify_how_at')}
-        <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer">developer.spotify.com/dashboard</a>,
-        {t('libx.spotify_how_1')} <code>http://127.0.0.1:8066/</code> {t('libx.spotify_how_2')}
-      </p>
-    </section>
-
     <section class="card" data-advanced>
       <h3>{t('libx.youtube', { state: hasYoutubeKey ? t('common.on') : t('common.off') })}</h3>
       <p class="small muted">

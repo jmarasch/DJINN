@@ -189,7 +189,7 @@ Picard: it lays your songs on an album's real track list.
 1. **Where to look:** Discogs (needs its token), MusicBrainz (it lists every
    release of the album, like the original, a deluxe edition or a reissue),
    Deezer, Apple Music, or Spotify (needs its account). The tokens and
-   accounts are under **Admin > Library > Online Info**. When the window
+   accounts are under **Admin > Library > Online Info > Album Info Sources**. When the window
    opens, it asks the sources in the order set in
    [Album Info Sources](your-library.md#album-info-sources), skipping ones switched off
    or not set up, and lays your songs on the first album found, the pressing
@@ -217,8 +217,8 @@ the sources.
 choose **Create app**: any name and description, a Redirect URI (Spotify asks
 for one; DJINN doesn't use it), tick **Web API**, and save. Open the app's
 **Settings**, copy the **Client ID**, choose **View client secret** and copy
-that. Paste both under **Admin > Library > Online Info > Spotify Account for
-Album Lookups**; saving checks them with Spotify. DJINN only contacts Spotify
+that. Tick Spotify under **Admin > Library > Online Info > Album Info Sources** and
+paste both on its row; saving checks them with Spotify. DJINN only contacts Spotify
 when you search there.
 
 ## Bringing in new albums

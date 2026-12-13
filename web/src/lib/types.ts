@@ -2126,7 +2126,8 @@ export interface GenreFiles {
 export interface GenreSources {
   sources: (GenreSourceSetting & { missing: string | null })[]
   has_discogs_token: boolean
-  lookups_on: boolean
+  musicbrainz_contact: string
+  on: boolean
   running: boolean
   progress: { running: boolean; source: GenreSource | null; done: number; total: number; found: number }
   last: { asked: number; found: number; unavailable: [GenreSource, string][] } | null

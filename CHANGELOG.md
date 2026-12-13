@@ -20,6 +20,8 @@
 ### Admin
 
 - **Online Info is laid out in sections** (Sound and Background Work, Artists, Albums and Genres, Identifying Songs, Lyrics, Other Services) that reflow to the window.
+- **Album Info Sources holds each source's key on its own row** (Discogs token, MusicBrainz contact, Spotify app) and has its own on/off switch. MusicBrainz's tick box replaces its separate card, and Looking Up Artists moved to the Artists section.
+- **Albums are looked up one at a time**, asking the sources in order until one has it, so each album is done at once and nothing is asked twice.
 
 ### Security
 

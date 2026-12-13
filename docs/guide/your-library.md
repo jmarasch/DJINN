@@ -114,22 +114,17 @@ they're shown, so the first visit takes a few seconds.
   Unsplash, or **Add a Picture** of your own (a file you have the rights to,
   with its photo credit).
 
-### MusicBrainz
-
-Album covers from the Cover Art Archive, album genres (as one of the
-[album info sources](#album-info-sources)), and exact artist matches (which also finds better photos and bios). MusicBrainz needs no
-account, but asks apps to say who to contact if something goes wrong: fill in
-an email address or website under **Contact**, then switch it on. DJINN asks
-MusicBrainz at most once a second, as it requests.
-
-With either lookup on, **Look Up New Artists** does it now and **Recheck All**
-redoes every artist. Automatic lookups after a library check only cover
-artists and albums not looked up yet.
+**Looking Up Artists** runs the artist lookups: photos and bios, and with
+MusicBrainz ticked in [Album Info Sources](#album-info-sources), album covers
+(only for albums with no picture of their own), release years and exact
+artist matches. **Look Up New Artists** does the ones not looked up yet and
+**Recheck All** redoes every artist. It also runs after a library check finds
+new music.
 
 ### Album info sources
 
 **Album Info Sources** says where DJINN looks up album info: genres, track
-lists and covers. The sources are Discogs, Deezer, Apple, MusicBrainz and
+lists and covers. **Look albums up online** switches it on or off. The sources are Discogs, Deezer, Apple, MusicBrainz and
 Spotify, in that order unless you change it. The arrows move a source up or
 down, and its tick box switches it off. The Library Editor's Album Layout,
 cover search and imports use the same order.
@@ -148,12 +143,18 @@ source up only asks it about the albums it hasn't answered yet.
   and a rebuild keeps it.
 
 The sources are asked after each library check, for albums they haven't
-answered yet, while artist photos and bios or MusicBrainz are on. **Look Up
-Genres Now** asks them straight away. Discogs needs a free account: sign in at
-Discogs, open **Settings > Developers**, choose **Generate new token**, and
-paste it under **Discogs token**. MusicBrainz needs its contact (above), and
-Spotify the account under **Spotify and YouTube** (Spotify now only answers
-apps whose owner pays for Premium). Discogs is asked about one album a second
+answered yet. **Look Up Genres Now** asks them straight away. A source that
+needs a key takes it on its own row:
+
+- **Discogs:** a free account's token. Sign in at Discogs, open
+  **Settings > Developers**, choose **Generate new token**, and paste it.
+- **MusicBrainz:** a contact (email address or website), which MusicBrainz
+  asks every app for. Ticking MusicBrainz also turns on album covers, release
+  years and exact artist matches, and DJINN asks it at most once a second.
+- **Spotify:** a developer app's Client ID and secret (see
+  [Library Editor](library-editor.md#album-layout)). Spotify now only answers
+  apps whose owner pays for Premium.
+ Discogs is asked about one album a second
 and Apple about one every three seconds, so a big library takes hours the
 first time.
 
@@ -169,7 +170,7 @@ editor window's **Library Problems** tab.
 Finds the album, year and genres for songs whose tags are missing them, by
 how they sound (AcoustID, then MusicBrainz). It only runs when you start it.
 
-1. Fill in the MusicBrainz contact, and an **AcoustID key**: free for
+1. Fill in the MusicBrainz contact (in Album Info Sources), and an **AcoustID key**: free for
    non-commercial use, register an application at
    [acoustid.org/new-application](https://acoustid.org/new-application) and
    paste its key.
@@ -181,13 +182,10 @@ A match must agree with the title and artist already in the file. What you
 keep is stored in DJINN's database; your files aren't changed. Only a
 fingerprint of each song (not the audio) goes to AcoustID.
 
-### Spotify and YouTube
+### YouTube
 
-- **Spotify Account for Album Lookups** lets the Library Editor's album
-  layout look albums up on Spotify too. See
-  [Library Editor](library-editor.md#album-layout).
-- **YouTube Playlist Links** lets people import YouTube playlists. See
-  [Playlists and radio](playlists-and-radio.md#turning-on-youtube-links).
+**YouTube Playlist Links** lets people import YouTube playlists. See
+[Playlists and radio](playlists-and-radio.md#turning-on-youtube-links).
 
 ### Lyrics
 
