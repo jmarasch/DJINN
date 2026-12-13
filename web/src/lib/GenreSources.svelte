@@ -199,7 +199,7 @@
       <div class="counts small">
         {#each rows as c (c.source)}
           <b>{names[c.source]}</b>
-          <span>{t('gsrc.row', { asked: fmt(c.asked), found: fmt(c.found) })}</span>
+          <span>{t('gsrc.row', { asked: fmt(c.asked), found: fmt(c.found) })}{#if c.known}{t('gsrc.row_known', { known: fmt(c.known) })}{/if}</span>
           <span class="muted">
             {#if c.stopped}{t('gsrc.stopped', { why: c.stopped })}{:else if c.source === asking}{t('gsrc.asking_now')}{/if}
           </span>

@@ -350,8 +350,10 @@ pub struct SourceCount {
     pub source: Source,
     /// Questions sent (not answers already kept).
     pub asked: usize,
-    /// Albums this source found with a genre in the list.
+    /// Albums this source found with a genre in the list when asked.
     pub found: usize,
+    /// Albums settled by this source's answer from an earlier run.
+    pub known: usize,
     /// Why it stopped being asked this run, if it did.
     pub stopped: Option<String>,
 }
@@ -911,6 +913,7 @@ where
                 source,
                 asked: 0,
                 found: 0,
+                known: 0,
                 stopped: None,
             })
             .collect(),
@@ -928,10 +931,11 @@ where
         let known = kept.remove(&album.id).unwrap_or_default();
         let key = (simple(&album.artist), simple(&album.title));
         let mut found_here = None;
+        let mut already = None;
         for &source in &sources {
             if let Some((found, genres)) = known.get(source.key()) {
                 if settled(*found, genres) {
-                    found_here = Some(source);
+                    already = Some(source);
                     break;
                 }
                 continue;
@@ -992,6 +996,11 @@ where
             progress.found += 1;
             if let Some(count) = progress.by_source.iter_mut().find(|c| c.source == source) {
                 count.found += 1;
+            }
+        } else if let Some(source) = already {
+            progress.found += 1;
+            if let Some(count) = progress.by_source.iter_mut().find(|c| c.source == source) {
+                count.known += 1;
             }
         }
         if since_choice >= CHOOSE_EVERY {
@@ -1167,12 +1176,17 @@ mod tests {
 
     /// Runs the walk with answers given per source, and says who was asked.
     async fn walk_with(store: &Store, answers: &[(Source, bool)]) -> Vec<Source> {
+        walk_summary(store, answers).await.0
+    }
+
+    /// `walk_with`, with the run's summary too.
+    async fn walk_summary(store: &Store, answers: &[(Source, bool)]) -> (Vec<Source>, Summary) {
         let accounts = Accounts {
             discogs: Some("token".into()),
             ..Accounts::default()
         };
         let calls = std::sync::Mutex::new(Vec::new());
-        walk(
+        let summary = walk(
             store,
             &accounts,
             || async { true },
@@ -1194,7 +1208,7 @@ mod tests {
         )
         .await
         .unwrap();
-        calls.into_inner().unwrap()
+        (calls.into_inner().unwrap(), summary)
     }
 
     #[tokio::test]
@@ -1203,8 +1217,16 @@ mod tests {
         let asked = walk_with(&store, &[(Source::Deezer, true)]).await;
         assert_eq!(asked, vec![Source::Discogs, Source::Deezer]);
         assert_eq!(chosen(&store).await, vec!["Rock".to_string(); 2]);
-        // Answers kept aren't asked again.
-        assert!(walk_with(&store, &[]).await.is_empty());
+        // Answers kept aren't asked again, and count as already known.
+        let (asked, summary) = walk_summary(&store, &[]).await;
+        assert!(asked.is_empty());
+        let deezer = summary
+            .by_source
+            .iter()
+            .find(|c| c.source == Source::Deezer)
+            .unwrap();
+        assert_eq!((deezer.asked, deezer.found, deezer.known), (0, 0, 1));
+        assert_eq!(summary.albums_found, 1);
         // Apple moved first: only Apple is asked, and its answer counts.
         let apple_first = r#"[{"source":"apple","on":true},{"source":"discogs","on":true},{"source":"deezer","on":true}]"#;
         store.set_setting(ORDER, apple_first).await.unwrap();

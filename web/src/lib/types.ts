@@ -2128,6 +2128,7 @@ export interface SourceCount {
   source: GenreSource
   asked: number
   found: number
+  known?: number
   stopped: string | null
 }
 

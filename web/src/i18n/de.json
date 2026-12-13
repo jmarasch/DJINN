@@ -3885,6 +3885,7 @@
   "gsrc.token_removed": "Discogs-Token entfernt",
   "gsrc.token_how": "Melde dich bei Discogs an (ein kostenloses Konto genügt), öffne Settings, Developers, wähle Generate new token und kopiere ihn:",
   "gsrc.row": "{asked} gefragt, {found} gefunden",
+  "gsrc.row_known": ", {known} schon bekannt",
   "gsrc.asking_now": "wird gerade gefragt",
   "gsrc.stopped": "für diesen Durchlauf gestoppt: {why}",
   "gsrc.total_running": "Gesamt: {done} von {total} geprüft, {found} gefunden",
