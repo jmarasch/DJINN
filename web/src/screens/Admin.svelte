@@ -500,7 +500,7 @@
 
   <div data-subtab="online" hidden={sub.library !== 'online'}>
   {#if settings}
-    <div class="cards-2"><LibraryExtras bind:settings /></div>
+    <LibraryExtras bind:settings />
   {/if}
   </div>
 
