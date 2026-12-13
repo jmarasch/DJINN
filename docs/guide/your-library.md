@@ -159,8 +159,14 @@ source up only asks it about the albums it hasn't answered yet.
 - An album no source has gets its files' genre, if it's on the list and
   [Fill From File Tags](#fill-from-file-tags) is on for genres.
 - AI listening only fills in genres for songs that have none.
-- A genre you set by hand in **Edit Tags** or the Library Editor always wins,
-  and a rebuild keeps it.
+- A genre you set by hand in **Edit Tags**, **Edit Album** or the Library
+  Editor's Database side always wins, and a rebuild keeps it. Those boxes
+  suggest genres from the list as you type, and other names go in under
+  their genre ("Goth" is saved as Gothic rock). A word the list doesn't know
+  is only kept if you say so when you save; it then shows as typed and waits
+  in **Words Not on the Genre List**, marked **Set by hand**, until you give
+  it a genre there. The Library Editor's Library side writes your files' own
+  tags, so it takes anything.
 
 The sources are asked after each library check, for albums they haven't
 answered yet. **Look Up Genres Now** asks them straight away. Discogs is asked
@@ -214,9 +220,10 @@ genre list:
    the Genre List**. Choose a word to see and play its albums, then **Use** a
    genre on the list for it, or **Leave Out**. Those albums get their genre
    at once.
-5. **Fill in what no source found.** Set those albums' genre by hand in the
-   [Library Editor](library-editor.md), or switch Fill From File Tags back on
-   to give them their files' genre when it's on the list.
+5. **Fill in what no source found.** Set those albums' genre by hand with
+   **Edit Album** or in the [Library Editor](library-editor.md), picking from
+   the list, or switch Fill From File Tags back on to give them their files'
+   genre when it's on the list.
 6. **Write the genres into the files** once you're happy, with
    [Write Genres to Files](library-editor.md#write-genres-to-files), so other
    players see them too. It's one entry in the editor's history, so **Undo**

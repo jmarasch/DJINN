@@ -675,6 +675,8 @@ export const api = {
     put<void>('/genre-sources', body),
   genreWords: () => get<import('./types').GenreWords>('/genre-sources/words'),
   setGenreWord: (word: string, genre: string | null) => put<void>('/genre-sources/words', { word, genre }),
+  checkGenres: (text: string) =>
+    get<import('./types').GenreCheck[]>(`/genre-sources/check?text=${encodeURIComponent(text)}`),
   genreWordAlbums: (word: string) =>
     get<import('./types').WordAlbum[]>(`/genre-sources/words/albums?word=${encodeURIComponent(word)}`),
   genreLookupNow: () => post<void>('/genre-sources/lookup'),

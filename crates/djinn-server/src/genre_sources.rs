@@ -71,6 +71,7 @@ pub fn router() -> Router<AppState> {
         .route("/library/fill-from-tags", get(fill_status).put(set_fill))
         .route("/genre-sources/words", get(words).put(set_word))
         .route("/genre-sources/words/albums", get(word_albums))
+        .route("/genre-sources/check", get(check))
         .route(
             "/genre-sources/files",
             get(files_status).post(write_files).delete(stop_files),
@@ -201,6 +202,18 @@ async fn chosen(state: &AppState) {
     crate::smart::refresh(state).await;
 }
 
+/// Works out chosen genres again after a song's tags were corrected;
+/// genre pages and the mix are refreshed by the caller.
+pub async fn choose_now(state: &AppState) -> anyhow::Result<()> {
+    let choice = sources::choose(&state.store, &asking(state).await?).await?;
+    if choice != sources::Choice::default() {
+        if let Ok(mut pulls) = state.genre_pulls.lock() {
+            pulls.clear();
+        }
+    }
+    Ok(())
+}
+
 /// Works out chosen genres again (the order changed, or a rebuild).
 async fn choose_again(state: &AppState) -> anyhow::Result<()> {
     let choice = sources::choose(&state.store, &asking(state).await?).await?;
@@ -232,8 +245,9 @@ struct Status {
     counts: djinn_store::GenreCounts,
     /// Where every album stands on genres, for the whole library.
     totals: sources::AlbumTotals,
-    /// Words sources gave that DJINN's genre web doesn't know, most first.
-    unknown: Vec<(String, usize)>,
+    /// Words sources gave, or genres typed by hand, that DJINN's genre web
+    /// doesn't know: typed ones first, then most albums first.
+    unknown: Vec<sources::UnknownWord>,
 }
 
 async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Status>> {
@@ -462,6 +476,24 @@ async fn word_albums(
             .await
             .map_err(anyhow::Error::from)?,
     ))
+}
+
+#[derive(Deserialize)]
+struct CheckAsked {
+    text: String,
+}
+
+/// How the genre list reads a genre typed by hand, word by word, so the
+/// page can file other names under their genre and ask about the rest.
+async fn check(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Query(asked): Query<CheckAsked>,
+) -> ApiResult<Json<Vec<sources::GenreCheck>>> {
+    let web = sources::house_web(&state.store)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(Json(sources::check_genres(&web, &asked.text)))
 }
 
 /// Longest word kept, and most words.
@@ -924,7 +956,8 @@ mod tests {
         assert!(first["batch"].is_i64(), "{first}");
         let genre_of =
             |song: &std::path::Path| djinn_library::write::read(song, true).unwrap().genre;
-        assert_eq!(genre_of(&songs[0]).as_deref(), Some("Synth-pop, New wave"));
+        // Typed by hand as "Synth-pop": the list's name goes in.
+        assert_eq!(genre_of(&songs[0]).as_deref(), Some("Synth pop, New wave"));
         assert_eq!(genre_of(&songs[1]).as_deref(), Some("Rock; Pop"));
         // Again: the allowed file already says it.
         let again = run().await;

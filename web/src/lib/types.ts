@@ -2155,10 +2155,26 @@ export interface GenreSources {
   counts: { songs: number; albums: number; artists: number; corrections: number; answers: number }
   /** Where every album stands on genres, for the whole library. */
   totals: { albums: number; with_genre: number; unlisted: number; not_found: number; waiting: number }
-  unknown: [string, number][]
+  unknown: UnknownWord[]
 }
 
 /** The admin's own words for genres the list lacks, and the list's genres. */
+/** One word of a genre typed by hand, as the genre list reads it. */
+export interface GenreCheck {
+  word: string
+  /** The list's genre (or genres, comma separated), if it knows the word. */
+  genre: string | null
+  /** The admin chose to leave this word out. */
+  left_out: boolean
+}
+
+/** A word the genre list doesn't know, from the sources or typed by hand. */
+export interface UnknownWord {
+  word: string
+  albums: number
+  by_hand: boolean
+}
+
 /** An album a source gave an unlisted word for. */
 export interface WordAlbum {
   id: number

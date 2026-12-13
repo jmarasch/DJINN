@@ -20,6 +20,15 @@ pub struct GenreAnswer {
     pub genres: String,
 }
 
+/// A song's genre set by hand, with its album.
+#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+pub struct HandGenre {
+    pub album_id: Option<i64>,
+    pub title: String,
+    pub artist: String,
+    pub genre: String,
+}
+
 /// An album and one source's answer for it, with its names.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct AnsweredAlbum {
@@ -111,6 +120,24 @@ impl Store {
              ORDER BY lower(ar.name), lower(al.title), ga.source",
         )
         .bind(text)
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows)
+    }
+
+    /// Songs with a genre set by hand: album, its title and artist, and the
+    /// genre as typed.
+    pub async fn hand_genres(&self) -> Result<Vec<HandGenre>> {
+        let rows = sqlx::query_as(
+            "SELECT t.album_id, coalesce(al.title, '') AS title,
+                    coalesce(ar.name, '') AS artist, e.genre
+             FROM tag_edits e
+             JOIN tracks t ON t.id = e.track_id
+             LEFT JOIN albums al ON al.id = t.album_id
+             LEFT JOIN artists ar ON ar.id = al.artist_id
+             WHERE t.removed_at IS NULL AND trim(coalesce(e.genre, '')) <> ''
+             ORDER BY lower(ar.name), lower(al.title)",
+        )
         .fetch_all(self.pool())
         .await?;
         Ok(rows)

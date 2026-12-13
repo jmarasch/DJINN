@@ -141,6 +141,57 @@ pub fn known_genres(web: &Web, words: &[String]) -> (Vec<String>, Vec<String>) {
     (names, unknown)
 }
 
+/// A genre set by hand, word by word: names the web knows become its
+/// genres ("goth" is Gothic rock), words the admin left out are dropped, and
+/// anything else stays as typed until the admin gives it a genre.
+pub fn hand_genres(web: &Web, text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for check in check_genres(web, text) {
+        let names = match check.genre {
+            Some(genre) => genre.split(", ").map(str::to_owned).collect(),
+            None if check.left_out => Vec::new(),
+            None => vec![check.word],
+        };
+        for name in names {
+            if !out.iter().any(|o| o.eq_ignore_ascii_case(&name)) {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+/// One word of a genre typed by hand, as the genre web sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct GenreCheck {
+    pub word: String,
+    /// The web's genre (or genres, comma separated) for it, if it knows it.
+    pub genre: Option<String>,
+    /// The admin chose to leave this word out.
+    pub left_out: bool,
+}
+
+/// How the web reads each word of `text` (comma separated).
+pub fn check_genres(web: &Web, text: &str) -> Vec<GenreCheck> {
+    words(text)
+        .into_iter()
+        .map(|word| {
+            let hits = web.find_all(&word);
+            let genre = (!hits.is_empty()).then(|| {
+                hits.iter()
+                    .map(|&g| web.genres()[g].name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            });
+            GenreCheck {
+                left_out: genre.is_none() && web.ignores(&word),
+                genre,
+                word,
+            }
+        })
+        .collect()
+}
+
 /// A source's genres as kept: comma separated, as it gave them.
 fn words(text: &str) -> Vec<String> {
     text.split(',')
@@ -180,14 +231,16 @@ pub struct WordAlbum {
     pub id: i64,
     pub title: String,
     pub artist: String,
-    /// The sources that gave the word, A to Z.
+    /// The sources that gave the word, A to Z, and `HAND` when someone
+    /// typed it as a song's genre.
     pub sources: Vec<String>,
     /// Everything those sources gave, so the word is seen beside the rest.
     pub genres: String,
 }
 
 /// The albums with songs that a source gave `word` for (as a whole word
-/// of its answer, any case), by artist and title.
+/// of its answer, any case), or with a song someone gave it by hand, by
+/// artist and title.
 pub async fn albums_with_word(store: &Store, word: &str) -> Result<Vec<WordAlbum>, LibraryError> {
     let wanted = word.trim().to_lowercase();
     if wanted.is_empty() {
@@ -222,8 +275,35 @@ pub async fn albums_with_word(store: &Store, word: &str) -> Result<Vec<WordAlbum
             }),
         }
     }
+    for row in store.hand_genres().await? {
+        let Some(id) = row.album_id else { continue };
+        if !words(&row.genre).iter().any(|w| w.to_lowercase() == wanted) {
+            continue;
+        }
+        match list.iter_mut().find(|a| a.id == id) {
+            Some(album) => {
+                if !album.sources.iter().any(|s| s == HAND) {
+                    album.sources.push(HAND.to_owned());
+                }
+            }
+            None => list.push(WordAlbum {
+                id,
+                title: row.title,
+                artist: row.artist,
+                sources: vec![HAND.to_owned()],
+                genres: row.genre,
+            }),
+        }
+    }
+    list.sort_by(|a, b| {
+        (a.artist.to_lowercase(), a.title.to_lowercase())
+            .cmp(&(b.artist.to_lowercase(), b.title.to_lowercase()))
+    });
     Ok(list)
 }
+
+/// `WordAlbum.sources` names a genre set by hand so.
+pub const HAND: &str = "hand";
 
 /// Where every album with songs stands on genres, for the whole library.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -353,7 +433,7 @@ pub async fn choose(store: &Store, asking: &[Source]) -> Result<Choice, LibraryE
             .map(str::trim)
             .filter(|g| !g.is_empty());
         let chosen: Vec<String> = if let Some(hand) = hand {
-            vec![hand.to_owned()]
+            hand_genres(web, hand)
         } else if let Some(genres) = row.album_id.and_then(|a| album_choice.get(&a)) {
             genres.clone()
         } else if let Some(tag) = row
@@ -416,24 +496,62 @@ pub async fn choose(store: &Store, asking: &[Source]) -> Result<Choice, LibraryE
     Ok(choice)
 }
 
-/// Words sources gave that the genre web doesn't know, with how many albums
-/// gave each, most first.
-pub async fn unknown_words(store: &Store) -> Result<Vec<(String, usize)>, LibraryError> {
+/// A word the genre web doesn't know, from the sources or typed by hand.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct UnknownWord {
+    pub word: String,
+    /// How many albums it came with.
+    pub albums: usize,
+    /// Someone typed it as a song's genre.
+    pub by_hand: bool,
+}
+
+/// Words sources gave, or genres set by hand, that the genre web doesn't
+/// know, with how many albums each came with, most first.
+pub async fn unknown_words(store: &Store) -> Result<Vec<UnknownWord>, LibraryError> {
     let web = house_web(store).await?;
-    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut albums: HashMap<String, (String, HashSet<i64>, bool)> = HashMap::new();
     let mut checked: HashMap<String, bool> = HashMap::new();
+    let mut unknown = |word: &str| {
+        *checked
+            .entry(word.to_lowercase())
+            .or_insert_with(|| web.find_all(word).is_empty() && !web.ignores(word))
+    };
     for answer in store.genre_answers().await? {
         for word in words(&answer.genres) {
-            let unknown = *checked
-                .entry(word.to_lowercase())
-                .or_insert_with(|| web.find_all(&word).is_empty() && !web.ignores(&word));
-            if unknown {
-                *counts.entry(word).or_default() += 1;
+            if unknown(&word) {
+                let entry = albums
+                    .entry(word.to_lowercase())
+                    .or_insert_with(|| (word.clone(), HashSet::new(), false));
+                entry.1.insert(answer.album_id);
             }
         }
     }
-    let mut list: Vec<(String, usize)> = counts.into_iter().collect();
-    list.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for row in store.hand_genres().await? {
+        for word in words(&row.genre) {
+            if unknown(&word) {
+                let entry = albums
+                    .entry(word.to_lowercase())
+                    .or_insert_with(|| (word.clone(), HashSet::new(), false));
+                entry.1.extend(row.album_id);
+                entry.2 = true;
+            }
+        }
+    }
+    let mut list: Vec<UnknownWord> = albums
+        .into_values()
+        .map(|(word, set, by_hand)| UnknownWord {
+            word,
+            albums: set.len().max(1),
+            by_hand,
+        })
+        .collect();
+    list.sort_by(|a, b| {
+        b.by_hand
+            .cmp(&a.by_hand)
+            .then(b.albums.cmp(&a.albums))
+            .then_with(|| a.word.cmp(&b.word))
+    });
     Ok(list)
 }
 
@@ -1463,7 +1581,7 @@ mod tests {
             .await
             .unwrap()
             .into_iter()
-            .map(|(w, _)| w)
+            .map(|w| w.word)
             .collect();
         assert_eq!(unknown, vec!["Thug Rap".to_string(), "Tribute".to_string()]);
         let totals = album_totals(&store, &[Source::Discogs]).await.unwrap();
@@ -1554,6 +1672,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_genre_typed_by_hand_waits_to_be_given_one_on_the_list() {
+        let (store, _, album) = library().await;
+        let first: i64 = sqlx::query_scalar("SELECT min(id) FROM tracks")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO tag_edits (track_id, genre, edited_at) VALUES (?, 'goth, Swamp Stomp', 0)",
+        )
+        .bind(first)
+        .execute(store.pool())
+        .await
+        .unwrap();
+        // Another name for a genre on the list counts as it; the rest as typed.
+        choose(&store, &[]).await.unwrap();
+        assert_eq!(chosen(&store).await[0], "Gothic rock, Swamp Stomp");
+        let list = unknown_words(&store).await.unwrap();
+        assert_eq!(
+            list,
+            vec![UnknownWord {
+                word: "Swamp Stomp".to_string(),
+                albums: 1,
+                by_hand: true
+            }]
+        );
+        let albums = albums_with_word(&store, "swamp stomp").await.unwrap();
+        assert_eq!(albums.len(), 1);
+        assert_eq!(
+            (albums[0].id, albums[0].sources.clone()),
+            (album, vec![HAND.to_string()])
+        );
+        // Given a genre, it counts as that one.
+        store
+            .set_setting(GENRE_WORDS, r#"{"Swamp Stomp":"Blues rock"}"#)
+            .await
+            .unwrap();
+        choose(&store, &[]).await.unwrap();
+        assert_eq!(chosen(&store).await[0], "Gothic rock, Blues rock");
+        assert!(unknown_words(&store).await.unwrap().is_empty());
+        // Left out, it goes.
+        store
+            .set_setting(GENRE_WORDS, r#"{"Swamp Stomp":""}"#)
+            .await
+            .unwrap();
+        choose(&store, &[]).await.unwrap();
+        assert_eq!(chosen(&store).await[0], "Gothic rock");
+    }
+
+    #[test]
+    fn typed_genres_are_read_word_by_word() {
+        let web = Web::builtin();
+        let checks = check_genres(web, "rap, Goth ,Nonsense Beat");
+        let got: Vec<(&str, Option<&str>)> = checks
+            .iter()
+            .map(|c| (c.word.as_str(), c.genre.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("rap", Some("Hip hop")),
+                ("Goth", Some("Gothic rock")),
+                ("Nonsense Beat", None)
+            ]
+        );
+        assert_eq!(
+            hand_genres(web, "hip hop, Rap"),
+            vec!["Hip hop".to_string()]
+        );
+    }
+
+    #[tokio::test]
     async fn albums_behind_a_word_are_listed() {
         let (store, _, album) = library().await;
         store
@@ -1581,6 +1770,13 @@ mod tests {
             .await
             .unwrap();
         let list = unknown_words(&store).await.unwrap();
-        assert_eq!(list, vec![("Weird Thing".to_string(), 1)]);
+        assert_eq!(
+            list,
+            vec![UnknownWord {
+                word: "Weird Thing".to_string(),
+                albums: 1,
+                by_hand: false
+            }]
+        );
     }
 }

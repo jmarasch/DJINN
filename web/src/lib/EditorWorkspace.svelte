@@ -18,6 +18,8 @@
   import CoverWindow from './CoverWindow.svelte'
   import ImportProgress from './ImportProgress.svelte'
   import Mp3FixWindow from './Mp3FixWindow.svelte'
+  import GenreNameList from './GenreNameList.svelte'
+  import { GENRE_LIST_ID, settleGenres } from './genreNames.svelte'
   import { COMMON_TAGS, MORE_TAGS, NUMBER_TAGS, tagLabel } from './editorTags'
   import { autoMatch } from './autoMatch'
   import { FOLDER_LAYOUTS, albumBase, folderInfo, fromFileName, type FolderInfo, type FolderLayout } from './importLayout'
@@ -1271,9 +1273,36 @@
     pending = next
   }
 
+  /** DJINN's own genres (the Database side) go in under the genre list's
+   * names; a word the list doesn't know only when the admin says so. False
+   * when they said no. The files' own tags are left as typed. */
+  async function settleDatabaseGenres(changes: EditorChange[]): Promise<boolean> {
+    if (!genresChecked) return true
+    const settled = new Map<string, string | null>()
+    for (const c of changes) {
+      if (c.field !== 'genre' || !c.value || settled.has(c.value)) continue
+      const done = await settleGenres(c.value)
+      if (done === null) return false
+      settled.set(c.value, done)
+    }
+    for (const c of changes) {
+      if (c.field === 'genre' && c.value && settled.has(c.value)) c.value = settled.get(c.value) || null
+    }
+    return true
+  }
+
+  /** Genres typed here are checked against the genre list (DJINN's own, not the files'). */
+  const genresChecked = $derived(target === 'database' && importing === null)
+
   async function approve() {
     const changes = changeList()
     if (!changes.length) return
+    try {
+      if (!(await settleDatabaseGenres(changes))) return
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('ed.approve_failed'), true)
+      return
+    }
     const songCount = Object.keys(pending).length
     if (
       target === 'library' &&
@@ -1950,6 +1979,7 @@
                             onkeydown={(e) => onKey(e, song)}
                             onblur={() => finishEdit(song, true)}
                             inputmode={f.number ? 'numeric' : undefined}
+                            list={f.key === 'genre' && genresChecked ? GENRE_LIST_ID : undefined}
                           />
                         {:else}
                           {shown(song, f.key)}
@@ -1982,7 +2012,13 @@
                 <select bind:value={fillField} aria-label={t('ed.field_to_set')}>
                   {#each shownColumns as f (f.key)}<option value={f.key}>{labelOf(f.key)}</option>{/each}
                 </select>
-                <input bind:value={fillValue} placeholder={t('ed.value_hint')} aria-label={t('ed.value')} />
+                <input
+                  bind:value={fillValue}
+                  placeholder={t('ed.value_hint')}
+                  aria-label={t('ed.value')}
+                  list={fillField === 'genre' && genresChecked ? GENRE_LIST_ID : undefined}
+                />
+                {#if genresChecked}<GenreNameList />{/if}
                 <button class="small-button" onclick={fill}>{t('ed.set')}</button>
               </div>
               <div class="tool">

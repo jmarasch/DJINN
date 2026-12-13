@@ -7,6 +7,8 @@
   import { onDestroy, onMount } from 'svelte'
   import { api } from './api'
   import SecretInput from './SecretInput.svelte'
+  import GenreNameList from './GenreNameList.svelte'
+  import { GENRE_LIST_ID } from './genreNames.svelte'
   import { toast } from './state.svelte'
   import { locale, t } from './i18n.svelte'
   import type { GenreSource, GenreSources, GenreWords, SourceCount, WordAlbum } from './types'
@@ -293,23 +295,21 @@
       <summary class="small">{t('gsrc.unknown', { n: info.unknown.length })}</summary>
       <p class="small muted">{t('gsrc.unknown_note')}</p>
       {#if words}
-        <datalist id="gsrc-genre-names">
-          {#each words.names as name (name)}<option value={name}></option>{/each}
-        </datalist>
+        <GenreNameList />
         {#if info.unknown.length}
           <div class="words">
-            {#each info.unknown as [word, n] (word)}
+            {#each info.unknown as { word, albums: n, by_hand } (word)}
               <button
                 type="button"
                 class="link small word"
                 aria-expanded={word in shown}
                 title={t('gsrc.see_albums')}
                 onclick={() => toggleAlbums(word)}
-              >{word} <span class="muted">({fmt(n)})</span></button>
+              >{word} <span class="muted">({fmt(n)})</span>{#if by_hand}<span class="hand">{t('gsrc.by_hand')}</span>{/if}</button>
               <form class="inline" onsubmit={(e) => { e.preventDefault(); void setWord(word, picks[word] ?? '') }}>
                 <input
                   type="text"
-                  list="gsrc-genre-names"
+                  list={GENRE_LIST_ID}
                   placeholder={t('gsrc.pick_genre')}
                   aria-label={t('gsrc.genre_for', { word })}
                   value={picks[word] ?? ''}
@@ -330,7 +330,7 @@
                       {#each shown[word] ?? [] as a (a.id)}
                         <li>
                           <a href={albumLink(a.id)} target="_blank" rel="noopener">{a.artist} &middot; {a.title}</a>
-                          <span class="muted">{a.sources.map((x) => names[x as GenreSource] ?? x).join(', ')}: {a.genres}</span>
+                          <span class="muted">{a.sources.map((x) => (x === 'hand' ? t('gsrc.by_hand') : (names[x as GenreSource] ?? x))).join(', ')}: {a.genres}</span>
                         </li>
                       {/each}
                     </ul>
@@ -413,6 +413,13 @@
   }
   .words .word {
     text-align: left;
+  }
+  .hand {
+    margin-left: 0.4rem;
+    padding: 0 0.35rem;
+    border: 1px solid var(--edge-strong);
+    border-radius: 6px;
+    font-size: 0.75rem;
   }
   .albums {
     grid-column: 1 / -1;

@@ -579,6 +579,8 @@ pub async fn reread(state: &AppState, paths: &[String]) -> ApiResult<()> {
     djinn_library::reread(&state.store, &roots, &state.art_dir, paths)
         .await
         .map_err(anyhow::Error::from)?;
+    // A genre corrected by hand counts at once, not after the next lookup.
+    crate::genre_sources::choose_now(state).await?;
     let _ = state.events.send(ServerEvent::LibraryChanged);
     crate::smart::refresh(state).await;
     // A new name makes a new artist or album to look up.
