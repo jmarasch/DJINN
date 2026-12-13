@@ -1272,6 +1272,10 @@ export interface About {
   nightly: boolean
   /** This copy is a nightly build. */
   nightly_build: boolean
+  /** This copy is a test build made on a developer's computer. */
+  local_build: boolean
+  /** The latest release on the channel can be installed again over this copy. */
+  can_reinstall: boolean
   /** Unix ms of the last check. */
   checked_at: number | null
   latest: Release | null

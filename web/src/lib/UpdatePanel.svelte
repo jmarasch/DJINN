@@ -21,11 +21,12 @@
   // restart, wait for it and reload into the new version.
   $effect(() => {
     if (!about?.installing && !restarting) return
-    const started = about?.version
     const timer = setInterval(async () => {
       try {
         const now = await api.about()
-        if (restarting && now.version !== started) location.reload()
+        // Back after going away: the new copy (maybe the same version,
+        // after a reinstall) is running.
+        if (restarting) location.reload()
         about = now
       } catch {
         restarting = true
@@ -50,6 +51,18 @@
     if (!confirm(t('upd.install_q', { version: about.latest.version }))) return
     try {
       await api.installUpdate()
+      about = await api.about()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('upd.install_failed'), true)
+    }
+  }
+
+  async function reinstall() {
+    if (!about?.latest) return
+    const question = about.local_build ? 'upd.reinstall_local_q' : 'upd.reinstall_q'
+    if (!confirm(t(question, { version: about.latest.version }))) return
+    try {
+      await api.reinstallUpdate()
       about = await api.about()
     } catch (e) {
       toast(e instanceof Error ? e.message : t('upd.install_failed'), true)
@@ -119,9 +132,14 @@
     {/if}
     {#if about.error}<p class="small error">{about.error}</p>{/if}
     {#if !about.installing && !restarting}
-      <button class="small-button" disabled={checking} onclick={check}>
-        {checking ? t('common.checking') : t('upd.check_now')}
-      </button>
+      <div class="buttons">
+        <button class="small-button" disabled={checking} onclick={check}>
+          {checking ? t('common.checking') : t('upd.check_now')}
+        </button>
+        {#if about.can_reinstall && about.latest}
+          <button class="small-button" onclick={reinstall}>{t('upd.reinstall')}</button>
+        {/if}
+      </div>
     {/if}
 
     <div class="options">
@@ -194,8 +212,10 @@
     border-top: 1px solid var(--line);
   }
 
-  .small-button {
-    align-self: flex-start;
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
   }
 
   .channel {

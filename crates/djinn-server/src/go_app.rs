@@ -34,9 +34,13 @@ pub struct AppRelease {
 /// The number Android orders releases by, from a date version: 2026.11.02 is
 /// 2026110250 and that day's nightly, 2026.11.02-nightly, is 2026110200, so a
 /// day's nightly comes before its stable release and both after the day
-/// before. Same as `versionCode` in android/app/build.gradle.kts.
+/// before. A test build made here (2026.11.02-localbuild) numbers as that
+/// day's nightly. Same as `versionCode` in android/app/build.gradle.kts.
 fn version_code(version: &str) -> Option<u32> {
-    let (date, nightly) = match version.strip_suffix("-nightly") {
+    let (date, nightly) = match version
+        .strip_suffix("-nightly")
+        .or_else(|| version.strip_suffix("-localbuild"))
+    {
         Some(date) => (date, true),
         None => (version, false),
     };
@@ -111,6 +115,10 @@ mod tests {
         assert!(version_code("2026.11.05-nightly") > version_code("2026.11.04"));
         assert!(version_code("2026.11.05-nightly") < version_code("2026.11.05"));
         assert!(version_code("2026.11.06-nightly") > version_code("2026.11.05"));
+        assert_eq!(
+            version_code("2026.11.05-localbuild"),
+            version_code("2026.11.05-nightly")
+        );
         assert_eq!(version_code("2026.11.05-beta"), None);
         // Android's limit is 2,100,000,000.
         assert!(version_code("2099.12.31").is_some_and(|c| c < 2_100_000_000));

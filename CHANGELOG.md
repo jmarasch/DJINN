@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Admin
+
+- **Reinstall From the Web** in Admin > System > Updates installs the latest version on your channel again, even when it's the one you have (never an older one).
+- **Test builds made on a developer's computer are called `-localbuild`**, not `-nightly`, and a nightly of the same day published after one counts as newer, so Updates offers it.
+
 ## 2026.12.12 (December 12, 2026)
 
 ### Genres

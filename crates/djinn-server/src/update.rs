@@ -157,6 +157,7 @@ pub fn router() -> Router<AppState> {
         .route("/about", get(about))
         .route("/update/check", post(check_now))
         .route("/update/install", post(install_now))
+        .route("/update/reinstall", post(reinstall_now))
         .route("/update/settings", put(set_settings))
 }
 
@@ -176,6 +177,11 @@ struct About {
     nightly: bool,
     /// This copy is a nightly build.
     nightly_build: bool,
+    /// This copy is a test build made on a developer's computer.
+    local_build: bool,
+    /// The latest release on the channel can be installed again over this
+    /// copy (Reinstall From the Web).
+    can_reinstall: bool,
     checked_at: Option<i64>,
     latest: Option<Release>,
     update_available: bool,
@@ -189,7 +195,11 @@ struct About {
 async fn about_info(state: &AppState) -> ApiResult<About> {
     let update = &state.update;
     let checked = update.checked();
-    let available = checked.latest.as_ref().filter(|r| is_newer(&r.version));
+    let available = checked.latest.as_ref().filter(|r| is_newer(r));
+    let can_reinstall = checked
+        .latest
+        .as_ref()
+        .is_some_and(|r| reinstallable(r) && update.blocker(r).is_none());
     Ok(About {
         version: env!("DJINN_RELEASE_VERSION"),
         commit: env!("DJINN_COMMIT"),
@@ -201,6 +211,8 @@ async fn about_info(state: &AppState) -> ApiResult<About> {
         auto_update: settings::flag(&state.store, AUTO_UPDATE, false).await?,
         nightly: nightly_channel(state).await?,
         nightly_build: built_nightly(),
+        local_build: built_at().is_some(),
+        can_reinstall,
         checked_at: checked.at,
         update_available: available.is_some(),
         cannot_install: available.and_then(|r| update.blocker(r)),
@@ -225,11 +237,36 @@ async fn install_now(_: AdminUser, State(state): State<AppState>) -> ApiResult<S
         .update
         .checked()
         .latest
-        .filter(|r| is_newer(&r.version))
+        .filter(is_newer)
         .ok_or_else(|| ApiError::bad_request("no update to install"))?;
     if let Some(reason) = state.update.blocker(&release) {
         return Err(ApiError::bad_request(reason));
     }
+    start_install(&state, release);
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Reinstall From the Web: the latest build on the admin's channel, even
+/// when it isn't newer, checked with GitHub first.
+async fn reinstall_now(_: AdminUser, State(state): State<AppState>) -> ApiResult<StatusCode> {
+    check(&state).await;
+    let checked = state.update.checked();
+    if let Some(error) = checked.error {
+        return Err(ApiError::bad_request(error));
+    }
+    let release = checked
+        .latest
+        .ok_or_else(|| ApiError::bad_request("no release to install"))?;
+    if !reinstallable(&release) {
+        return Err(ApiError::bad_request(format!(
+            "{} is older than this copy, and couldn't open its database.",
+            release.version
+        )));
+    }
+    if let Some(reason) = state.update.blocker(&release) {
+        return Err(ApiError::bad_request(reason));
+    }
+    tracing::info!(version = %release.version, "reinstalling from the web");
     start_install(&state, release);
     Ok(StatusCode::ACCEPTED)
 }
@@ -351,7 +388,7 @@ async fn tick(state: &AppState) {
         .update
         .checked()
         .latest
-        .filter(|r| is_newer(&r.version))
+        .filter(|r| newer_than(r, env!("CARGO_PKG_VERSION"), built_at(), CompareTimes::No))
     else {
         return;
     };
@@ -634,14 +671,65 @@ pub fn newer(a: &str, b: &str) -> bool {
     matches!((parse_version(a), parse_version(b)), (Some(a), Some(b)) if a > b)
 }
 
-fn is_newer(version: &str) -> bool {
-    match (
-        parse_version(version),
-        parse_version(env!("CARGO_PKG_VERSION")),
-    ) {
-        (Some(theirs), Some(ours)) => theirs > ours,
-        _ => false,
+/// True if `release` should replace this copy: a later version, or, for a
+/// test build made here, one of the same day published after it was built.
+fn is_newer(release: &Release) -> bool {
+    newer_than(
+        release,
+        env!("CARGO_PKG_VERSION"),
+        built_at(),
+        CompareTimes::Yes,
+    )
+}
+
+/// When this copy was built (Unix seconds), only for a test build made on a
+/// developer's computer. GitHub's builds have none: they're built some
+/// minutes before they're published, so their own release would look newer.
+fn built_at() -> Option<i64> {
+    env!("DJINN_BUILD_TIME").parse().ok()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum CompareTimes {
+    Yes,
+    /// Installing by itself: a test build is only replaced by a later day's
+    /// build, never by a same-day one that may lack its work.
+    No,
+}
+
+fn newer_than(release: &Release, ours: &str, built_at: Option<i64>, times: CompareTimes) -> bool {
+    let (Some(theirs), Some(ours)) = (parse_version(&release.version), parse_version(ours)) else {
+        return false;
+    };
+    if theirs != ours {
+        return theirs > ours;
     }
+    let published = release.published_at.as_deref().and_then(unix_seconds);
+    times == CompareTimes::Yes
+        && matches!((published, built_at), (Some(published), Some(built)) if published > built)
+}
+
+/// "2026-12-13T09:29:57Z" (GitHub's times, always UTC) as Unix seconds.
+fn unix_seconds(text: &str) -> Option<i64> {
+    let text = text.strip_suffix('Z')?;
+    let (date, time) = text.split_once('T')?;
+    let mut d = date.split('-').map(|p| p.parse::<u32>().ok());
+    let mut t = time
+        .split(':')
+        .map(|p| p.split('.').next()?.parse::<u32>().ok());
+    let day = chrono::NaiveDate::from_ymd_opt(d.next()?? as i32, d.next()??, d.next()??)?;
+    let at = day.and_hms_opt(t.next()??, t.next()??, t.next()??)?;
+    Some(at.and_utc().timestamp())
+}
+
+/// True if `release` may be installed again over this copy: it is this
+/// version or a later one. Never an older one, since an older DJINN can't
+/// open a database a newer one has upgraded.
+fn reinstallable(release: &Release) -> bool {
+    matches!(
+        (parse_version(&release.version), parse_version(env!("CARGO_PKG_VERSION"))),
+        (Some(theirs), Some(ours)) if theirs >= ours
+    )
 }
 
 /// True if `signature` (hex) is DJINN's release key signing `sums`: how a
@@ -905,9 +993,56 @@ mod tests {
         assert!(parse_version("v2027.01.05-nightly") > parse_version("v2027.01.04"));
         assert!(parse_version("v2027.01.05-nightly") < parse_version("v2027.01.05"));
         assert!(parse_version("2027.1.5-nightly") == parse_version("v2027.01.05-nightly"));
-        assert!(is_newer("v9999.12.31"));
-        assert!(!is_newer(env!("CARGO_PKG_VERSION")));
-        assert!(!is_newer("0.0.1"));
+        assert!(is_newer(&release("9999.12.31", None)));
+        assert!(!is_newer(&release(env!("CARGO_PKG_VERSION"), None)));
+        assert!(!is_newer(&release("0.0.1", None)));
+        assert!(reinstallable(&release(env!("CARGO_PKG_VERSION"), None)));
+        assert!(!reinstallable(&release("0.0.1", None)));
+    }
+
+    fn release(version: &str, published_at: Option<&str>) -> Release {
+        Release {
+            version: version.into(),
+            url: String::new(),
+            notes: String::new(),
+            published_at: published_at.map(Into::into),
+            asset: None,
+            content: None,
+            sums: None,
+        }
+    }
+
+    #[test]
+    fn a_test_build_is_replaced_by_a_later_one_of_its_day() {
+        let built = unix_seconds("2026-12-13T07:02:00Z");
+        assert_eq!(built, Some(1_797_145_320));
+        let nightly = |at| release("2026.12.13-nightly", Some(at));
+        let ours = "2026.12.13-localbuild";
+        // Published after the test build was made: newer, when asked by hand.
+        let later = nightly("2026-12-13T09:29:57Z");
+        assert!(newer_than(&later, ours, built, CompareTimes::Yes));
+        assert!(!newer_than(&later, ours, built, CompareTimes::No));
+        // Published before it: the test build has that work and more.
+        let earlier = nightly("2026-12-13T06:00:00Z");
+        assert!(!newer_than(&earlier, ours, built, CompareTimes::Yes));
+        // A GitHub build has no build time, so its own release isn't newer.
+        assert!(!newer_than(
+            &later,
+            "2026.12.13-nightly",
+            None,
+            CompareTimes::Yes
+        ));
+        // Another day goes by the date, as always.
+        let next = release("2026.12.14-nightly", None);
+        assert!(newer_than(&next, ours, built, CompareTimes::No));
+        let stable = release("2026.12.13", None);
+        assert!(newer_than(&stable, ours, built, CompareTimes::No));
+        assert!(!newer_than(
+            &release("2026.12.12", Some("2026-12-14T00:00:00Z")),
+            ours,
+            built,
+            CompareTimes::Yes
+        ));
     }
 
     fn github(tag: &str, prerelease: bool, draft: bool) -> GitHubRelease {

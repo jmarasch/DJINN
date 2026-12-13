@@ -51,8 +51,9 @@ fn main() {
         "cargo:rustc-env=DJINN_RELEASE_VERSION={}",
         release_version(&cargo_version)
     );
-    // Nightly builds are numbered like 2027.1.5-nightly (see docs/releasing.md).
-    let channel = if cargo_version.ends_with("-nightly") {
+    // Nightly builds are numbered like 2027.1.5-nightly (see docs/releasing.md);
+    // a test build made here, 2027.1.5-localbuild, follows the nightlies too.
+    let channel = if cargo_version.ends_with("-nightly") || cargo_version.ends_with("-localbuild") {
         "nightly"
     } else {
         "stable"
@@ -64,6 +65,13 @@ fn main() {
     println!(
         "cargo:rustc-env=DJINN_BUILD_LABEL={}",
         std::env::var("DJINN_BUILD_LABEL").unwrap_or_default()
+    );
+    // When that test build was made (Unix seconds), so a release of the same
+    // day published after it counts as newer; empty for GitHub's builds.
+    println!("cargo:rerun-if-env-changed=DJINN_BUILD_TIME");
+    println!(
+        "cargo:rustc-env=DJINN_BUILD_TIME={}",
+        std::env::var("DJINN_BUILD_TIME").unwrap_or_default()
     );
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
