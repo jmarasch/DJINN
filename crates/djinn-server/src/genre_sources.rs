@@ -324,6 +324,10 @@ async fn save(
     }
     if let Some(on) = body.on {
         settings::set_flag(&state.store, ALBUM_LOOKUPS, on).await?;
+        if !on {
+            // A run already going stops at the next album.
+            state.scan.genres.stop.store(true, Ordering::Release);
+        }
         ask = on;
     }
     if let Some(list) = body.sources {
@@ -343,6 +347,9 @@ async fn save(
         crate::library_api::start_artist_lookup(&state, true);
     }
     if ask {
+        // A run already going starts over with the new sources and keys
+        // (answers kept aren't asked again).
+        state.scan.genres.stop.store(true, Ordering::Release);
         start(&state);
     }
     Ok(StatusCode::NO_CONTENT)
@@ -563,6 +570,32 @@ mod tests {
             }
         );
         assert_eq!(saved.len(), 5);
+
+        // Switching lookups off stops a run that's going.
+        assert!(!lookups_wanted(&state.store).await);
+        state.scan.genres.stop.store(false, Ordering::Release);
+        let off = r#"{"on":false}"#;
+        let (status, _) = call(
+            &state,
+            Method::PUT,
+            "/api/genre-sources",
+            Some(off),
+            Some(&admin),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(state.scan.genres.stop.load(Ordering::Acquire));
+        let on = r#"{"on":true}"#;
+        let (status, _) = call(
+            &state,
+            Method::PUT,
+            "/api/genre-sources",
+            Some(on),
+            Some(&admin),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(lookups_wanted(&state.store).await);
 
         // Rebuilding is locked until the protected areas are opened.
         let rebuild = "/api/genre-sources/rebuild";

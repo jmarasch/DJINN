@@ -340,6 +340,20 @@ pub struct Progress {
     pub done: usize,
     pub total: usize,
     pub found: usize,
+    /// Each source asked, in the admin's order.
+    pub by_source: Vec<SourceCount>,
+}
+
+/// One source's part in a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SourceCount {
+    pub source: Source,
+    /// Questions sent (not answers already kept).
+    pub asked: usize,
+    /// Albums this source found with a genre in the list.
+    pub found: usize,
+    /// Why it stopped being asked this run, if it did.
+    pub stopped: Option<String>,
 }
 
 /// How one run went.
@@ -349,6 +363,11 @@ pub struct Summary {
     pub found: usize,
     /// Sources that couldn't be asked this run, and why.
     pub unavailable: Vec<(Source, String)>,
+    /// Albums looked at, and found with a genre in the list.
+    pub checked: usize,
+    pub albums_found: usize,
+    /// Each source asked, in the admin's order.
+    pub by_source: Vec<SourceCount>,
 }
 
 /// Lowercase letters and digits only, without accents, a leading "the" or
@@ -805,6 +824,26 @@ where
     .await
 }
 
+/// Takes a source out of the rest of a run, saying why straight away.
+fn stop_asking(
+    progress: &mut Progress,
+    summary: &mut Summary,
+    out: &mut HashSet<Source>,
+    source: Source,
+    why: String,
+) {
+    tracing::warn!(
+        source = source.key(),
+        why,
+        "a genre source stopped answering for this run"
+    );
+    if let Some(count) = progress.by_source.iter_mut().find(|c| c.source == source) {
+        count.stopped = Some(why.clone());
+    }
+    summary.unavailable.push((source, why));
+    out.insert(source);
+}
+
 /// `lookup` with the asking passed in.
 async fn walk<G, GF, R, A, AF>(
     store: &Store,
@@ -866,6 +905,15 @@ where
         done: 0,
         total: albums.len(),
         found: 0,
+        by_source: sources
+            .iter()
+            .map(|&source| SourceCount {
+                source,
+                asked: 0,
+                found: 0,
+                stopped: None,
+            })
+            .collect(),
     };
     report(&progress);
     let mut out: HashSet<Source> = HashSet::new();
@@ -879,11 +927,11 @@ where
         }
         let known = kept.remove(&album.id).unwrap_or_default();
         let key = (simple(&album.artist), simple(&album.title));
-        let mut found_here = false;
+        let mut found_here = None;
         for &source in &sources {
             if let Some((found, genres)) = known.get(source.key()) {
                 if settled(*found, genres) {
-                    found_here = true;
+                    found_here = Some(source);
                     break;
                 }
                 continue;
@@ -893,6 +941,7 @@ where
             }
             progress.source = Some(source);
             report(&progress);
+            let count = progress.by_source.iter().position(|c| c.source == source);
             let ask_key = (source, key.0.clone(), key.1.clone());
             let answer = match asked.get(&ask_key) {
                 Some(known) => Some(known.clone()),
@@ -906,21 +955,22 @@ where
                         Some((None, String::new()))
                     }
                     GenreFetch::Failed(why) => {
-                        let count = failures.entry(source).or_default();
-                        *count += 1;
-                        if *count >= FAILURES_IN_A_ROW {
-                            summary.unavailable.push((source, why));
-                            out.insert(source);
+                        let failed = failures.entry(source).or_default();
+                        *failed += 1;
+                        if *failed >= FAILURES_IN_A_ROW {
+                            stop_asking(&mut progress, &mut summary, &mut out, source, why);
                         }
                         None
                     }
                     GenreFetch::Unavailable(why) => {
-                        summary.unavailable.push((source, why));
-                        out.insert(source);
+                        stop_asking(&mut progress, &mut summary, &mut out, source, why);
                         None
                     }
                 },
             };
+            if let (Some(i), false) = (count, asked.contains_key(&ask_key)) {
+                progress.by_source[i].asked += 1;
+            }
             if let Some((matched, genres)) = answer {
                 asked.insert(ask_key, (matched.clone(), genres.clone()));
                 store
@@ -932,14 +982,17 @@ where
                 }
                 since_choice += 1;
                 if settled(matched.is_some(), &genres) {
-                    found_here = true;
+                    found_here = Some(source);
                     break;
                 }
             }
         }
         progress.done += 1;
-        if found_here {
+        if let Some(source) = found_here {
             progress.found += 1;
+            if let Some(count) = progress.by_source.iter_mut().find(|c| c.source == source) {
+                count.found += 1;
+            }
         }
         if since_choice >= CHOOSE_EVERY {
             choose(store, &sources).await?;
@@ -950,6 +1003,9 @@ where
     if since_choice > 0 {
         choose(store, &sources).await?;
     }
+    summary.checked = progress.done;
+    summary.albums_found = progress.found;
+    summary.by_source = progress.by_source;
     report(&Progress::default());
     Ok(summary)
 }
@@ -1154,6 +1210,56 @@ mod tests {
         store.set_setting(ORDER, apple_first).await.unwrap();
         assert_eq!(walk_with(&store, &[]).await, vec![Source::Apple]);
         assert_eq!(chosen(&store).await, vec!["Rock".to_string(); 2]);
+    }
+
+    #[tokio::test]
+    async fn each_source_is_counted_and_one_that_keeps_failing_stops() {
+        let (store, artist, _) = library().await;
+        for title in ["Two", "Three", "Four", "Five", "Six"] {
+            sqlx::query("INSERT INTO albums (title, artist_id) VALUES (?, ?)")
+                .bind(title)
+                .bind(artist)
+                .execute(store.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO tracks (path, size, mtime, title, artist_id, album_id, added_at)
+                 SELECT '/m/' || ?, 1, 1, 'Song', ?, max(id), 0 FROM albums",
+            )
+            .bind(title)
+            .bind(artist)
+            .execute(store.pool())
+            .await
+            .unwrap();
+        }
+        let accounts = Accounts::default();
+        let summary = walk(
+            &store,
+            &accounts,
+            || async { true },
+            |_| {},
+            |source, _, _| async move {
+                match source {
+                    Source::Deezer => GenreFetch::Failed("busy".into()),
+                    _ => GenreFetch::NotFound,
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(summary.checked, 6);
+        assert_eq!(summary.albums_found, 0);
+        let deezer = &summary.by_source[0];
+        assert_eq!(
+            (deezer.source, deezer.asked),
+            (Source::Deezer, FAILURES_IN_A_ROW)
+        );
+        assert_eq!(deezer.stopped.as_deref(), Some("busy"));
+        let apple = &summary.by_source[1];
+        assert_eq!(
+            (apple.source, apple.asked, apple.stopped.clone()),
+            (Source::Apple, 6, None)
+        );
     }
 
     #[tokio::test]

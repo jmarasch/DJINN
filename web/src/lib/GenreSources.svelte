@@ -9,7 +9,7 @@
   import SecretInput from './SecretInput.svelte'
   import { toast } from './state.svelte'
   import { locale, t } from './i18n.svelte'
-  import type { GenreSource, GenreSources } from './types'
+  import type { GenreSource, GenreSources, SourceCount } from './types'
 
   let { changed }: { changed?: () => void } = $props()
   let info = $state<GenreSources | null>(null)
@@ -195,21 +195,31 @@
       {/each}
     </ol>
 
-    {#if info.running && info.progress.source}
-      <p class="small">
-        {t('gsrc.running', {
-          source: names[info.progress.source],
-          done: fmt(info.progress.done),
-          total: fmt(info.progress.total),
-          found: fmt(info.progress.found),
-        })}
+    {#snippet counts(rows: SourceCount[], asking: GenreSource | null)}
+      <div class="counts small">
+        {#each rows as c (c.source)}
+          <b>{names[c.source]}</b>
+          <span>{t('gsrc.row', { asked: fmt(c.asked), found: fmt(c.found) })}</span>
+          <span class="muted">
+            {#if c.stopped}{t('gsrc.stopped', { why: c.stopped })}{:else if c.source === asking}{t('gsrc.asking_now')}{/if}
+          </span>
+        {/each}
+      </div>
+    {/snippet}
+    {#if info.running && info.progress.total}
+      {@render counts(info.progress.by_source, info.progress.source)}
+      <p class="small total">
+        {t('gsrc.total_running', { done: fmt(info.progress.done), total: fmt(info.progress.total), found: fmt(info.progress.found) })}
       </p>
     {:else}
       {#if info.last}
-        <p class="small muted">{t('gsrc.last', { asked: fmt(info.last.asked), found: fmt(info.last.found) })}</p>
-        {#each info.last.unavailable as [source, why] (source)}
+        {@const last = info.last}
+        <p class="small muted">{t('gsrc.last_run')}</p>
+        {#if last.by_source?.length}{@render counts(last.by_source, null)}{/if}
+        {#each last.unavailable.filter(([s]) => !last.by_source?.some((c) => c.source === s)) as [source, why] (source)}
           <p class="small muted">{names[source]}: {why}</p>
         {/each}
+        <p class="small total">{t('gsrc.total', { checked: fmt(last.checked ?? 0), found: fmt(last.albums_found ?? 0) })}</p>
       {/if}
       <button type="button" disabled={!info.on || !info.sources.some((x) => x.on && !x.missing)} onclick={lookNow}>{t('gsrc.look_now')}</button>
     {/if}
@@ -249,6 +259,20 @@
   }
   .keys {
     margin: 0.4rem 0 0.2rem;
+  }
+  .counts {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    gap: 0.2rem 1.2rem;
+    margin: 0.5rem 0 0.25rem;
+  }
+  .total {
+    font-weight: 600;
+  }
+  /* app.css flattens buttons in list rows; these are real buttons. */
+  .sources .keys button {
+    padding: 0 16px;
+    background: var(--surface-2);
   }
   .moves {
     margin-left: auto;

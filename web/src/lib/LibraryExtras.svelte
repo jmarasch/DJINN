@@ -337,21 +337,21 @@
 </div>
 
 <style>
-  /* Cards line up in rows and reflow to the window: one, two or three
-     across; Album Info Sources and the identify list take a whole row. */
+  /* Cards stack in columns that reflow to the window (one, two or three
+     across), each card under the one above it, so short cards leave no
+     gaps; Album Info Sources and the identify list take the whole width. */
   .grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
-    gap: 16px;
-    align-items: start;
+    columns: 400px;
+    column-gap: 16px;
   }
 
-  .grid :global(.card) {
-    margin: 0;
+  .grid > :global(*) {
+    break-inside: avoid;
+    margin: 0 0 16px;
   }
 
   .full {
-    grid-column: 1 / -1;
+    column-span: all;
   }
 
   .section + .section {

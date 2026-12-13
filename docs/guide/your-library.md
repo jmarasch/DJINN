@@ -143,7 +143,11 @@ source up only asks it about the albums it hasn't answered yet.
   and a rebuild keeps it.
 
 The sources are asked after each library check, for albums they haven't
-answered yet. **Look Up Genres Now** asks them straight away. A source that
+answered yet. **Look Up Genres Now** asks them straight away. Changing the
+sources or a key while a lookup runs starts it over with the new list. The
+card shows a line per source (how many albums it was asked about and found),
+then the total checked and found. A source that keeps failing stops for that
+run, and its line says why. A source that
 needs a key takes it on its own row:
 
 - **Discogs:** a free account's token. Sign in at Discogs, open

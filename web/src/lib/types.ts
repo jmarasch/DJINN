@@ -2123,14 +2123,29 @@ export interface GenreFiles {
 }
 
 /** Admin > Library's genre sources and the lookups' progress. */
+/** One source's part in an album lookup run. */
+export interface SourceCount {
+  source: GenreSource
+  asked: number
+  found: number
+  stopped: string | null
+}
+
 export interface GenreSources {
   sources: (GenreSourceSetting & { missing: string | null })[]
   has_discogs_token: boolean
   musicbrainz_contact: string
   on: boolean
   running: boolean
-  progress: { running: boolean; source: GenreSource | null; done: number; total: number; found: number }
-  last: { asked: number; found: number; unavailable: [GenreSource, string][] } | null
+  progress: { running: boolean; source: GenreSource | null; done: number; total: number; found: number; by_source: SourceCount[] }
+  last: {
+    asked: number
+    found: number
+    checked?: number
+    albums_found?: number
+    unavailable: [GenreSource, string][]
+    by_source?: SourceCount[]
+  } | null
   finished_at: number | null
   counts: { songs: number; albums: number; artists: number; corrections: number; answers: number }
   unknown: [string, number][]
