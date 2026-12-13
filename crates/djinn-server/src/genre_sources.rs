@@ -361,8 +361,9 @@ async fn lookup_now(_: AdminUser, State(state): State<AppState>) -> StatusCode {
 }
 
 /// Clears every genre DJINN keeps but the ones set by hand (each source's
-/// answers, songs', albums' and artists' genres, AI styles taken off songs)
-/// and asks the sources again. Songs stay empty until every source asked
+/// answers, songs', albums' and artists' genres, AI styles taken off songs),
+/// switches album lookups on and asks the sources again (refused while no
+/// source is ready to ask). Songs stay empty until every source asked
 /// has answered for their album; then ones no source found take their
 /// file's genre when the genre web knows it.
 async fn rebuild(
@@ -370,6 +371,19 @@ async fn rebuild(
     device: Device,
     State(state): State<AppState>,
 ) -> ApiResult<StatusCode> {
+    // Rebuilding means looking up again: with no source to ask, every
+    // album would take its files' genres straight away.
+    let accounts = accounts(&state).await?;
+    if sources::asking(&state.store, &accounts)
+        .await
+        .map_err(anyhow::Error::from)?
+        .is_empty()
+    {
+        return Err(ApiError::bad_request(
+            "tick at least one source in Album Info Sources (with its key, if it needs one) first",
+        ));
+    }
+    settings::set_flag(&state.store, ALBUM_LOOKUPS, true).await?;
     crate::protected::audit(&state, &admin, device.ip.as_deref(), "genres_rebuilt", "").await;
     let job = &state.scan.genres;
     job.stop.store(true, Ordering::Release);
@@ -608,8 +622,33 @@ mod tests {
             .unwrap();
         let (status, _) = call(&state, Method::POST, rebuild, None, Some(&user)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+        // With no source to ask, rebuilding is refused.
+        let none = r#"{"sources":[{"source":"deezer","on":false},{"source":"apple","on":false}]}"#;
+        call(
+            &state,
+            Method::PUT,
+            "/api/genre-sources",
+            Some(none),
+            Some(&admin),
+        )
+        .await;
+        let (status, _) = call(&state, Method::POST, rebuild, None, Some(&admin)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let deezer = r#"{"sources":[{"source":"deezer","on":true}],"on":false}"#;
+        call(
+            &state,
+            Method::PUT,
+            "/api/genre-sources",
+            Some(deezer),
+            Some(&admin),
+        )
+        .await;
         let (status, _) = call(&state, Method::POST, rebuild, None, Some(&admin)).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(
+            lookups_wanted(&state.store).await,
+            "rebuilding switches lookups on"
+        );
     }
 
     #[tokio::test]
