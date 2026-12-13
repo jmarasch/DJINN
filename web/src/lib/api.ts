@@ -673,6 +673,8 @@ export const api = {
   genreSources: () => get<import('./types').GenreSources>('/genre-sources'),
   saveGenreSources: (body: { sources?: import('./types').GenreSourceSetting[]; discogs_token?: string; musicbrainz_contact?: string; on?: boolean }) =>
     put<void>('/genre-sources', body),
+  genreWords: () => get<import('./types').GenreWords>('/genre-sources/words'),
+  setGenreWord: (word: string, genre: string | null) => put<void>('/genre-sources/words', { word, genre }),
   genreLookupNow: () => post<void>('/genre-sources/lookup'),
   rebuildGenres: () => post<void>('/genre-sources/rebuild'),
   fillFromTags: () => get<{ genre: boolean }>('/library/fill-from-tags'),

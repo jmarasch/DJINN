@@ -2153,5 +2153,14 @@ export interface GenreSources {
   } | null
   finished_at: number | null
   counts: { songs: number; albums: number; artists: number; corrections: number; answers: number }
+  /** Where every album stands on genres, for the whole library. */
+  totals: { albums: number; with_genre: number; unlisted: number; not_found: number; waiting: number }
   unknown: [string, number][]
+}
+
+/** The admin's own words for genres the list lacks, and the list's genres. */
+export interface GenreWords {
+  /** Word to genre; "" leaves it out. */
+  words: Record<string, string>
+  names: string[]
 }

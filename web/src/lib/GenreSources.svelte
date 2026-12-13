@@ -9,7 +9,7 @@
   import SecretInput from './SecretInput.svelte'
   import { toast } from './state.svelte'
   import { locale, t } from './i18n.svelte'
-  import type { GenreSource, GenreSources, SourceCount } from './types'
+  import type { GenreSource, GenreSources, GenreWords, SourceCount } from './types'
 
   let { changed }: { changed?: () => void } = $props()
   let info = $state<GenreSources | null>(null)
@@ -19,6 +19,11 @@
   let spotifySecret = $state('')
   let spotifySaved = $state<{ client_id: string | null; has_secret: boolean } | null>(null)
   let busy = $state(false)
+  /** The admin's own words for genres the list lacks, loaded when opened. */
+  let words = $state<GenreWords | null>(null)
+  /** What's typed for each unused word. */
+  let picks = $state<Record<string, string>>({})
+  let wordsOpen = $state(false)
   let timer: ReturnType<typeof setInterval> | undefined
 
   const names: Record<GenreSource, string> = {
@@ -125,6 +130,36 @@
     setTimeout(() => void load(), 1000)
   }
 
+  async function loadWords() {
+    words = await api.genreWords().catch(() => null)
+  }
+
+  /** Names `word` as a genre on the list, leaves it out (""), or forgets it (null). */
+  async function setWord(word: string, genre: string | null) {
+    if (genre && words && !words.names.some((n) => n.toLowerCase() === genre.trim().toLowerCase())) {
+      toast(t('gsrc.not_a_genre', { genre }), true)
+      return
+    }
+    await saving(
+      () => api.setGenreWord(word, genre),
+      genre === null ? t('gsrc.word_forgotten') : genre ? t('gsrc.word_named', { word, genre }) : t('gsrc.word_left_out', { word }),
+      () => {
+        delete picks[word]
+        void loadWords()
+      },
+    )
+  }
+
+  // The words load the first time their section opens.
+  $effect(() => {
+    if (wordsOpen && !words) void loadWords()
+  })
+
+  function openWords() {
+    wordsOpen = true
+    setTimeout(() => document.getElementById('gsrc-words')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50)
+  }
+
   const fmt = (n: number) => n.toLocaleString(locale.code)
 </script>
 
@@ -208,9 +243,7 @@
     {/snippet}
     {#if info.running && info.progress.total}
       {@render counts(info.progress.by_source, info.progress.source)}
-      <p class="small total">
-        {t('gsrc.total_running', { done: fmt(info.progress.done), total: fmt(info.progress.total), found: fmt(info.progress.found) })}
-      </p>
+      <p class="small muted">{t('gsrc.checking', { done: fmt(info.progress.done), total: fmt(info.progress.total) })}</p>
     {:else}
       {#if info.last}
         {@const last = info.last}
@@ -219,20 +252,58 @@
         {#each last.unavailable.filter(([s]) => !last.by_source?.some((c) => c.source === s)) as [source, why] (source)}
           <p class="small muted">{names[source]}: {why}</p>
         {/each}
-        <p class="small total">{t('gsrc.total', { checked: fmt(last.checked ?? 0), found: fmt(last.albums_found ?? 0) })}</p>
       {/if}
       <button type="button" disabled={!info.on || !info.sources.some((x) => x.on && !x.missing)} onclick={lookNow}>{t('gsrc.look_now')}</button>
     {/if}
 
-    {#if info.unknown.length}
-      <details>
-        <summary class="small">{t('gsrc.unknown', { n: info.unknown.length })}</summary>
-        <p class="small muted">{t('gsrc.unknown_note')}</p>
-        <p class="small">
-          {#each info.unknown as [word, n], i (word)}{i ? ', ' : ''}{word} ({fmt(n)}){/each}
-        </p>
-      </details>
-    {/if}
+    {@const tot = info.totals}
+    <div class="library small">
+      <b>{t('gsrc.library', { n: tot.albums })}</b>
+      <span>{t('gsrc.with_genre', { n: fmt(tot.with_genre) })}</span>
+      <span>{t('gsrc.not_found', { n: fmt(tot.not_found) })}</span>
+      {#if tot.unlisted}
+        <button type="button" class="link" onclick={openWords}>{t('gsrc.unlisted', { n: fmt(tot.unlisted) })}</button>
+      {/if}
+      {#if tot.waiting}<span>{t('gsrc.waiting', { n: fmt(tot.waiting) })}</span>{/if}
+    </div>
+
+    <details id="gsrc-words" bind:open={wordsOpen}>
+      <summary class="small">{t('gsrc.unknown', { n: info.unknown.length })}</summary>
+      <p class="small muted">{t('gsrc.unknown_note')}</p>
+      {#if words}
+        <datalist id="gsrc-genre-names">
+          {#each words.names as name (name)}<option value={name}></option>{/each}
+        </datalist>
+        {#if info.unknown.length}
+          <div class="words">
+            {#each info.unknown as [word, n] (word)}
+              <span class="small">{word} <span class="muted">({fmt(n)})</span></span>
+              <form class="inline" onsubmit={(e) => { e.preventDefault(); void setWord(word, picks[word] ?? '') }}>
+                <input
+                  type="text"
+                  list="gsrc-genre-names"
+                  placeholder={t('gsrc.pick_genre')}
+                  aria-label={t('gsrc.genre_for', { word })}
+                  value={picks[word] ?? ''}
+                  oninput={(e) => (picks[word] = e.currentTarget.value)}
+                />
+                <button disabled={busy || !(picks[word] ?? '').trim()}>{t('gsrc.use')}</button>
+                <button type="button" disabled={busy} onclick={() => setWord(word, '')}>{t('gsrc.leave_out')}</button>
+              </form>
+            {/each}
+          </div>
+        {/if}
+        {#if Object.keys(words.words).length}
+          <p class="small muted">{t('gsrc.your_words')}</p>
+          <div class="words">
+            {#each Object.entries(words.words) as [word, genre] (word)}
+              <span class="small">{word} &rarr; {genre || t('gsrc.left_out')}</span>
+              <button type="button" class="small-button" disabled={busy} onclick={() => setWord(word, null)}>{t('common.remove')}</button>
+            {/each}
+          </div>
+        {/if}
+      {/if}
+    </details>
   {/if}
 </section>
 
@@ -266,8 +337,41 @@
     gap: 0.2rem 1.2rem;
     margin: 0.5rem 0 0.25rem;
   }
-  .total {
-    font-weight: 600;
+  .library {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0.75rem 0 0.25rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--line);
+  }
+  .library .link {
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--accent);
+    text-decoration: underline;
+    cursor: pointer;
+    font: inherit;
+  }
+  .words {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 0.35rem 1rem;
+    margin: 0.4rem 0 0.6rem;
+  }
+  .words > button {
+    justify-self: start;
+  }
+  .words form {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+  .words input {
+    flex: 1;
+    min-width: 10rem;
   }
   /* app.css flattens buttons in list rows; these are real buttons. */
   .sources .keys button {

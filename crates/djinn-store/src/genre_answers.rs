@@ -126,6 +126,19 @@ impl Store {
         Ok(rows)
     }
 
+    /// Every album with songs, and whether they have a genre (DJINN's
+    /// chosen one, else the file's, as every list shows it).
+    pub async fn albums_with_genre(&self) -> Result<Vec<(i64, bool)>> {
+        let rows = sqlx::query_as(
+            "SELECT album_id, max(coalesce(chosen_genre, genre, '') <> '')
+             FROM tracks WHERE removed_at IS NULL AND album_id IS NOT NULL
+             GROUP BY album_id",
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows)
+    }
+
     /// (id, genres) of every album and artist, to see what changed.
     pub async fn album_and_artist_genres(
         &self,

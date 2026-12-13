@@ -9,7 +9,8 @@
 //! web knows; nothing. Words the web doesn't know are never used. The music
 //! files are never written.
 
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -111,7 +112,7 @@ pub fn known_genres(web: &Web, words: &[String]) -> (Vec<String>, Vec<String>) {
     let mut unknown = Vec::new();
     for word in words {
         let hits = web.find_all(word);
-        if hits.is_empty() {
+        if hits.is_empty() && !web.ignores(word) {
             unknown.push(word.clone());
         }
         for hit in hits {
@@ -148,6 +149,71 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The admin's own words for genres the sources give that the genre web
+/// doesn't know: each to a genre in the web ("Thug Rap" to "Gangsta rap"),
+/// or "" to leave it out. A JSON object, word to genre.
+pub const GENRE_WORDS: &str = "genre_words";
+
+/// The admin's words, as saved.
+pub async fn genre_words(store: &Store) -> Result<BTreeMap<String, String>, LibraryError> {
+    Ok(store
+        .get_setting(GENRE_WORDS)
+        .await?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default())
+}
+
+/// The genre web with the admin's words (`GENRE_WORDS`) laid over it.
+pub async fn house_web(store: &Store) -> Result<Cow<'static, Web>, LibraryError> {
+    let words = genre_words(store).await?;
+    let web = Web::builtin();
+    Ok(if words.is_empty() {
+        Cow::Borrowed(web)
+    } else {
+        Cow::Owned(web.with_words(words.iter().map(|(w, g)| (w.as_str(), g.as_str()))))
+    })
+}
+
+/// Where every album with songs stands on genres, for the whole library.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct AlbumTotals {
+    pub albums: usize,
+    /// Its songs have a genre (from a source, by hand or from the files).
+    pub with_genre: usize,
+    /// No genre, though a source found the album: it gave no genre on the
+    /// list (see `unknown_words`).
+    pub unlisted: usize,
+    /// No genre, and every source being asked answered that it doesn't
+    /// know the album.
+    pub not_found: usize,
+    /// No genre yet, and some source being asked hasn't answered.
+    pub waiting: usize,
+}
+
+pub async fn album_totals(store: &Store, asking: &[Source]) -> Result<AlbumTotals, LibraryError> {
+    let mut answered: HashMap<i64, (Vec<String>, bool)> = HashMap::new();
+    for answer in store.genre_answers().await? {
+        let entry = answered.entry(answer.album_id).or_default();
+        entry.0.push(answer.source);
+        entry.1 |= answer.matched.is_some();
+    }
+    let mut totals = AlbumTotals::default();
+    for (album, has_genre) in store.albums_with_genre().await? {
+        totals.albums += 1;
+        let (sources, found) = answered.get(&album).cloned().unwrap_or_default();
+        if has_genre {
+            totals.with_genre += 1;
+        } else if found {
+            totals.unlisted += 1;
+        } else if asking.iter().all(|s| sources.iter().any(|k| k == s.key())) {
+            totals.not_found += 1;
+        } else {
+            totals.waiting += 1;
+        }
+    }
+    Ok(totals)
+}
+
 /// What changed when chosen genres were worked out.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Choice {
@@ -182,7 +248,8 @@ pub async fn asking(store: &Store, accounts: &Accounts) -> Result<Vec<Source>, L
 /// album, so a cleared library stays empty until its lookups are done, and
 /// never while `FILL_GENRE` is off.
 pub async fn choose(store: &Store, asking: &[Source]) -> Result<Choice, LibraryError> {
-    let web = Web::builtin();
+    let web = house_web(store).await?;
+    let web = &*web;
     let fill = fill_genre(store).await?;
     let order: Vec<Source> = order(store)
         .await?
@@ -301,14 +368,14 @@ pub async fn choose(store: &Store, asking: &[Source]) -> Result<Choice, LibraryE
 /// Words sources gave that the genre web doesn't know, with how many albums
 /// gave each, most first.
 pub async fn unknown_words(store: &Store) -> Result<Vec<(String, usize)>, LibraryError> {
-    let web = Web::builtin();
+    let web = house_web(store).await?;
     let mut counts: HashMap<String, usize> = HashMap::new();
     let mut checked: HashMap<String, bool> = HashMap::new();
     for answer in store.genre_answers().await? {
         for word in words(&answer.genres) {
             let unknown = *checked
                 .entry(word.to_lowercase())
-                .or_insert_with(|| web.find_all(&word).is_empty());
+                .or_insert_with(|| web.find_all(&word).is_empty() && !web.ignores(&word));
             if unknown {
                 *counts.entry(word).or_default() += 1;
             }
@@ -872,7 +939,8 @@ where
     A: FnMut(Source, String, String) -> AF,
     AF: Future<Output = GenreFetch>,
 {
-    let web = Web::builtin();
+    let web = house_web(store).await?;
+    let web = &*web;
     let mut summary = Summary::default();
     let mut sources = Vec::new();
     for setting in order(store).await? {
@@ -1327,6 +1395,64 @@ mod tests {
         assert_eq!(
             chosen(&store).await,
             vec!["Blues".to_string(), String::new()]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_admins_words_name_or_leave_out_what_sources_give() {
+        let (store, _, album) = library().await;
+        store.set_setting(FILL_GENRE, "0").await.unwrap();
+        store
+            .save_genre_answer(album, "discogs", Some("Band - Record"), "Thug Rap, Tribute")
+            .await
+            .unwrap();
+        choose(&store, &[]).await.unwrap();
+        assert_eq!(chosen(&store).await, vec![String::new(); 2]);
+        let unknown: Vec<String> = unknown_words(&store)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(w, _)| w)
+            .collect();
+        assert_eq!(unknown, vec!["Thug Rap".to_string(), "Tribute".to_string()]);
+        let totals = album_totals(&store, &[Source::Discogs]).await.unwrap();
+        assert_eq!((totals.albums, totals.unlisted), (1, 1));
+
+        store
+            .set_setting(GENRE_WORDS, r#"{"Thug Rap":"Gangsta rap","Tribute":""}"#)
+            .await
+            .unwrap();
+        choose(&store, &[]).await.unwrap();
+        assert_eq!(chosen(&store).await, vec!["Gangsta rap".to_string(); 2]);
+        assert!(unknown_words(&store).await.unwrap().is_empty());
+        let totals = album_totals(&store, &[Source::Discogs]).await.unwrap();
+        assert_eq!((totals.with_genre, totals.unlisted), (1, 0));
+    }
+
+    #[tokio::test]
+    async fn album_totals_say_where_every_album_stands() {
+        let (store, _, album) = library().await;
+        store.set_setting(FILL_GENRE, "0").await.unwrap();
+        choose(&store, &[]).await.unwrap();
+        let asking = [Source::Discogs, Source::Deezer];
+        let totals = || album_totals(&store, &asking);
+        assert_eq!(totals().await.unwrap().waiting, 1);
+        store
+            .save_genre_answer(album, "discogs", None, "")
+            .await
+            .unwrap();
+        assert_eq!(totals().await.unwrap().waiting, 1);
+        store
+            .save_genre_answer(album, "deezer", None, "")
+            .await
+            .unwrap();
+        assert_eq!(
+            totals().await.unwrap(),
+            AlbumTotals {
+                albums: 1,
+                not_found: 1,
+                ..AlbumTotals::default()
+            }
         );
     }
 

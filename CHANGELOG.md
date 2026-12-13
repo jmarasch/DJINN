@@ -5,6 +5,8 @@
 ### Admin
 
 - **Reinstall From the Web** in Admin > System > Updates installs the latest version on your channel again, even when it's the one you have (never an older one).
+- **Album Info Sources sums up your whole library:** how many albums have a genre, how many no source found, how many were found only with genres not on the list, and how many are still to look up. Before, its total only counted the albums that run went through, so albums every source had already turned down were missing from it.
+- **Words not on the genre list can be put to use:** pick a genre on the list for a word a source gives ("Thug Rap" as Gangsta rap), or leave it out so it isn't listed.
 - **Test builds made on a developer's computer are called `-localbuild`**, not `-nightly`, and a nightly of the same day published after one counts as newer, so Updates offers it.
 
 ## 2026.12.12 (December 12, 2026)

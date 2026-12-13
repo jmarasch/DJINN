@@ -148,7 +148,11 @@ source up only asks it about the albums it hasn't answered yet.
 
 - Only genres in DJINN's own genre list (the
   [family tree](#the-genre-family-tree)) are used. Anything else a source says
-  is left out, and **Words DJINN Didn't Use** lists those words.
+  is left out, and **Words Not on the Genre List** lists those words with how
+  many albums gave each. For each one you can pick a genre on the list and
+  choose **Use** (so "Thug Rap" counts as Gangsta rap from then on), or choose
+  **Leave Out** so it stops being listed. **Your words** lists your choices,
+  each with **Remove**.
 - An album no source has gets its files' genre, if it's on the list and
   [Fill From File Tags](#fill-from-file-tags) is on for genres.
 - AI listening only fills in genres for songs that have none.
@@ -158,8 +162,10 @@ source up only asks it about the albums it hasn't answered yet.
 The sources are asked after each library check, for albums they haven't
 answered yet. **Look Up Genres Now** asks them straight away. Changing the
 sources or a key while a lookup runs starts it over with the new list. The
-card shows a line per source (how many albums it was asked about and found, and how many it already knew from an earlier run),
-then the total checked and found. A source that keeps failing stops for that
+card shows a line per source (how many albums it was asked about and found, and how many it already knew from an earlier run).
+Below it, **Your library** sums up every album: how many have a genre, how
+many no source found, how many a source found only with genres not on the
+list (tap it to see those words), and how many are still to look up. A source that keeps failing stops for that
 run, and its line says why. A source that
 needs a key takes it on its own row:
 
