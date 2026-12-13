@@ -156,9 +156,22 @@ pub struct Choice {
     pub artists: usize,
 }
 
+/// The sources a lookup will ask: on, and with what they need.
+pub async fn asking(store: &Store, accounts: &Accounts) -> Result<Vec<Source>, LibraryError> {
+    Ok(order(store)
+        .await?
+        .into_iter()
+        .filter(|s| s.on && accounts.missing(s.source).is_none())
+        .map(|s| s.source)
+        .collect())
+}
+
 /// Works out every song's, album's and artist's chosen genres from the
-/// answers kept, in the admin's order, and writes what changed.
-pub async fn choose(store: &Store) -> Result<Choice, LibraryError> {
+/// answers kept, in the admin's order, and writes what changed. Only genres
+/// the genre web knows are used, except one set by hand. A song falls back to
+/// its file's genre only once every source in `asking` has answered for its
+/// album, so a cleared library stays empty until its lookups are done.
+pub async fn choose(store: &Store, asking: &[Source]) -> Result<Choice, LibraryError> {
     let web = Web::builtin();
     let order: Vec<Source> = order(store)
         .await?
@@ -167,7 +180,12 @@ pub async fn choose(store: &Store) -> Result<Choice, LibraryError> {
         .map(|s| s.source)
         .collect();
     let mut by_album: HashMap<i64, HashMap<String, String>> = HashMap::new();
+    let mut answered: HashMap<i64, Vec<String>> = HashMap::new();
     for answer in store.genre_answers().await? {
+        answered
+            .entry(answer.album_id)
+            .or_default()
+            .push(answer.source.clone());
         if answer.matched.is_some() {
             by_album
                 .entry(answer.album_id)
@@ -188,6 +206,14 @@ pub async fn choose(store: &Store) -> Result<Choice, LibraryError> {
         }
     }
 
+    let looked_up = |album: Option<i64>| match album {
+        None => true,
+        Some(album) => asking.iter().all(|source| {
+            answered
+                .get(&album)
+                .is_some_and(|got| got.iter().any(|s| s == source.key()))
+        }),
+    };
     let mut from_file: HashMap<String, Vec<String>> = HashMap::new();
     let mut songs = Vec::new();
     let mut by_artist: HashMap<i64, HashMap<String, usize>> = HashMap::new();
@@ -205,7 +231,7 @@ pub async fn choose(store: &Store) -> Result<Choice, LibraryError> {
             .genre
             .as_deref()
             .map(str::trim)
-            .filter(|g| !g.is_empty())
+            .filter(|g| !g.is_empty() && looked_up(row.album_id))
         {
             from_file
                 .entry(tag.to_owned())
@@ -765,6 +791,7 @@ where
     R: Fn(&Progress),
 {
     let mut summary = Summary::default();
+    let asking = asking(store, accounts).await?;
     let mut musicbrainz = None;
     let mut since_choice = 0usize;
     'sources: for setting in order(store).await? {
@@ -842,17 +869,17 @@ where
                 }
                 since_choice += 1;
                 if since_choice >= CHOOSE_EVERY {
-                    choose(store).await?;
+                    choose(store, &asking).await?;
                     since_choice = 0;
                 }
             }
             report(&progress);
         }
-        choose(store).await?;
+        choose(store, &asking).await?;
         since_choice = 0;
     }
     if since_choice > 0 {
-        choose(store).await?;
+        choose(store, &asking).await?;
     }
     report(&Progress::default());
     Ok(summary)
@@ -972,7 +999,7 @@ mod tests {
     async fn sources_count_in_the_admins_order_then_the_file_tag() {
         let (store, artist, album) = library().await;
         // No answers: the file's tag when the web knows it, else nothing.
-        choose(&store).await.unwrap();
+        choose(&store, &[]).await.unwrap();
         assert_eq!(
             chosen(&store).await,
             vec!["Blues".to_string(), String::new()]
@@ -991,7 +1018,7 @@ mod tests {
             .save_genre_answer(album, "deezer", Some("z"), "Films/Whatever")
             .await
             .unwrap();
-        choose(&store).await.unwrap();
+        choose(&store, &[]).await.unwrap();
         assert_eq!(chosen(&store).await, vec!["Hard rock".to_string(); 2]);
         let (albums, artists) = store.album_and_artist_genres().await.unwrap();
         assert_eq!(albums[0], (album, Some("Hard rock".into())));
@@ -1000,13 +1027,36 @@ mod tests {
         // MusicBrainz first: its answer wins.
         let mb_first = r#"[{"source":"musicbrainz","on":true},{"source":"discogs","on":true}]"#;
         store.set_setting(ORDER, mb_first).await.unwrap();
-        choose(&store).await.unwrap();
+        choose(&store, &[]).await.unwrap();
         assert_eq!(chosen(&store).await, vec!["Rock, Metal".to_string(); 2]);
 
         // Switched off, a source is never used.
         let off = r#"[{"source":"musicbrainz","on":false},{"source":"discogs","on":false}]"#;
         store.set_setting(ORDER, off).await.unwrap();
-        choose(&store).await.unwrap();
+        choose(&store, &[]).await.unwrap();
+        assert_eq!(
+            chosen(&store).await,
+            vec!["Blues".to_string(), String::new()]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_file_tag_waits_until_every_source_asked_has_answered() {
+        let (store, _, album) = library().await;
+        let asking = [Source::Discogs, Source::Deezer];
+        choose(&store, &asking).await.unwrap();
+        assert_eq!(chosen(&store).await, vec![String::new(); 2]);
+        store
+            .save_genre_answer(album, "discogs", None, "")
+            .await
+            .unwrap();
+        choose(&store, &asking).await.unwrap();
+        assert_eq!(chosen(&store).await, vec![String::new(); 2]);
+        store
+            .save_genre_answer(album, "deezer", None, "")
+            .await
+            .unwrap();
+        choose(&store, &asking).await.unwrap();
         assert_eq!(
             chosen(&store).await,
             vec!["Blues".to_string(), String::new()]
@@ -1031,14 +1081,14 @@ mod tests {
         .execute(store.pool())
         .await
         .unwrap();
-        choose(&store).await.unwrap();
+        choose(&store, &[]).await.unwrap();
         assert_eq!(
             chosen(&store).await,
             vec!["Swamp Stomp".to_string(), "Hard rock".to_string()]
         );
         // The clear keeps the hand-set genre; the rest waits for the sources.
         store.clear_genres().await.unwrap();
-        choose(&store).await.unwrap();
+        choose(&store, &[]).await.unwrap();
         assert_eq!(
             chosen(&store).await,
             vec!["Swamp Stomp".to_string(), String::new()]

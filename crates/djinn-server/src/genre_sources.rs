@@ -116,7 +116,8 @@ pub fn start(state: &AppState) {
 
 async fn run(state: &AppState) -> anyhow::Result<()> {
     if !settings::lookups_on(&state.store).await {
-        return Ok(());
+        // Nothing will be asked: songs take their files' known genres.
+        return choose_again(state).await;
     }
     let accounts = accounts(state).await?;
     let job = &state.scan.genres;
@@ -147,10 +148,21 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
             *last = Some((summary, djinn_store::now_ms()));
         }
     }
-    if changed {
+    // New songs on albums already answered get theirs too.
+    let again = sources::choose(&state.store, &asking(state).await?).await?;
+    if changed || again != sources::Choice::default() {
         chosen(state).await;
     }
     Ok(())
+}
+
+/// The sources lookups will ask (none while lookups are off): until each has
+/// answered for an album, its songs don't fall back to their files' genres.
+async fn asking(state: &AppState) -> anyhow::Result<Vec<Source>> {
+    if !settings::lookups_on(&state.store).await {
+        return Ok(Vec::new());
+    }
+    Ok(sources::asking(&state.store, &accounts(state).await?).await?)
 }
 
 /// After chosen genres change: genre pages, search and the mix see them.
@@ -164,8 +176,10 @@ async fn chosen(state: &AppState) {
 
 /// Works out chosen genres again (the order changed, or a rebuild).
 async fn choose_again(state: &AppState) -> anyhow::Result<()> {
-    sources::choose(&state.store).await?;
-    chosen(state).await;
+    let choice = sources::choose(&state.store, &asking(state).await?).await?;
+    if choice != sources::Choice::default() {
+        chosen(state).await;
+    }
     Ok(())
 }
 
@@ -275,11 +289,11 @@ async fn lookup_now(_: AdminUser, State(state): State<AppState>) -> StatusCode {
     StatusCode::ACCEPTED
 }
 
-/// Clears every genre DJINN keeps (each source's answers, the genres
-/// chosen from them, albums' and artists' genres, genres set by hand and
-/// AI styles taken off songs) and asks the sources again. Files are never
-/// changed; songs show their file's genre (when DJINN's genre web knows
-/// it) until a source answers.
+/// Clears every genre DJINN keeps but the ones set by hand (each source's
+/// answers, songs', albums' and artists' genres, AI styles taken off songs)
+/// and asks the sources again. Songs stay empty until every source asked
+/// has answered for their album; then ones no source found take their
+/// file's genre when the genre web knows it.
 async fn rebuild(
     Elevated(admin): Elevated,
     device: Device,
@@ -289,7 +303,8 @@ async fn rebuild(
     let job = &state.scan.genres;
     job.stop.store(true, Ordering::Release);
     state.store.clear_genres().await?;
-    choose_again(&state).await?;
+    sources::choose(&state.store, &asking(&state).await?).await?;
+    chosen(&state).await;
     if let Ok(mut last) = job.last.lock() {
         *last = None;
     }
@@ -347,7 +362,7 @@ async fn write_all(state: &AppState, user_id: i64) -> anyhow::Result<()> {
     use djinn_store::NewFileEdit;
     let job = &state.scan.genres;
     // DJINN's genres as they stand now, by the current rules and answers.
-    sources::choose(&state.store).await?;
+    sources::choose(&state.store, &asking(state).await?).await?;
     let rows = state.store.genre_file_rows(0, i64::MAX).await?;
     let editable = crate::editable::editable_roots(state).await?;
     let library_roots = crate::folders::library_roots(state).await?;

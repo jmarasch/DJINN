@@ -85,7 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let choice = sources::choose(&store).await?;
+    let choice = sources::choose(&store, &[]).await?;
     println!(
         "chosen: {} songs, {} albums, {} artists changed",
         choice.songs, choice.albums, choice.artists

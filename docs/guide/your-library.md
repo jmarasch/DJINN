@@ -138,7 +138,7 @@ from its songs.
 - Only genres in DJINN's own genre list (the
   [family tree](#the-genre-family-tree)) are used. Anything else a source says
   is left out, and **Words DJINN Didn't Use** lists those words.
-- A song no source has found keeps its file's genre, when DJINN knows it.
+- Once every source has been asked about an album and none found a genre, its songs take their file's genre, when it's in DJINN's genre list.
 - AI listening only fills in genres for songs that have none.
 - A genre you set by hand in **Edit Tags** or the Library Editor always wins,
   and a rebuild keeps it.
