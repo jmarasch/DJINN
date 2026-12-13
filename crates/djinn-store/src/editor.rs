@@ -47,11 +47,12 @@ pub struct EditorSong {
     pub ai_job: Option<String>,
 }
 
-/// The columns of an [`EditorSong`], over `tracks t` and `albums a`.
+/// The columns of an [`EditorSong`], over `tracks t` and `albums a`. The
+/// genre is DJINN's (the chosen one, else the file's), as everywhere else.
 macro_rules! editor_columns {
     () => {
         "SELECT t.id, t.path, t.title, t.artist, t.album, t.album_artist, t.track_no,
-                t.disc_no, t.year, t.genre, t.album_id,
+                t.disc_no, t.year, coalesce(t.chosen_genre, t.genre) AS genre, t.album_id,
                 coalesce(t.art_hash, a.art_hash, a.online_art_hash) AS art_hash, t.duration_ms,
                 coalesce((SELECT CASE WHEN l.synced IS NOT NULL THEN 2
                                       WHEN l.plain IS NOT NULL THEN 1 ELSE 0 END
@@ -277,6 +278,26 @@ mod tests {
         assert_eq!((songs.len() as i64, total), (5, 5));
         let (page, _) = store.editor_songs("/pool/A", 1, 1).await.unwrap();
         assert_eq!(page[0].path, "/pool/A/Artist One/Album x/2.mp3");
+        // The genre shown is DJINN's: an emptied one stays empty.
+        sqlx::query(
+            "UPDATE tracks SET genre = 'Rock', chosen_genre = '' WHERE path LIKE '%loose%'",
+        )
+        .execute(store.pool())
+        .await
+        .unwrap();
+        sqlx::query("UPDATE tracks SET genre = 'Rock' WHERE path LIKE '%/2.mp3'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let (songs, _) = store.editor_songs("/pool", 0, 100).await.unwrap();
+        let of = |end: &str| {
+            songs
+                .iter()
+                .find(|s| s.path.ends_with(end))
+                .and_then(|s| s.genre.clone())
+        };
+        assert_eq!(of("loose.mp3").as_deref(), Some(""));
+        assert_eq!(of("Album x/2.mp3").as_deref(), Some("Rock"));
         // Found by any of the words, in any case.
         let found = store
             .editor_find(&["ALBUM X".into(), "other".into()], 100)

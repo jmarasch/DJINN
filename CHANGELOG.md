@@ -14,6 +14,7 @@
 ### Library editor
 
 - **Discogs for album lookups:** Album Layout, the cover search and an import's automatic look-up ask Discogs too, and all three ask the sources in your Album Info Sources order. A Discogs album's year is its first release's, even for a reissue.
+- **The editor's Database side shows DJINN's genre**, not the file's, so cleared genres show as empty there.
 - **Open the Library Editor** moved to Admin > Library > Folders and Checks, and the Library Editor page left the Admin menu.
 - **Fewer false duplicates:** a song and its instrumental, live, remix or other version are never copies, and Possible Duplicates lists only copies in one folder at one track number unless you ask for more.
 - **Library Problems has a Duplicates line**, so Quarantine can take only the extra copies.
