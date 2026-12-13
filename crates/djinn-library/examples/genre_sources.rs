@@ -104,8 +104,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let unknown = sources::unknown_words(&store).await?;
     if !unknown.is_empty() {
         println!("\nwords the genre web doesn't know:");
-        for (word, n) in unknown.iter().take(40) {
-            println!("  {word} ({n})");
+        for w in unknown.iter().take(40) {
+            let hand = if w.by_hand { ", by hand" } else { "" };
+            println!("  {} ({}{hand})", w.word, w.albums);
         }
     }
     Ok(())

@@ -8,11 +8,13 @@ plugins {
 // The app is released with the server and numbered by the same date, so each
 // release is an upgrade to Android and the server can tell what's newer. A
 // nightly (2026.11.5-nightly) comes just before that day's stable release; the
-// server works the number out the same way (version_code in go_app.rs).
+// server works the number out the same way (version_code in go_app.rs). A test
+// build made on a developer's computer (2026.11.5-localbuild) numbers as that
+// day's nightly.
 val djinnVersion: String = providers.gradleProperty("djinnVersion").orNull
-    ?: Regex("(?m)^version = \"([0-9.]+(?:-nightly)?)\"").find(rootDir.resolve("../Cargo.toml").readText())!!.groupValues[1]
-val nightly = djinnVersion.endsWith("-nightly")
-val release: List<Int> = djinnVersion.removeSuffix("-nightly").split('.').map(String::toInt)
+    ?: Regex("(?m)^version = \"([0-9.]+(?:-nightly|-localbuild)?)\"").find(rootDir.resolve("../Cargo.toml").readText())!!.groupValues[1]
+val nightly = djinnVersion.endsWith("-nightly") || djinnVersion.endsWith("-localbuild")
+val release: List<Int> = djinnVersion.removeSuffix("-nightly").removeSuffix("-localbuild").split('.').map(String::toInt)
 
 // The translations are the web app's (web/src/i18n), shared, copied into the
 // app's assets as i18n/<lang>.json.

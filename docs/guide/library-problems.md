@@ -199,4 +199,6 @@ editor can add a length header to them (see
 At the bottom of the tab, **Clear and Rebuild Genres...** looks every genre up
 again (keeping the ones you entered by hand), and **Write Genres to Files...**
 puts DJINN's genres into the song files. See
-[Library Editor](library-editor.md#clear-and-rebuild-genres).
+[Library Editor](library-editor.md#clear-and-rebuild-genres), and
+[Cleaning up genres, step by step](your-library.md#cleaning-up-genres-step-by-step)
+for the whole job.

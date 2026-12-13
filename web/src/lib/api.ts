@@ -673,6 +673,12 @@ export const api = {
   genreSources: () => get<import('./types').GenreSources>('/genre-sources'),
   saveGenreSources: (body: { sources?: import('./types').GenreSourceSetting[]; discogs_token?: string; musicbrainz_contact?: string; on?: boolean }) =>
     put<void>('/genre-sources', body),
+  genreWords: () => get<import('./types').GenreWords>('/genre-sources/words'),
+  setGenreWord: (word: string, genre: string | null) => put<void>('/genre-sources/words', { word, genre }),
+  checkGenres: (text: string) =>
+    get<import('./types').GenreCheck[]>(`/genre-sources/check?text=${encodeURIComponent(text)}`),
+  genreWordAlbums: (word: string) =>
+    get<import('./types').WordAlbum[]>(`/genre-sources/words/albums?word=${encodeURIComponent(word)}`),
   genreLookupNow: () => post<void>('/genre-sources/lookup'),
   rebuildGenres: () => post<void>('/genre-sources/rebuild'),
   fillFromTags: () => get<{ genre: boolean }>('/library/fill-from-tags'),
@@ -785,6 +791,7 @@ export const api = {
   systemReset: (what: SystemReset) => post<{ restarting: boolean }>('/system/reset', { what }),
   checkForUpdate: () => post<About>('/update/check'),
   installUpdate: () => post<void>('/update/install'),
+  reinstallUpdate: () => post<void>('/update/reinstall'),
   setUpdateSettings: (s: { check_updates: boolean; auto_update: boolean; nightly: boolean }) =>
     put<void>('/update/settings', s),
   applyIdentified: (trackIds: number[]) => post<void>('/identify/apply', { track_ids: trackIds }),

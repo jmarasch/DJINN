@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026.12.13 (December 13, 2026)
+
+### Admin
+
+- **Reinstall From the Web** in Admin > System > Updates installs the latest version on your channel again, even when it's the one you have (never an older one).
+- **Album Info Sources sums up your whole library:** how many albums have a genre, how many no source found, how many were found only with genres not on the list, and how many are still to look up. Before, its total only counted the albums that run went through, so albums every source had already turned down were missing from it.
+- **Words not on the genre list can be put to use:** pick a genre on the list for a word a source gives ("Thug Rap" as Gangsta rap), or leave it out so it isn't listed. Choose a word to see the albums it came from and play them; the broad genres come first in the choices, and other names like "Rap" are taken too.
+- **Genres typed by hand follow the genre list:** Edit Tags, Edit Album and the Library Editor's Database side suggest genres from the list, file other names under their genre ("Goth" as Gothic rock), and ask before keeping a word the list doesn't know, which then waits in Words Not on the Genre List, marked Set by hand, to be given a genre.
+- **Test builds made on a developer's computer are called `-localbuild`**, not `-nightly`, and a nightly of the same day published after one counts as newer, so Updates offers it.
+
 ## 2026.12.12 (December 12, 2026)
 
 ### Genres

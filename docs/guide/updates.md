@@ -11,6 +11,10 @@ the top of **Admin > System** shows the version you have.
 - **Install updates by themselves, only while nothing is playing:** lets
   DJINN update on its own, never in the middle of a song. Off by default.
 - **Check Now** checks right away.
+- **Reinstall From the Web** downloads the latest version on your channel and
+  installs it again, even when it's the one you have. It's for a copy that
+  seems damaged, or to leave a test build. It never installs an older
+  version, since an older DJINN can't open a newer one's database.
 - **Admin > Overview** says when an update is ready to install.
 
 Updates are only installed if they're signed with DJINN's release key, so a

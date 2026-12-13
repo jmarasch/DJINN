@@ -20,6 +20,25 @@ pub struct GenreAnswer {
     pub genres: String,
 }
 
+/// A song's genre set by hand, with its album.
+#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+pub struct HandGenre {
+    pub album_id: Option<i64>,
+    pub title: String,
+    pub artist: String,
+    pub genre: String,
+}
+
+/// An album and one source's answer for it, with its names.
+#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+pub struct AnsweredAlbum {
+    pub album_id: i64,
+    pub source: String,
+    pub genres: String,
+    pub title: String,
+    pub artist: String,
+}
+
 /// An album a source hasn't been asked about yet.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct AlbumToAsk {
@@ -87,6 +106,43 @@ impl Store {
         Ok(rows)
     }
 
+    /// Albums with songs whose found answers mention `text` (any case),
+    /// with their title and artist, for listing the albums behind a word.
+    pub async fn albums_answering(&self, text: &str) -> Result<Vec<AnsweredAlbum>> {
+        let rows = sqlx::query_as(
+            "SELECT ga.album_id, ga.source, ga.genres, al.title, ar.name AS artist
+             FROM genre_answers ga
+             JOIN albums al ON al.id = ga.album_id
+             JOIN artists ar ON ar.id = al.artist_id
+             WHERE ga.matched IS NOT NULL AND instr(lower(ga.genres), lower(?)) > 0
+               AND EXISTS (SELECT 1 FROM tracks t
+                           WHERE t.album_id = al.id AND t.removed_at IS NULL)
+             ORDER BY lower(ar.name), lower(al.title), ga.source",
+        )
+        .bind(text)
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows)
+    }
+
+    /// Songs with a genre set by hand: album, its title and artist, and the
+    /// genre as typed.
+    pub async fn hand_genres(&self) -> Result<Vec<HandGenre>> {
+        let rows = sqlx::query_as(
+            "SELECT t.album_id, coalesce(al.title, '') AS title,
+                    coalesce(ar.name, '') AS artist, e.genre
+             FROM tag_edits e
+             JOIN tracks t ON t.id = e.track_id
+             LEFT JOIN albums al ON al.id = t.album_id
+             LEFT JOIN artists ar ON ar.id = al.artist_id
+             WHERE t.removed_at IS NULL AND trim(coalesce(e.genre, '')) <> ''
+             ORDER BY lower(ar.name), lower(al.title)",
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows)
+    }
+
     /// One album's answers, for its menu.
     pub async fn album_genre_answers(&self, album_id: i64) -> Result<Vec<GenreAnswer>> {
         let rows = sqlx::query_as(
@@ -120,6 +176,19 @@ impl Store {
             "SELECT t.id, t.album_id, t.artist_id, t.genre, e.genre AS edit_genre, t.chosen_genre
              FROM tracks t LEFT JOIN tag_edits e ON e.track_id = t.id
              WHERE t.removed_at IS NULL",
+        )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows)
+    }
+
+    /// Every album with songs, and whether they have a genre (DJINN's
+    /// chosen one, else the file's, as every list shows it).
+    pub async fn albums_with_genre(&self) -> Result<Vec<(i64, bool)>> {
+        let rows = sqlx::query_as(
+            "SELECT album_id, max(coalesce(chosen_genre, genre, '') <> '')
+             FROM tracks WHERE removed_at IS NULL AND album_id IS NOT NULL
+             GROUP BY album_id",
         )
         .fetch_all(self.pool())
         .await?;

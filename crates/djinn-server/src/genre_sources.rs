@@ -5,13 +5,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use djinn_library::genre_sources::{
     self as sources, Accounts, Progress, Source, SourceSetting, Summary,
 };
+use djinn_library::genre_web::Web;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{AdminUser, Device};
@@ -68,6 +69,9 @@ pub fn router() -> Router<AppState> {
         .route("/genre-sources/lookup", post(lookup_now))
         .route("/genre-sources/rebuild", post(rebuild))
         .route("/library/fill-from-tags", get(fill_status).put(set_fill))
+        .route("/genre-sources/words", get(words).put(set_word))
+        .route("/genre-sources/words/albums", get(word_albums))
+        .route("/genre-sources/check", get(check))
         .route(
             "/genre-sources/files",
             get(files_status).post(write_files).delete(stop_files),
@@ -198,6 +202,18 @@ async fn chosen(state: &AppState) {
     crate::smart::refresh(state).await;
 }
 
+/// Works out chosen genres again after a song's tags were corrected;
+/// genre pages and the mix are refreshed by the caller.
+pub async fn choose_now(state: &AppState) -> anyhow::Result<()> {
+    let choice = sources::choose(&state.store, &asking(state).await?).await?;
+    if choice != sources::Choice::default() {
+        if let Ok(mut pulls) = state.genre_pulls.lock() {
+            pulls.clear();
+        }
+    }
+    Ok(())
+}
+
 /// Works out chosen genres again (the order changed, or a rebuild).
 async fn choose_again(state: &AppState) -> anyhow::Result<()> {
     let choice = sources::choose(&state.store, &asking(state).await?).await?;
@@ -227,8 +243,11 @@ struct Status {
     last: Option<Summary>,
     finished_at: Option<i64>,
     counts: djinn_store::GenreCounts,
-    /// Words sources gave that DJINN's genre web doesn't know, most first.
-    unknown: Vec<(String, usize)>,
+    /// Where every album stands on genres, for the whole library.
+    totals: sources::AlbumTotals,
+    /// Words sources gave, or genres typed by hand, that DJINN's genre web
+    /// doesn't know: typed ones first, then most albums first.
+    unknown: Vec<sources::UnknownWord>,
 }
 
 async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Status>> {
@@ -268,6 +287,9 @@ async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<S
         finished_at: last.as_ref().map(|(_, at)| *at),
         last: last.map(|(s, _)| s),
         counts: state.store.genre_counts().await?,
+        totals: sources::album_totals(&state.store, &asking(&state).await?)
+            .await
+            .map_err(anyhow::Error::from)?,
         unknown,
     }))
 }
@@ -408,6 +430,119 @@ async fn set_fill(
 ) -> ApiResult<StatusCode> {
     settings::set_flag(&state.store, sources::FILL_GENRE, body.genre).await?;
     // On fills the gaps from the tags; off empties what came from them.
+    choose_again(&state).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Serialize)]
+struct Words {
+    /// The admin's words: each to a genre, or "" to leave it out.
+    words: std::collections::BTreeMap<String, String>,
+    /// Every genre in the genre web, to pick from: the families (Rock,
+    /// Jazz, Hip hop, ...) first, then the rest A to Z.
+    names: Vec<String>,
+}
+
+async fn words(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Words>> {
+    let words = sources::genre_words(&state.store)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let mut genres: Vec<_> = Web::builtin().genres().iter().collect();
+    genres.sort_by_key(|g| (g.depth > 0, g.name.to_lowercase()));
+    let names = genres.into_iter().map(|g| g.name.clone()).collect();
+    Ok(Json(Words { words, names }))
+}
+
+#[derive(Deserialize)]
+struct SetWord {
+    word: String,
+    /// A genre in the web; "" leaves the word out; none forgets the word.
+    genre: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WordAsked {
+    word: String,
+}
+
+/// The albums a source gave a word for, to see or hear what it means.
+async fn word_albums(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Query(asked): Query<WordAsked>,
+) -> ApiResult<Json<Vec<sources::WordAlbum>>> {
+    Ok(Json(
+        sources::albums_with_word(&state.store, &asked.word)
+            .await
+            .map_err(anyhow::Error::from)?,
+    ))
+}
+
+#[derive(Deserialize)]
+struct CheckAsked {
+    text: String,
+}
+
+/// How the genre list reads a genre typed by hand, word by word, so the
+/// page can file other names under their genre and ask about the rest.
+async fn check(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Query(asked): Query<CheckAsked>,
+) -> ApiResult<Json<Vec<sources::GenreCheck>>> {
+    let web = sources::house_web(&state.store)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(Json(sources::check_genres(&web, &asked.text)))
+}
+
+/// Longest word kept, and most words.
+const WORD_MAX: usize = 100;
+const WORDS_MAX: usize = 2000;
+
+/// Names a word sources give that the genre web doesn't know, or leaves
+/// it out, then works out chosen genres again.
+async fn set_word(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<SetWord>,
+) -> ApiResult<StatusCode> {
+    let word = body.word.trim().to_owned();
+    if word.is_empty() || word.chars().count() > WORD_MAX {
+        return Err(ApiError::bad_request("no word given"));
+    }
+    let web = Web::builtin();
+    if web.find(&word).is_some() {
+        return Err(ApiError::bad_request(format!(
+            "\"{word}\" is already a genre on the list"
+        )));
+    }
+    let mut words = sources::genre_words(&state.store)
+        .await
+        .map_err(anyhow::Error::from)?;
+    words.retain(|w, _| djinn_library::genre_web::key(w) != djinn_library::genre_web::key(&word));
+    match body.genre.as_deref().map(str::trim) {
+        None => {}
+        Some("") => {
+            words.insert(word, String::new());
+        }
+        Some(genre) => {
+            let id = web.find(genre).ok_or_else(|| {
+                ApiError::bad_request(format!("\"{genre}\" isn't on the genre list"))
+            })?;
+            words.insert(word, web.genres()[id].name.clone());
+        }
+    }
+    if words.len() > WORDS_MAX {
+        return Err(ApiError::bad_request("too many words"));
+    }
+    state
+        .store
+        .set_setting(
+            sources::GENRE_WORDS,
+            &serde_json::to_string(&words).map_err(anyhow::Error::from)?,
+        )
+        .await?;
     choose_again(&state).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -654,6 +789,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn admins_name_words_the_genre_list_lacks() {
+        let state = AppState::for_tests().await;
+        let admin = session(&state, "admin", Role::Admin).await;
+        let user = session(&state, "guest", Role::User).await;
+        let words = "/api/genre-sources/words";
+        let put = |body: &'static str| call(&state, Method::PUT, words, Some(body), Some(&admin));
+        let (status, _) = call(
+            &state,
+            Method::PUT,
+            words,
+            Some(r#"{"word":"Thug Rap","genre":"gangsta rap"}"#),
+            Some(&user),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        // Only words the list lacks, only to genres on it.
+        assert_eq!(
+            put(r#"{"word":"Rock","genre":"Blues"}"#).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            put(r#"{"word":"Thug Rap","genre":"Nonsense"}"#).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            put(r#"{"word":"Thug Rap","genre":"gangsta rap"}"#).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            put(r#"{"word":"Tribute","genre":""}"#).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, body) = get_body(&state, words, &admin).await;
+        assert!(
+            body.starts_with(r#"{"words":{"Thug Rap":"Gangsta rap","Tribute":""},"names":["#),
+            "{body}"
+        );
+        // A word given again replaces it; none forgets it.
+        assert_eq!(
+            put(r#"{"word":"thug rap","genre":null}"#).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, body) = get_body(&state, words, &admin).await;
+        assert!(body.starts_with(r#"{"words":{"Tribute":""}"#), "{body}");
+        let (_, body) = get_body(&state, "/api/genre-sources", &admin).await;
+        assert!(body.contains(r#""totals":{"albums":0"#), "{body}");
+        // A name the list knows another way ("rap" is hip hop's) is taken.
+        assert_eq!(
+            put(r#"{"word":"Jazzy Hip-Hop","genre":"rap"}"#).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, body) = get_body(&state, words, &admin).await;
+        assert!(body.contains(r#""Jazzy Hip-Hop":"Hip hop""#), "{body}");
+        // The families come first in the names to pick from.
+        let names = body.split(r#""names":["#).nth(1).unwrap_or_default();
+        assert!(names.starts_with(r#""Blues","#), "{names}");
+        let (status, body) = get_body(
+            &state,
+            "/api/genre-sources/words/albums?word=Tribute",
+            &admin,
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "[]"));
+    }
+
+    #[tokio::test]
     async fn djinns_genres_are_written_into_allowed_files() {
         let state = AppState::for_tests().await;
         let admin = session(&state, "admin", Role::Admin).await;
@@ -755,7 +956,8 @@ mod tests {
         assert!(first["batch"].is_i64(), "{first}");
         let genre_of =
             |song: &std::path::Path| djinn_library::write::read(song, true).unwrap().genre;
-        assert_eq!(genre_of(&songs[0]).as_deref(), Some("Synth-pop, New wave"));
+        // Typed by hand as "Synth-pop": the list's name goes in.
+        assert_eq!(genre_of(&songs[0]).as_deref(), Some("Synth pop, New wave"));
         assert_eq!(genre_of(&songs[1]).as_deref(), Some("Rock; Pop"));
         // Again: the allowed file already says it.
         let again = run().await;

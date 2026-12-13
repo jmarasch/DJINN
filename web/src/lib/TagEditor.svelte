@@ -6,6 +6,8 @@
   import { untrack } from 'svelte'
   import { api } from './api'
   import Sheet from './Sheet.svelte'
+  import GenreNameList from './GenreNameList.svelte'
+  import { GENRE_LIST_ID, settleGenres } from './genreNames.svelte'
   import { toast } from './state.svelte'
   import type { TagField, TagFields } from './types'
 
@@ -76,7 +78,25 @@
       onclose()
       return
     }
-    void send(change)
+    void settleThenSend(change)
+  }
+
+  /** A typed genre goes in under the genre list's names, and a word the list
+   * doesn't know only when the admin says so. */
+  async function settleThenSend(change: TagFields) {
+    if (typeof change.genre === 'string') {
+      let settled: string | null
+      try {
+        settled = await settleGenres(change.genre)
+      } catch (e) {
+        toast(e instanceof Error ? e.message : t('common.failed'), true)
+        return
+      }
+      if (settled === null) return
+      change.genre = settled || null
+      values.genre = settled
+    }
+    await send(change)
   }
 
   /** Back to the file's value for one field, or all of them. */
@@ -88,6 +108,7 @@
 </script>
 
 <Sheet {title} {onclose}>
+  {#if fields.includes('genre')}<GenreNameList />{/if}
   <form onsubmit={save}>
     {#each fields as field (field)}
       <label>
@@ -103,6 +124,7 @@
           bind:value={values[field]}
           inputmode={field === 'year' ? 'numeric' : undefined}
           placeholder={field === 'genre' ? t('te.genre_hint') : undefined}
+          list={field === 'genre' ? GENRE_LIST_ID : undefined}
           maxlength={field === 'year' ? 4 : 300}
         />
       </label>

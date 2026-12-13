@@ -1272,6 +1272,10 @@ export interface About {
   nightly: boolean
   /** This copy is a nightly build. */
   nightly_build: boolean
+  /** This copy is a test build made on a developer's computer. */
+  local_build: boolean
+  /** The latest release on the channel can be installed again over this copy. */
+  can_reinstall: boolean
   /** Unix ms of the last check. */
   checked_at: number | null
   latest: Release | null
@@ -2149,5 +2153,40 @@ export interface GenreSources {
   } | null
   finished_at: number | null
   counts: { songs: number; albums: number; artists: number; corrections: number; answers: number }
-  unknown: [string, number][]
+  /** Where every album stands on genres, for the whole library. */
+  totals: { albums: number; with_genre: number; unlisted: number; not_found: number; waiting: number }
+  unknown: UnknownWord[]
+}
+
+/** The admin's own words for genres the list lacks, and the list's genres. */
+/** One word of a genre typed by hand, as the genre list reads it. */
+export interface GenreCheck {
+  word: string
+  /** The list's genre (or genres, comma separated), if it knows the word. */
+  genre: string | null
+  /** The admin chose to leave this word out. */
+  left_out: boolean
+}
+
+/** A word the genre list doesn't know, from the sources or typed by hand. */
+export interface UnknownWord {
+  word: string
+  albums: number
+  by_hand: boolean
+}
+
+/** An album a source gave an unlisted word for. */
+export interface WordAlbum {
+  id: number
+  title: string
+  artist: string
+  sources: string[]
+  /** Everything those sources gave. */
+  genres: string
+}
+
+export interface GenreWords {
+  /** Word to genre; "" leaves it out. */
+  words: Record<string, string>
+  names: string[]
 }

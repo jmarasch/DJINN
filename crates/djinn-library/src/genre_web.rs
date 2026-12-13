@@ -14,7 +14,7 @@
 //! crosses over with, `!` what it was a reaction against. Every part after
 //! the name may be left out, and links may name genres in any file.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use unicode_normalization::UnicodeNormalization;
@@ -91,10 +91,12 @@ pub struct WebError {
 }
 
 /// The whole web.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Web {
     genres: Vec<Genre>,
     by_key: HashMap<String, usize>,
+    /// Words the house said to leave out (keys), set by `with_words`.
+    ignored: HashSet<String>,
 }
 
 /// Links still to look up once every file is read.
@@ -286,6 +288,30 @@ impl Web {
     /// Every genre, families first in each file.
     pub fn genres(&self) -> &[Genre] {
         &self.genres
+    }
+
+    /// This web with the house's own words: each word with a genre is
+    /// another name for it (a genre the web doesn't know is skipped), and
+    /// each with none ("") is left out without counting as unknown.
+    pub fn with_words<'a>(&self, words: impl IntoIterator<Item = (&'a str, &'a str)>) -> Web {
+        let mut web = self.clone();
+        for (word, genre) in words {
+            let word = key(word);
+            if word.is_empty() {
+                continue;
+            }
+            if genre.trim().is_empty() {
+                web.ignored.insert(word);
+            } else if let Some(id) = self.find(genre) {
+                web.by_key.insert(word, id);
+            }
+        }
+        web
+    }
+
+    /// True if the house said to leave `word` out.
+    pub fn ignores(&self, word: &str) -> bool {
+        !self.ignored.is_empty() && self.ignored.contains(&key(word))
     }
 
     pub fn genre(&self, id: usize) -> &Genre {
@@ -693,6 +719,25 @@ Metal = heavy metal
   Glam metal = hair metal [1980-1992] < hard rock ~ arena rock
   Alternative metal
 ";
+
+    #[test]
+    fn the_house_can_name_and_leave_out_words() {
+        let web = Web::builtin();
+        assert!(web.find("Thug Rap").is_none());
+        let house = web.with_words([
+            ("Thug Rap", "Gangsta Rap"),
+            ("Tribute", ""),
+            ("Odd", "No Such Genre"),
+        ]);
+        assert_eq!(house.find("thug rap"), web.find("Gangsta Rap"));
+        assert!(house.ignores("tribute"));
+        assert!(!house.ignores("Thug Rap"));
+        assert!(house.find("Odd").is_none());
+        assert!(
+            web.find("Thug Rap").is_none(),
+            "the built-in web is unchanged"
+        );
+    }
 
     fn small() -> Web {
         Web::parse(&[("small.txt", SMALL)]).expect("parses")
