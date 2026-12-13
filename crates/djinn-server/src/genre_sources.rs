@@ -67,6 +67,7 @@ pub fn router() -> Router<AppState> {
         .route("/genre-sources", get(status).put(save))
         .route("/genre-sources/lookup", post(lookup_now))
         .route("/genre-sources/rebuild", post(rebuild))
+        .route("/library/fill-from-tags", get(fill_status).put(set_fill))
         .route(
             "/genre-sources/files",
             get(files_status).post(write_files).delete(stop_files),
@@ -362,8 +363,8 @@ async fn lookup_now(_: AdminUser, State(state): State<AppState>) -> StatusCode {
 
 /// Clears every genre DJINN keeps but the ones set by hand (each source's
 /// answers, songs', albums' and artists' genres, AI styles taken off songs),
-/// switches album lookups on and asks the sources again (refused while no
-/// source is ready to ask). Songs stay empty until every source asked
+/// switches Fill From File Tags off for genres, and asks the sources again
+/// when lookups are on. Songs stay empty until every source asked
 /// has answered for their album; then ones no source found take their
 /// file's genre when the genre web knows it.
 async fn rebuild(
@@ -371,29 +372,43 @@ async fn rebuild(
     device: Device,
     State(state): State<AppState>,
 ) -> ApiResult<StatusCode> {
-    // Rebuilding means looking up again: with no source to ask, every
-    // album would take its files' genres straight away.
-    let accounts = accounts(&state).await?;
-    if sources::asking(&state.store, &accounts)
-        .await
-        .map_err(anyhow::Error::from)?
-        .is_empty()
-    {
-        return Err(ApiError::bad_request(
-            "tick at least one source in Album Info Sources (with its key, if it needs one) first",
-        ));
-    }
-    settings::set_flag(&state.store, ALBUM_LOOKUPS, true).await?;
     crate::protected::audit(&state, &admin, device.ip.as_deref(), "genres_rebuilt", "").await;
     let job = &state.scan.genres;
     job.stop.store(true, Ordering::Release);
     state.store.clear_genres().await?;
+    // Songs don't take their files' genres again until the admin says so.
+    settings::set_flag(&state.store, sources::FILL_GENRE, false).await?;
     sources::choose(&state.store, &asking(&state).await?).await?;
     chosen(&state).await;
     if let Ok(mut last) = job.last.lock() {
         *last = None;
     }
     start(&state);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Which fields DJINN fills in from the files' tags (Admin > Library >
+/// Library Settings). Only genre so far; each field comes with its clear.
+#[derive(Serialize, Deserialize)]
+struct Fill {
+    genre: bool,
+}
+
+async fn fill_status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Fill>> {
+    let genre = sources::fill_genre(&state.store)
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(Json(Fill { genre }))
+}
+
+async fn set_fill(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<Fill>,
+) -> ApiResult<StatusCode> {
+    settings::set_flag(&state.store, sources::FILL_GENRE, body.genre).await?;
+    // On fills the gaps from the tags; off empties what came from them.
+    choose_again(&state).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -622,33 +637,20 @@ mod tests {
             .unwrap();
         let (status, _) = call(&state, Method::POST, rebuild, None, Some(&user)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        // With no source to ask, rebuilding is refused.
-        let none = r#"{"sources":[{"source":"deezer","on":false},{"source":"apple","on":false}]}"#;
-        call(
-            &state,
-            Method::PUT,
-            "/api/genre-sources",
-            Some(none),
-            Some(&admin),
-        )
-        .await;
-        let (status, _) = call(&state, Method::POST, rebuild, None, Some(&admin)).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        let deezer = r#"{"sources":[{"source":"deezer","on":true}],"on":false}"#;
-        call(
-            &state,
-            Method::PUT,
-            "/api/genre-sources",
-            Some(deezer),
-            Some(&admin),
-        )
-        .await;
+        // Rebuilding switches filling from the files' genres off.
+        assert!(sources::fill_genre(&state.store).await.unwrap());
         let (status, _) = call(&state, Method::POST, rebuild, None, Some(&admin)).await;
         assert_eq!(status, StatusCode::NO_CONTENT);
-        assert!(
-            lookups_wanted(&state.store).await,
-            "rebuilding switches lookups on"
-        );
+        assert!(!sources::fill_genre(&state.store).await.unwrap());
+        let fill = "/api/library/fill-from-tags";
+        let (_, body) = get_body(&state, fill, &admin).await;
+        assert_eq!(body, r#"{"genre":false}"#);
+        let on = Some(r#"{"genre":true}"#);
+        let (status, _) = call(&state, Method::PUT, fill, on, Some(&user)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = call(&state, Method::PUT, fill, on, Some(&admin)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert!(sources::fill_genre(&state.store).await.unwrap());
     }
 
     #[tokio::test]

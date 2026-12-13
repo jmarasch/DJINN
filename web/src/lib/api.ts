@@ -675,6 +675,8 @@ export const api = {
     put<void>('/genre-sources', body),
   genreLookupNow: () => post<void>('/genre-sources/lookup'),
   rebuildGenres: () => post<void>('/genre-sources/rebuild'),
+  fillFromTags: () => get<{ genre: boolean }>('/library/fill-from-tags'),
+  setFillFromTags: (body: { genre: boolean }) => put<void>('/library/fill-from-tags', body),
   /** Writing DJINN's genres into the song files. */
   genreFiles: () => get<import('./types').GenreFiles>('/genre-sources/files'),
   writeGenreFiles: () => post<void>('/genre-sources/files'),

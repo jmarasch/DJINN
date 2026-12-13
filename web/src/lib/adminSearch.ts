@@ -244,6 +244,7 @@ export const adminEntries: AdminEntry[] = [
     key: 'ai_listener_strippers',
   },
   { label: 'Spotify account for album lookups', text: 'gsrc.title', tab: 'library', keywords: 'spotify client id secret album lookup' },
+  { label: 'Fill from file tags', text: 'fill.title', tab: 'library', keywords: 'fill tags genre database clear files' },
   { label: 'Album info sources', text: 'gsrc.title', tab: 'library', keywords: 'album info genre sources order priority discogs deezer apple musicbrainz spotify token' },
   { label: 'Clear and rebuild genres', text: 'gr.title', tab: 'library', keywords: 'genre clear rebuild reset wipe tags' },
   { label: 'Write genres to files', text: 'gwf.title', tab: 'library', keywords: 'genre write files tags retag' },

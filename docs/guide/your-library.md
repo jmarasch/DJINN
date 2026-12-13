@@ -59,6 +59,18 @@ A library check can also run every night: see
 
 ![Admin > Library > Library Settings](images/admin-library-settings.webp)
 
+### Fill from file tags
+
+**Fill From File Tags** has a switch for each field DJINN fills in from your
+files' tags (genre so far). On, DJINN fills in what it's missing from the
+tags. Clearing a field in DJINN (like
+[Clear and Rebuild Genres](library-editor.md#clear-and-rebuild-genres)) turns
+its switch off, so new songs still come in while you work on that field in
+DJINN, and nothing from the files goes into it. Turn it back on to fill the
+gaps from the tags; what DJINN already has stays. When you're happy, write
+DJINN's values into the files (for genres,
+[Write Genres to Files](library-editor.md#write-genres-to-files)).
+
 ## Online info and extras
 
 A library check reads your music folders and the songs' tags, and that's all
@@ -107,8 +119,8 @@ they're shown, so the first visit takes a few seconds.
   pictures load straight from Unsplash, so **Allow remote image display**
   must be on).
 - **Picture Download Limits:** pictures per artist, MB per artist, the art
-  cache's maximum size, the largest image edge, and the smallest picture worth
-  taking. Pictures are resized before they're kept.
+  cache's size in MB (0 means no limit for both), the largest image edge, and
+  the smallest picture worth taking. Pictures are resized before they're kept.
 - **On an artist's page**, admins can **Manage Pictures**: put them in
   slideshow order, remove one, **Find Automatic Pictures Again**, search
   Unsplash, or **Add a Picture** of your own (a file you have the rights to,
@@ -137,7 +149,8 @@ source up only asks it about the albums it hasn't answered yet.
 - Only genres in DJINN's own genre list (the
   [family tree](#the-genre-family-tree)) are used. Anything else a source says
   is left out, and **Words DJINN Didn't Use** lists those words.
-- An album no source has gets its files' genre, if it's on the list.
+- An album no source has gets its files' genre, if it's on the list and
+  [Fill From File Tags](#fill-from-file-tags) is on for genres.
 - AI listening only fills in genres for songs that have none.
 - A genre you set by hand in **Edit Tags** or the Library Editor always wins,
   and a rebuild keeps it.

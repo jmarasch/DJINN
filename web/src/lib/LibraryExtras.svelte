@@ -201,41 +201,6 @@
     {/if}
 
     <section class="card" data-advanced>
-      <h3>{t('libx.browse')}</h3>
-      <p class="small muted">{t('libx.browse_note')}</p>
-      <div class="source-links">
-        <a href="https://commons.wikimedia.org/wiki/Special:MediaSearch?type=image" target="_blank" rel="noopener noreferrer">Wikimedia Commons</a>
-        <a href="https://fanart.tv/music-fanart/" target="_blank" rel="noopener noreferrer">fanart.tv</a>
-        <a href="https://www.theaudiodb.com/" target="_blank" rel="noopener noreferrer">TheAudioDB</a>
-        <a href="https://www.gettyimages.com/photos/famous-musicians" target="_blank" rel="noopener noreferrer">Getty Images</a>
-        <a href="https://www.istockphoto.com/photos/music-artist" target="_blank" rel="noopener noreferrer">iStock</a>
-        <a href="https://unsplash.com/s/photos/music-artist" target="_blank" rel="noopener noreferrer">Unsplash</a>
-        <a href="https://photos.reelinintheyears.com/" target="_blank" rel="noopener noreferrer">Reelin' in the Years</a>
-        <a href="https://photos.com/collections/music+lovers" target="_blank" rel="noopener noreferrer">Photos.com</a>
-        <a href="https://www.rollingstone.com/product-recommendations/lifestyle/best-music-photography-prints-art-1052198/" target="_blank" rel="noopener noreferrer">{t('libx.rs_collections')}</a>
-        <a href="https://www.pinterest.com/ideas/iconic-music-photos/929451450092/" target="_blank" rel="noopener noreferrer">{t('libx.pinterest')}</a>
-        <a href="https://www.flickr.com/creativecommons/" target="_blank" rel="noopener noreferrer">Flickr Creative Commons</a>
-        <a href="https://archive.org/details/image?query=musician" target="_blank" rel="noopener noreferrer">Internet Archive</a>
-      </div>
-    </section>
-
-    <section class="card" data-advanced>
-      <h3>{t('libx.sources')}</h3>
-      <p class="small muted">{t('libx.sources_note')}</p>
-      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.deezer} /> {t('libx.src_deezer')}</label>
-      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.wikipedia} /> {t('libx.src_wikipedia')}</label>
-      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.commons} /> {t('libx.src_commons')}</label>
-      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.fanart} /> {t('libx.src_fanart')}</label>
-      <label class="field">{t('libx.fanart_key')}<SecretInput bind:value={settings.picture_settings.fanart_key} label={t('libx.fanart_key')} placeholder={t('libx.your_key')} /></label>
-      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.audiodb} /> {t('libx.src_audiodb')}</label>
-      <label class="field">{t('libx.audiodb_key')}<SecretInput bind:value={settings.picture_settings.audiodb_key} label={t('libx.audiodb_key')} placeholder={t('libx.free_key')} /></label>
-      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.allow_remote} /> {t('libx.allow_remote')}</label>
-      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.unsplash} disabled={!settings.picture_settings.allow_remote} /> {t('libx.src_unsplash')}</label>
-      <label class="field">{t('libx.unsplash_key')}<SecretInput bind:value={settings.picture_settings.unsplash_key} label={t('libx.unsplash_key')} placeholder={t('libx.unsplash_hint')} /></label>
-      <button onclick={() => save(t('libx.sources_saved'))}>{t('libx.save_sources')}</button>
-    </section>
-
-    <section class="card" data-advanced>
       <h3>{t('libx.picture_limits')}</h3>
       <p class="small muted">{t('libx.picture_limits_note')}</p>
       <div class="limit-grid">
@@ -256,6 +221,47 @@
         {/if}
       {/if}
     </section>
+    <section class="card" data-advanced>
+      <h3>{t('libx.sources')}</h3>
+      <p class="small muted">{t('libx.sources_note')}</p>
+      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.deezer} /> {t('libx.src_deezer')}</label>
+      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.wikipedia} /> {t('libx.src_wikipedia')}</label>
+      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.commons} /> {t('libx.src_commons')}</label>
+      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.fanart} /> {t('libx.src_fanart')}</label>
+      {#if settings.picture_settings.fanart}
+        <label class="field">{t('libx.fanart_key')}<SecretInput bind:value={settings.picture_settings.fanart_key} label={t('libx.fanart_key')} placeholder={t('libx.your_key')} /></label>
+      {/if}
+      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.audiodb} /> {t('libx.src_audiodb')}</label>
+      {#if settings.picture_settings.audiodb}
+        <label class="field">{t('libx.audiodb_key')}<SecretInput bind:value={settings.picture_settings.audiodb_key} label={t('libx.audiodb_key')} placeholder={t('libx.free_key')} /></label>
+      {/if}
+      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.allow_remote} /> {t('libx.allow_remote')}</label>
+      <label class="switch"><input type="checkbox" bind:checked={settings.picture_settings.unsplash} disabled={!settings.picture_settings.allow_remote} /> {t('libx.src_unsplash')}</label>
+      {#if settings.picture_settings.unsplash}
+        <label class="field">{t('libx.unsplash_key')}<SecretInput bind:value={settings.picture_settings.unsplash_key} label={t('libx.unsplash_key')} placeholder={t('libx.unsplash_hint')} /></label>
+      {/if}
+      <button onclick={() => save(t('libx.sources_saved'))}>{t('libx.save_sources')}</button>
+    </section>
+
+    <section class="card" data-advanced>
+      <h3>{t('libx.browse')}</h3>
+      <p class="small muted">{t('libx.browse_note')}</p>
+      <div class="source-links">
+        <a href="https://commons.wikimedia.org/wiki/Special:MediaSearch?type=image" target="_blank" rel="noopener noreferrer">Wikimedia Commons</a>
+        <a href="https://fanart.tv/music-fanart/" target="_blank" rel="noopener noreferrer">fanart.tv</a>
+        <a href="https://www.theaudiodb.com/" target="_blank" rel="noopener noreferrer">TheAudioDB</a>
+        <a href="https://www.gettyimages.com/photos/famous-musicians" target="_blank" rel="noopener noreferrer">Getty Images</a>
+        <a href="https://www.istockphoto.com/photos/music-artist" target="_blank" rel="noopener noreferrer">iStock</a>
+        <a href="https://unsplash.com/s/photos/music-artist" target="_blank" rel="noopener noreferrer">Unsplash</a>
+        <a href="https://photos.reelinintheyears.com/" target="_blank" rel="noopener noreferrer">Reelin' in the Years</a>
+        <a href="https://photos.com/collections/music+lovers" target="_blank" rel="noopener noreferrer">Photos.com</a>
+        <a href="https://www.rollingstone.com/product-recommendations/lifestyle/best-music-photography-prints-art-1052198/" target="_blank" rel="noopener noreferrer">{t('libx.rs_collections')}</a>
+        <a href="https://www.pinterest.com/ideas/iconic-music-photos/929451450092/" target="_blank" rel="noopener noreferrer">{t('libx.pinterest')}</a>
+        <a href="https://www.flickr.com/creativecommons/" target="_blank" rel="noopener noreferrer">Flickr Creative Commons</a>
+        <a href="https://archive.org/details/image?query=musician" target="_blank" rel="noopener noreferrer">Internet Archive</a>
+      </div>
+    </section>
+
   </div>
 </div>
 
@@ -360,7 +366,7 @@
 
   .limit-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
     gap: 10px;
     margin: 12px 0;
   }

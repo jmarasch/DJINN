@@ -156,6 +156,15 @@ pub struct Choice {
     pub artists: usize,
 }
 
+/// 0 when songs may not take their files' genres (Admin > Library > Library
+/// Settings > Fill From File Tags); a clear switches it off. On by default.
+pub const FILL_GENRE: &str = "fill_from_tags_genre";
+
+/// Whether songs may take their files' genres.
+pub async fn fill_genre(store: &Store) -> Result<bool, LibraryError> {
+    Ok(store.get_setting(FILL_GENRE).await?.as_deref() != Some("0"))
+}
+
 /// The sources a lookup will ask: on, and with what they need.
 pub async fn asking(store: &Store, accounts: &Accounts) -> Result<Vec<Source>, LibraryError> {
     Ok(order(store)
@@ -170,9 +179,11 @@ pub async fn asking(store: &Store, accounts: &Accounts) -> Result<Vec<Source>, L
 /// answers kept, in the admin's order, and writes what changed. Only genres
 /// the genre web knows are used, except one set by hand. A song falls back to
 /// its file's genre only once every source in `asking` has answered for its
-/// album, so a cleared library stays empty until its lookups are done.
+/// album, so a cleared library stays empty until its lookups are done, and
+/// never while `FILL_GENRE` is off.
 pub async fn choose(store: &Store, asking: &[Source]) -> Result<Choice, LibraryError> {
     let web = Web::builtin();
+    let fill = fill_genre(store).await?;
     let order: Vec<Source> = order(store)
         .await?
         .into_iter()
@@ -231,7 +242,7 @@ pub async fn choose(store: &Store, asking: &[Source]) -> Result<Choice, LibraryE
             .genre
             .as_deref()
             .map(str::trim)
-            .filter(|g| !g.is_empty() && looked_up(row.album_id))
+            .filter(|g| fill && !g.is_empty() && looked_up(row.album_id))
         {
             from_file
                 .entry(tag.to_owned())
@@ -1313,6 +1324,20 @@ mod tests {
             .await
             .unwrap();
         choose(&store, &asking).await.unwrap();
+        assert_eq!(
+            chosen(&store).await,
+            vec!["Blues".to_string(), String::new()]
+        );
+    }
+
+    #[tokio::test]
+    async fn files_genres_wait_while_filling_is_off() {
+        let (store, _, _) = library().await;
+        store.set_setting(FILL_GENRE, "0").await.unwrap();
+        choose(&store, &[]).await.unwrap();
+        assert_eq!(chosen(&store).await, vec![String::new(); 2]);
+        store.set_setting(FILL_GENRE, "1").await.unwrap();
+        choose(&store, &[]).await.unwrap();
         assert_eq!(
             chosen(&store).await,
             vec!["Blues".to_string(), String::new()]

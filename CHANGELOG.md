@@ -6,6 +6,7 @@
 
 - **You choose where album info comes from.** Admin > Library > Online Info > Album Info Sources lists Discogs, Deezer, Apple, MusicBrainz and Spotify; move them up or down or switch them off. Each album is asked of them in that order until one has it, and for genres the first one with a genre in DJINN's genre list wins. Words outside the list are left out and listed. Discogs needs a free personal token.
 - **Clear and Rebuild Genres**, on the Library Editor's Library Problems tab, removes every genre from DJINN's database except the ones you entered by hand and looks them up again.
+- **Fill From File Tags** (Admin > Library > Library Settings) has a switch per field DJINN takes from the files' tags, genre so far. A clear turns its field off, so new songs still come in without the files' values while you work on it in DJINN; turning it back on fills the gaps.
 - **Write Genres to Files** replaces the genre tags in every song file with DJINN's genres (folders set to Read and Write only). Undo is in the editor's history.
 - A genre set by hand still wins. Once every source has been asked about an album and none found it, its songs take their file's genre when it's in DJINN's genre list. AI listening only fills in songs with no genre.
 - **A tidier genre list:** 821 genres down to 583. Micro-scenes, joke genres, regional offshoots and musical forms fold into the genre above them as other names, so songs tagged with them still land in the right place.
@@ -19,6 +20,7 @@
 
 ### Admin
 
+- **Online Info's cards stack in columns** with no gaps, Artist Picture Sources shows each key only while its source is on, and Picture Download Limits is more compact.
 - **Online Info is laid out in sections** (Sound and Background Work, Artists, Albums and Genres, Identifying Songs, Lyrics, Other Services) that reflow to the window.
 - **Album Info Sources holds each source's key on its own row** (Discogs token, MusicBrainz contact, Spotify app) and has its own on/off switch. MusicBrainz's tick box replaces its separate card, and Looking Up Artists moved to the Artists section.
 - **Albums are looked up one at a time**, asking the sources in order until one has it, so each album is done at once and nothing is asked twice. The card shows a line per source (asked, found) and the total checked and found, and changing the sources starts a running lookup over with the new list.

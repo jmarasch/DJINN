@@ -28,11 +28,11 @@ The window has four tabs: **Editor**, **Library Folders**, **Compare** and
 
 **Clear and Rebuild Genres...**, on the editor window's **Library Problems**
 tab, removes all genres from DJINN's database except the ones you entered by
-hand. Then DJINN looks them up again in the order set in
-[Album Info Sources](your-library.md#album-info-sources), switching **Look
-albums up online** on; at least one source must be ticked. Songs stay empty
-until their album has been looked up. A large library can take a long time to
-rebuild. Type the word it shows to confirm.
+hand, and turns off [Fill From File Tags](your-library.md#fill-from-file-tags)
+for genres, so the files' genres don't come straight back. Then DJINN looks
+genres up again in the order set in
+[Album Info Sources](your-library.md#album-info-sources) (while **Look albums
+up online** is on). A large library can take a long time to rebuild. Type the word it shows to confirm.
 
 ## Write genres to files
 

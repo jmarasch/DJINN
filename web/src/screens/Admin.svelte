@@ -6,6 +6,7 @@
   import AboutPanel from '../lib/AboutPanel.svelte'
   import BackupPanel from '../lib/BackupPanel.svelte'
   import LibraryExtras from '../lib/LibraryExtras.svelte'
+  import FillFromTags from '../lib/FillFromTags.svelte'
   import LibraryProgress from '../lib/LibraryProgress.svelte'
   import { clearListCache } from '../lib/listCache'
   import LogViewer from '../lib/LogViewer.svelte'
@@ -495,6 +496,7 @@
         <button class="primary">{t('common.save')}</button>
       </form>
     </section>
+    <FillFromTags />
   {/if}
   </div>
 
