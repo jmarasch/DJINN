@@ -1,12 +1,12 @@
 # Library problems
 
 **Library Problems** is the last tab of the Library Editor's window
-(**Admin > Library Editor > Open the Library Editor**), so it's behind the
+(**Admin > Library > Open the Library Editor**), so it's behind the
 same lock as the tools that fix what it finds. It shows what the last library
 check couldn't add or found broken, and gaps in your tags, so you can tidy
 your library. Only music files are checked; pictures, playlists and other
-files in your folders are left alone. **Library Editor** in the Admin menu
-shows a count when something needs a look, and Admin's Overview links
+files in your folders are left alone. **Library** in the Admin menu shows a
+count when something needs a look, and Admin's Overview links
 straight to the tab.
 
 DJINN never deletes or changes anything from here by itself. Each kind of
@@ -193,3 +193,9 @@ each library check, and lists those with no length header, whose lengths
 players and phones may get wrong. **Read Every MP3 Again** starts it over. The
 editor can add a length header to them (see
 [Library Editor](library-editor.md#mp3-length-headers)).
+
+## Clear and rebuild genres
+
+At the bottom of the tab, **Clear and Rebuild Genres...** starts every genre
+DJINN keeps over and asks the genre sources again. See
+[Library Editor](library-editor.md#clear-and-rebuild-genres).

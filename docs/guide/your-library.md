@@ -153,8 +153,12 @@ apps whose owner pays for Premium). Discogs is asked about one album a second
 and Apple about one every three seconds, so a big library takes hours the
 first time.
 
+The Library Editor's [Album Layout](library-editor.md#album-layout), its
+cover search and imports also ask the sources in this order.
+
 To start genres over, use
-[Clear and Rebuild Genres](library-editor.md#clear-and-rebuild-genres).
+[Clear and Rebuild Genres](library-editor.md#clear-and-rebuild-genres) on the
+editor window's **Library Problems** tab.
 
 ### Identify songs by sound
 

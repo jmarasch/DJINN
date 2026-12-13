@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Admin > Library Editor: Clear and rebuild genres. Takes every genre
+  // The Library Editor window's Library Problems tab: Clear and rebuild genres. Takes every genre
   // DJINN keeps away (the files keep theirs) and asks the genre sources
   // again, in the order set in Admin > Library.
   import { onMount } from 'svelte'
@@ -41,7 +41,7 @@
   }
 </script>
 
-<section class="card wide" data-advanced>
+<section class="card">
   <h3>{t('gr.title')}</h3>
   <p class="small muted">{t('gr.note')}</p>
   {#if info}

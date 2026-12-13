@@ -10,7 +10,7 @@
   import FloatingWindow from './FloatingWindow.svelte'
   import { unlocked } from './protected.svelte'
   import { toast } from './state.svelte'
-  import type { EditorSong, EditTarget, ReleaseHit, ReleaseSource } from './types'
+  import type { EditorSong, EditTarget, LookupSource, ReleaseHit, ReleaseSource } from './types'
 
   let {
     song,
@@ -41,7 +41,8 @@
     onclose: () => void
   } = $props()
 
-  const SOURCES: { key: ReleaseSource; label: string }[] = [
+  const ALL_SOURCES: { key: ReleaseSource; label: string }[] = [
+    { key: 'discogs', label: 'Discogs' },
     { key: 'musicbrainz', label: 'MusicBrainz' },
     { key: 'deezer', label: 'Deezer' },
     { key: 'itunes', label: 'Apple Music' },
@@ -52,8 +53,18 @@
   let artist = $state(song.album_artist || song.artist || '')
   // svelte-ignore state_referenced_locally
   let album = $state(song.album || '')
-  let use = $state<Record<ReleaseSource, boolean>>({ musicbrainz: true, deezer: true, itunes: true, spotify: false })
-  let spotifyReady = $state(false)
+  let use = $state<Record<ReleaseSource, boolean>>({ discogs: false, musicbrainz: true, deezer: true, itunes: true, spotify: false })
+  /** The sources in the admin's order (Admin > Library > Online Info >
+   * Genre Sources), ticked when switched on there and set up. */
+  let order = $state<LookupSource[]>([])
+  const SOURCES = $derived(
+    order.length
+      ? order
+          .map((o) => ALL_SOURCES.find((s) => s.key === o.source))
+          .filter((s): s is { key: ReleaseSource; label: string } => !!s)
+      : ALL_SOURCES.filter((s) => s.key !== 'discogs'),
+  )
+  const ready = (s: ReleaseSource) => !order.length || !!order.find((o) => o.source === s)?.ready
   let hits = $state<ReleaseHit[]>([])
   /** Covers that wouldn't load (the release has none). */
   let missing = $state<Record<string, boolean>>({})
@@ -69,11 +80,10 @@
 
   onMount(async () => {
     try {
-      const account = await api.spotify()
-      spotifyReady = !!account.client_id && account.has_secret
-      use.spotify = spotifyReady
+      order = await unlocked(() => api.editorLookupOrder())
+      for (const o of order) use[o.source] = o.on && o.ready
     } catch {
-      spotifyReady = false
+      order = []
     }
   })
 
@@ -83,14 +93,15 @@
     searching = true
     picked = null
     missing = {}
-    const sources = SOURCES.filter((s) => use[s.key] && (s.key !== 'spotify' || spotifyReady)).map((s) => s.key)
+    const sources = SOURCES.filter((s) => use[s.key] && ready(s.key)).map((s) => s.key)
     const found = await Promise.allSettled(
       sources.map((s) => unlocked(() => api.editorReleaseSearch(s, artist.trim(), album.trim()))),
     )
     const next: ReleaseHit[] = []
     const problems: string[] = []
     found.forEach((r, i) => {
-      if (r.status === 'fulfilled') next.push(...r.value.slice(0, 12))
+      // Discogs answers one request a second and each cover is one: fewer.
+      if (r.status === 'fulfilled') next.push(...r.value.slice(0, sources[i] === 'discogs' ? 6 : 12))
       else problems.push(`${sourceName(sources[i])}: ${r.reason instanceof Error ? r.reason.message : t('cw.failed_src')}`)
     })
     // Like for like: each source's best first, taking turns.
@@ -167,8 +178,8 @@
   </form>
   <div class="sources">
     {#each SOURCES as s (s.key)}
-      <label class="check small" title={s.key === 'spotify' && !spotifyReady ? t('cw.spotify_setup') : undefined}>
-        <input type="checkbox" bind:checked={use[s.key]} disabled={s.key === 'spotify' && !spotifyReady} />
+      <label class="check small" title={!ready(s.key) ? t('cw.spotify_setup') : undefined}>
+        <input type="checkbox" bind:checked={use[s.key]} disabled={!ready(s.key)} />
         {s.label}
       </label>
     {/each}

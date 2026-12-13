@@ -26,6 +26,7 @@ import type {
   EditorAfterMove,
   Release,
   ReleaseHit,
+  LookupSource,
   ReleaseSource,
   EditorSong,
   EditableFolder,
@@ -414,6 +415,9 @@ export const api = {
   /** Every MusicBrainz release of an album DJINN looked up. */
   editorAlbumReleases: (albumId: number) =>
     get<{ known: boolean; releases: ReleaseHit[] }>(`/editor/releases?album_id=${albumId}`),
+  /** The album lookups' sources in the admin's order (Admin > Library >
+   * Online Info > Genre Sources), each switched on or off and ready or not. */
+  editorLookupOrder: () => get<LookupSource[]>('/editor/lookup-order'),
   editorReleaseSearch: (source: ReleaseSource, artist: string, album: string) =>
     get<ReleaseHit[]>(
       `/editor/release-search?source=${source}&artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(album)}`,

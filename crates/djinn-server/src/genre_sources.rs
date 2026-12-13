@@ -1,6 +1,6 @@
 //! Genre sources (Admin > Library): the order the sources count in, the
 //! Discogs token, the background lookups (`djinn_library::genre_sources`),
-//! and Clear and rebuild genres (Admin > Library Editor).
+//! and Clear and rebuild genres (the Library Editor window's Library Problems tab).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;

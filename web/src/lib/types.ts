@@ -1598,7 +1598,15 @@ export interface EditorBatch {
 }
 
 /** Where a release comes from. */
-export type ReleaseSource = 'musicbrainz' | 'deezer' | 'itunes' | 'spotify'
+export type ReleaseSource = 'discogs' | 'musicbrainz' | 'deezer' | 'itunes' | 'spotify'
+
+/** An album lookup source in the admin's order: switched on there, and
+ * whether it has what it needs (a token, a contact, an app). */
+export interface LookupSource {
+  source: ReleaseSource
+  on: boolean
+  ready: boolean
+}
 
 /** A release found, before its tracks are fetched. */
 export interface ReleaseHit {

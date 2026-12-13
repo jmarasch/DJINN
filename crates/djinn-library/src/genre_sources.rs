@@ -390,7 +390,7 @@ pub fn same(a: &str, b: &str) -> bool {
 }
 
 /// Waits so requests to one service are at least `gap` apart.
-async fn pace(next: &Mutex<Option<Instant>>, gap: Duration) {
+pub(crate) async fn pace(next: &Mutex<Option<Instant>>, gap: Duration) {
     let wait = {
         let mut next = next.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
@@ -401,7 +401,7 @@ async fn pace(next: &Mutex<Option<Instant>>, gap: Duration) {
     tokio::time::sleep(wait).await;
 }
 
-static DISCOGS_NEXT: Mutex<Option<Instant>> = Mutex::new(None);
+pub(crate) static DISCOGS_NEXT: Mutex<Option<Instant>> = Mutex::new(None);
 static DEEZER_NEXT: Mutex<Option<Instant>> = Mutex::new(None);
 static APPLE_NEXT: Mutex<Option<Instant>> = Mutex::new(None);
 static SPOTIFY_NEXT: Mutex<Option<Instant>> = Mutex::new(None);
@@ -432,7 +432,7 @@ struct DiscogsHit {
 
 /// Discogs's artist name without its "(2)" for namesakes and "*" for
 /// name variations.
-fn discogs_artist(name: &str) -> &str {
+pub(crate) fn discogs_artist(name: &str) -> &str {
     let name = name.trim().trim_end_matches('*');
     match name.rsplit_once(" (") {
         Some((base, tail))
@@ -511,7 +511,7 @@ async fn discogs(token: &str, artist: &str, album: &str) -> GenreFetch {
 /// Discogs's styles are its specific genres; its fifteen top-level genres
 /// (Rock, Electronic, "Folk, World, & Country") only count when an album
 /// has no style.
-fn discogs_genres(genres: Vec<String>, styles: Vec<String>) -> Vec<String> {
+pub(crate) fn discogs_genres(genres: Vec<String>, styles: Vec<String>) -> Vec<String> {
     if !styles.is_empty() {
         return styles;
     }

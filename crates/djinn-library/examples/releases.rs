@@ -1,6 +1,7 @@
 //! Searches each source for an album and shows the first release's tracks:
 //! `cargo run -p djinn-library --example releases -- <MusicBrainz contact> "artist" "album"`
-//! (Spotify too with `SPOTIFY_ID` and `SPOTIFY_SECRET` set).
+//! (Discogs too with `DJINN_DISCOGS_TOKEN`, Spotify with `SPOTIFY_ID` and
+//! `SPOTIFY_SECRET` set).
 
 use djinn_library::releases::{cover, release, search, Accounts, Source};
 
@@ -9,11 +10,13 @@ async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let accounts = Accounts {
         musicbrainz: Some(args[0].clone()),
+        discogs: std::env::var("DJINN_DISCOGS_TOKEN").ok(),
         spotify: std::env::var("SPOTIFY_ID")
             .ok()
             .zip(std::env::var("SPOTIFY_SECRET").ok()),
     };
     for source in [
+        Source::Discogs,
         Source::MusicBrainz,
         Source::Deezer,
         Source::Itunes,

@@ -407,6 +407,8 @@
     <button class="primary" onclick={() => (picking = true)}>{t('admin.add_folder')}</button>
   </section>
 
+  <LibraryEditor />
+
   <section class="card">
     <h2>{t('admin.library')}</h2>
     <p class="muted">{t('count.songs', { n: trackCount })}</p>
@@ -538,8 +540,6 @@
   <div data-subtab="lyrics" hidden={sub.ai !== 'lyrics'}><div class="cards-2"><AiWorkPanel /></div></div>
 {:else if id === 'users'}
   <div class="cards-2"><UsersPanel /></div>
-{:else if id === 'editor'}
-  <LibraryEditor />
 {:else if id === 'protected'}
   <div class="cards-2"><ProtectedPanel /></div>
 {:else if id === 'go'}
@@ -685,7 +685,7 @@
               {#if layout === 'page'}
                 <button class="nav-item" class:active={inView === item.id} onclick={() => jump(document.getElementById(`admin-${item.id}`))}>
                   {item.label}
-                  {#if item.id === 'editor' && trouble > 0}<span class="badge">{trouble.toLocaleString(locale.code)}</span>{/if}
+                  {#if item.id === 'library' && !basic && trouble > 0}<span class="badge">{trouble.toLocaleString(locale.code)}</span>{/if}
                   {#if changedTabs.has(item.id)}<span class="changed-dot" title={t('admin.has_changed')}></span>{/if}
                 </button>
                 {#if (cards[item.id]?.length ?? 0) > 1}
@@ -699,7 +699,7 @@
                 <a href="#/admin/{item.id}" class:active={tab === item.id} aria-current={tab === item.id ? 'page' : undefined}>
                   <Icon name={item.icon} size={20} />
                   {item.label}
-                  {#if item.id === 'editor' && trouble > 0}<span class="badge">{trouble.toLocaleString(locale.code)}</span>{/if}
+                  {#if item.id === 'library' && !basic && trouble > 0}<span class="badge">{trouble.toLocaleString(locale.code)}</span>{/if}
                   {#if changedTabs.has(item.id)}<span class="changed-dot" title={t('admin.has_changed')}></span>{/if}
                 </a>
               {/if}
