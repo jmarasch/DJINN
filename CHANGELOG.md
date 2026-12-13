@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026.12.12 (December 12, 2026)
+
+### Genres
+
+- **You choose where genres come from.** Each album's genres are asked of Discogs, Deezer, Apple, MusicBrainz and Spotify, and the first source in Admin > Library > Online Info > Genre Sources that finds the album with a genre DJINN knows decides it. Move sources up or down or switch them off. Words outside DJINN's genre list are left out and listed. Discogs needs a free personal token.
+- **Clear and Rebuild Genres**, on the Library Editor's Library Problems tab, takes away every genre DJINN keeps and asks the sources again. A protected action behind a typed word; music files are never changed.
+- A genre set by hand still wins, songs no source found keep their file's genre when DJINN knows it, and AI listening only fills in songs with no genre.
+- **A tidier genre list:** 821 genres down to 583. Micro-scenes, joke genres, regional offshoots and musical forms fold into the genre above them as other names, so songs tagged with them still land in the right place.
+
+### Library editor
+
+- **Discogs for album lookups:** Album Layout, the cover search and an import's automatic look-up ask Discogs too, and all three ask the sources in your Genre Sources order. A Discogs album's year is its first release's, even for a reissue.
+- **Open the Library Editor** moved to Admin > Library > Folders and Checks, and the Library Editor page left the Admin menu.
+- **Fewer false duplicates:** a song and its instrumental, live, remix or other version are never copies, and Possible Duplicates lists only copies in one folder at one track number unless you ask for more.
+- **Library Problems has a Duplicates line**, so Quarantine can take only the extra copies.
+
+### Admin
+
+- **Online Info is laid out in sections** (Sound and Background Work, Artists, Albums and Genres, Identifying Songs, Lyrics, Other Services) that reflow to the window.
+
+### Security
+
+- **The most dangerous changes ask for the password every time:** making an admin, changing another admin's account, turning off someone's two-step sign-in and deleting the audit trail.
+- **Two-step is only asked of admins who have it**, so an admin without it is never stuck. DJINN GO's own "Require two-step sign-in" is unchanged.
+
+### DJINN GO
+
+- Android: "Skip, play less" no longer reports the song twice.
+
 ## 2026.12.11 (December 11, 2026)
 
 ### DJINN GO
