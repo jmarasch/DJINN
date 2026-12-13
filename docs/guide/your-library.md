@@ -149,10 +149,13 @@ source up only asks it about the albums it hasn't answered yet.
 - Only genres in DJINN's own genre list (the
   [family tree](#the-genre-family-tree)) are used. Anything else a source says
   is left out, and **Words Not on the Genre List** lists those words with how
-  many albums gave each. For each one you can pick a genre on the list and
-  choose **Use** (so "Thug Rap" counts as Gangsta rap from then on), or choose
-  **Leave Out** so it stops being listed. **Your words** lists your choices,
-  each with **Remove**.
+  many albums gave each. Choose a word to see those albums, with what each
+  source said; each album opens in a new tab, where you can play it. For each
+  word you can pick a genre on the list and choose **Use** (so "Thug Rap"
+  counts as Gangsta rap from then on), or choose **Leave Out** so it stops
+  being listed. The broad genres (Rock, Jazz, Hip hop and so on) come first
+  in the choices, and other names the list knows work too: "Rap" files a word
+  under Hip hop. **Your words** lists your choices, each with **Remove**.
 - An album no source has gets its files' genre, if it's on the list and
   [Fill From File Tags](#fill-from-file-tags) is on for genres.
 - AI listening only fills in genres for songs that have none.

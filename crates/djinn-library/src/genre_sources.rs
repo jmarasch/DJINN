@@ -174,6 +174,57 @@ pub async fn house_web(store: &Store) -> Result<Cow<'static, Web>, LibraryError>
     })
 }
 
+/// An album a source gave a word for, to see or hear what the word means.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WordAlbum {
+    pub id: i64,
+    pub title: String,
+    pub artist: String,
+    /// The sources that gave the word, A to Z.
+    pub sources: Vec<String>,
+    /// Everything those sources gave, so the word is seen beside the rest.
+    pub genres: String,
+}
+
+/// The albums with songs that a source gave `word` for (as a whole word
+/// of its answer, any case), by artist and title.
+pub async fn albums_with_word(store: &Store, word: &str) -> Result<Vec<WordAlbum>, LibraryError> {
+    let wanted = word.trim().to_lowercase();
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut list: Vec<WordAlbum> = Vec::new();
+    for row in store.albums_answering(&wanted).await? {
+        if !words(&row.genres)
+            .iter()
+            .any(|w| w.to_lowercase() == wanted)
+        {
+            continue;
+        }
+        match list.last_mut() {
+            Some(last) if last.id == row.album_id => {
+                last.sources.push(row.source);
+                for w in words(&row.genres) {
+                    if !words(&last.genres)
+                        .iter()
+                        .any(|g| g.eq_ignore_ascii_case(&w))
+                    {
+                        last.genres = format!("{}, {w}", last.genres);
+                    }
+                }
+            }
+            _ => list.push(WordAlbum {
+                id: row.album_id,
+                title: row.title,
+                artist: row.artist,
+                sources: vec![row.source],
+                genres: row.genres,
+            }),
+        }
+    }
+    Ok(list)
+}
+
 /// Where every album with songs stands on genres, for the whole library.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct AlbumTotals {
@@ -1500,6 +1551,26 @@ mod tests {
             chosen(&store).await,
             vec!["Swamp Stomp".to_string(), String::new()]
         );
+    }
+
+    #[tokio::test]
+    async fn albums_behind_a_word_are_listed() {
+        let (store, _, album) = library().await;
+        store
+            .save_genre_answer(album, "discogs", Some("y"), "Rock, Thug Rap")
+            .await
+            .unwrap();
+        store
+            .save_genre_answer(album, "apple", Some("y"), "thug rap, Rap")
+            .await
+            .unwrap();
+        let list = albums_with_word(&store, "Thug Rap").await.unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, album);
+        assert_eq!(list[0].sources, vec!["apple", "discogs"]);
+        assert_eq!(list[0].genres, "thug rap, Rap, Rock");
+        // Only whole words: "Rap" alone isn't "Thug Rap".
+        assert!(albums_with_word(&store, "Thug").await.unwrap().is_empty());
     }
 
     #[tokio::test]

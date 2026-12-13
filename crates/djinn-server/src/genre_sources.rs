@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -70,6 +70,7 @@ pub fn router() -> Router<AppState> {
         .route("/genre-sources/rebuild", post(rebuild))
         .route("/library/fill-from-tags", get(fill_status).put(set_fill))
         .route("/genre-sources/words", get(words).put(set_word))
+        .route("/genre-sources/words/albums", get(word_albums))
         .route(
             "/genre-sources/files",
             get(files_status).post(write_files).delete(stop_files),
@@ -423,7 +424,8 @@ async fn set_fill(
 struct Words {
     /// The admin's words: each to a genre, or "" to leave it out.
     words: std::collections::BTreeMap<String, String>,
-    /// Every genre in the genre web, to pick from.
+    /// Every genre in the genre web, to pick from: the families (Rock,
+    /// Jazz, Hip hop, ...) first, then the rest A to Z.
     names: Vec<String>,
 }
 
@@ -431,12 +433,9 @@ async fn words(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Wo
     let words = sources::genre_words(&state.store)
         .await
         .map_err(anyhow::Error::from)?;
-    let mut names: Vec<String> = Web::builtin()
-        .genres()
-        .iter()
-        .map(|g| g.name.clone())
-        .collect();
-    names.sort_by_key(|n| n.to_lowercase());
+    let mut genres: Vec<_> = Web::builtin().genres().iter().collect();
+    genres.sort_by_key(|g| (g.depth > 0, g.name.to_lowercase()));
+    let names = genres.into_iter().map(|g| g.name.clone()).collect();
     Ok(Json(Words { words, names }))
 }
 
@@ -445,6 +444,24 @@ struct SetWord {
     word: String,
     /// A genre in the web; "" leaves the word out; none forgets the word.
     genre: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct WordAsked {
+    word: String,
+}
+
+/// The albums a source gave a word for, to see or hear what it means.
+async fn word_albums(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Query(asked): Query<WordAsked>,
+) -> ApiResult<Json<Vec<sources::WordAlbum>>> {
+    Ok(Json(
+        sources::albums_with_word(&state.store, &asked.word)
+            .await
+            .map_err(anyhow::Error::from)?,
+    ))
 }
 
 /// Longest word kept, and most words.
@@ -786,6 +803,23 @@ mod tests {
         assert!(body.starts_with(r#"{"words":{"Tribute":""}"#), "{body}");
         let (_, body) = get_body(&state, "/api/genre-sources", &admin).await;
         assert!(body.contains(r#""totals":{"albums":0"#), "{body}");
+        // A name the list knows another way ("rap" is hip hop's) is taken.
+        assert_eq!(
+            put(r#"{"word":"Jazzy Hip-Hop","genre":"rap"}"#).await.0,
+            StatusCode::NO_CONTENT
+        );
+        let (_, body) = get_body(&state, words, &admin).await;
+        assert!(body.contains(r#""Jazzy Hip-Hop":"Hip hop""#), "{body}");
+        // The families come first in the names to pick from.
+        let names = body.split(r#""names":["#).nth(1).unwrap_or_default();
+        assert!(names.starts_with(r#""Blues","#), "{names}");
+        let (status, body) = get_body(
+            &state,
+            "/api/genre-sources/words/albums?word=Tribute",
+            &admin,
+        )
+        .await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, "[]"));
     }
 
     #[tokio::test]

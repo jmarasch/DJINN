@@ -20,6 +20,16 @@ pub struct GenreAnswer {
     pub genres: String,
 }
 
+/// An album and one source's answer for it, with its names.
+#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+pub struct AnsweredAlbum {
+    pub album_id: i64,
+    pub source: String,
+    pub genres: String,
+    pub title: String,
+    pub artist: String,
+}
+
 /// An album a source hasn't been asked about yet.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct AlbumToAsk {
@@ -82,6 +92,25 @@ impl Store {
         let rows = sqlx::query_as(
             "SELECT album_id, source, matched, genres FROM genre_answers ORDER BY album_id",
         )
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows)
+    }
+
+    /// Albums with songs whose found answers mention `text` (any case),
+    /// with their title and artist, for listing the albums behind a word.
+    pub async fn albums_answering(&self, text: &str) -> Result<Vec<AnsweredAlbum>> {
+        let rows = sqlx::query_as(
+            "SELECT ga.album_id, ga.source, ga.genres, al.title, ar.name AS artist
+             FROM genre_answers ga
+             JOIN albums al ON al.id = ga.album_id
+             JOIN artists ar ON ar.id = al.artist_id
+             WHERE ga.matched IS NOT NULL AND instr(lower(ga.genres), lower(?)) > 0
+               AND EXISTS (SELECT 1 FROM tracks t
+                           WHERE t.album_id = al.id AND t.removed_at IS NULL)
+             ORDER BY lower(ar.name), lower(al.title), ga.source",
+        )
+        .bind(text)
         .fetch_all(self.pool())
         .await?;
         Ok(rows)

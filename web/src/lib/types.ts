@@ -2159,6 +2159,16 @@ export interface GenreSources {
 }
 
 /** The admin's own words for genres the list lacks, and the list's genres. */
+/** An album a source gave an unlisted word for. */
+export interface WordAlbum {
+  id: number
+  title: string
+  artist: string
+  sources: string[]
+  /** Everything those sources gave. */
+  genres: string
+}
+
 export interface GenreWords {
   /** Word to genre; "" leaves it out. */
   words: Record<string, string>

@@ -9,7 +9,7 @@
   import SecretInput from './SecretInput.svelte'
   import { toast } from './state.svelte'
   import { locale, t } from './i18n.svelte'
-  import type { GenreSource, GenreSources, GenreWords, SourceCount } from './types'
+  import type { GenreSource, GenreSources, GenreWords, SourceCount, WordAlbum } from './types'
 
   let { changed }: { changed?: () => void } = $props()
   let info = $state<GenreSources | null>(null)
@@ -134,21 +134,43 @@
     words = await api.genreWords().catch(() => null)
   }
 
-  /** Names `word` as a genre on the list, leaves it out (""), or forgets it (null). */
+  /** Names `word` as a genre on the list (any name the list knows, so
+   * "rap" files it under Hip hop), leaves it out (""), or forgets it (null). */
   async function setWord(word: string, genre: string | null) {
-    if (genre && words && !words.names.some((n) => n.toLowerCase() === genre.trim().toLowerCase())) {
-      toast(t('gsrc.not_a_genre', { genre }), true)
+    busy = true
+    try {
+      await api.setGenreWord(word, genre)
+      delete picks[word]
+      await loadWords()
+      const named = words?.words[word] || genre
+      toast(genre === null ? t('gsrc.word_forgotten') : genre ? t('gsrc.word_named', { word, genre: named ?? genre }) : t('gsrc.word_left_out', { word }))
+      await load()
+      changed?.()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('common.failed'), true)
+    } finally {
+      busy = false
+    }
+  }
+
+  /** The albums behind each word, once its list is opened. */
+  let shown = $state<Record<string, WordAlbum[] | null>>({})
+
+  async function toggleAlbums(word: string) {
+    if (word in shown) {
+      delete shown[word]
       return
     }
-    await saving(
-      () => api.setGenreWord(word, genre),
-      genre === null ? t('gsrc.word_forgotten') : genre ? t('gsrc.word_named', { word, genre }) : t('gsrc.word_left_out', { word }),
-      () => {
-        delete picks[word]
-        void loadWords()
-      },
-    )
+    shown[word] = null
+    try {
+      shown[word] = await api.genreWordAlbums(word)
+    } catch (e) {
+      delete shown[word]
+      toast(e instanceof Error ? e.message : t('common.failed'), true)
+    }
   }
+
+  const albumLink = (id: number) => `${location.pathname}#/album/${id}`
 
   // The words load the first time their section opens.
   $effect(() => {
@@ -277,7 +299,13 @@
         {#if info.unknown.length}
           <div class="words">
             {#each info.unknown as [word, n] (word)}
-              <span class="small">{word} <span class="muted">({fmt(n)})</span></span>
+              <button
+                type="button"
+                class="link small word"
+                aria-expanded={word in shown}
+                title={t('gsrc.see_albums')}
+                onclick={() => toggleAlbums(word)}
+              >{word} <span class="muted">({fmt(n)})</span></button>
               <form class="inline" onsubmit={(e) => { e.preventDefault(); void setWord(word, picks[word] ?? '') }}>
                 <input
                   type="text"
@@ -290,6 +318,25 @@
                 <button disabled={busy || !(picks[word] ?? '').trim()}>{t('gsrc.use')}</button>
                 <button type="button" disabled={busy} onclick={() => setWord(word, '')}>{t('gsrc.leave_out')}</button>
               </form>
+              {#if word in shown}
+                <div class="albums small">
+                  {#if shown[word] === null}
+                    <span class="muted">{t('common.loading')}</span>
+                  {:else if !shown[word]?.length}
+                    <span class="muted">{t('gsrc.no_albums')}</span>
+                  {:else}
+                    <p class="muted">{t('gsrc.albums_note')}</p>
+                    <ul>
+                      {#each shown[word] ?? [] as a (a.id)}
+                        <li>
+                          <a href={albumLink(a.id)} target="_blank" rel="noopener">{a.artist} &middot; {a.title}</a>
+                          <span class="muted">{a.sources.map((x) => names[x as GenreSource] ?? x).join(', ')}: {a.genres}</span>
+                        </li>
+                      {/each}
+                    </ul>
+                  {/if}
+                </div>
+              {/if}
             {/each}
           </div>
         {/if}
@@ -363,6 +410,30 @@
   }
   .words > button {
     justify-self: start;
+  }
+  .words .word {
+    text-align: left;
+  }
+  .albums {
+    grid-column: 1 / -1;
+    padding: 0.4rem 0.7rem;
+    border: 1px solid var(--edge);
+    border-radius: 8px;
+  }
+  .albums p {
+    margin: 0 0 0.3rem;
+  }
+  .albums ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.25rem;
+  }
+  .albums li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.8rem;
   }
   .words form {
     display: flex;
