@@ -163,14 +163,19 @@ source up only asks it about the albums it hasn't answered yet.
   and a rebuild keeps it.
 
 The sources are asked after each library check, for albums they haven't
-answered yet. **Look Up Genres Now** asks them straight away. Changing the
-sources or a key while a lookup runs starts it over with the new list. The
-card shows a line per source (how many albums it was asked about and found, and how many it already knew from an earlier run).
-Below it, **Your library** sums up every album: how many have a genre, how
-many no source found, how many a source found only with genres not on the
-list (tap it to see those words), and how many are still to look up. A source that keeps failing stops for that
-run, and its line says why. A source that
-needs a key takes it on its own row:
+answered yet. **Look Up Genres Now** asks them straight away. Discogs is asked
+about one album a second and Apple about one every three seconds, so a big
+library takes hours the first time. Changing the sources or a key while a
+lookup runs starts it over with the new list.
+
+The card shows a line per source: how many albums it was asked about and
+found, and how many it already knew from an earlier run. A source that keeps
+failing stops for that run, and its line says why. Below it, **Your library**
+sums up every album: how many have a genre, how many no source found, how many
+a source found only with genres not on the list (tap it to see those words),
+and how many are still to look up.
+
+A source that needs a key takes it on its own row:
 
 - **Discogs:** a free account's token. Sign in at Discogs, open
   **Settings > Developers**, choose **Generate new token**, and paste it.
@@ -180,9 +185,6 @@ needs a key takes it on its own row:
 - **Spotify:** a developer app's Client ID and secret (see
   [Library Editor](library-editor.md#album-layout)). Spotify now only answers
   apps whose owner pays for Premium.
- Discogs is asked about one album a second
-and Apple about one every three seconds, so a big library takes hours the
-first time.
 
 The Library Editor's [Album Layout](library-editor.md#album-layout), its
 cover search and imports also ask the sources in this order.
@@ -190,6 +192,35 @@ cover search and imports also ask the sources in this order.
 To start genres over, use
 [Clear and Rebuild Genres](library-editor.md#clear-and-rebuild-genres) on the
 editor window's **Library Problems** tab.
+
+### Cleaning up genres, step by step
+
+Files often carry messy genres: several run together, ones made up by whoever
+ripped the album, or none at all. To give every album a genre from DJINN's
+genre list:
+
+1. **Pick your sources.** In **Album Info Sources**, switch on **Look albums
+   up online**, tick the sources you want, put them in the order you trust
+   them, and give Discogs its token. Discogs knows the most albums.
+2. **Start over.** On the Library Editor's **Library Problems** tab, choose
+   [Clear and Rebuild Genres](library-editor.md#clear-and-rebuild-genres).
+   Genres you set by hand stay. This also switches
+   [Fill From File Tags](#fill-from-file-tags) off for genres, so the files'
+   old genres don't come straight back.
+3. **Let the lookups run.** Watch **Your library** in Album Info Sources. A
+   big library takes hours, and DJINN keeps going on its own after a restart.
+4. **Sort out the words not on the list.** When **Your library** says some
+   albums were found only with genres not on the list, open **Words Not on
+   the Genre List**. Choose a word to see and play its albums, then **Use** a
+   genre on the list for it, or **Leave Out**. Those albums get their genre
+   at once.
+5. **Fill in what no source found.** Set those albums' genre by hand in the
+   [Library Editor](library-editor.md), or switch Fill From File Tags back on
+   to give them their files' genre when it's on the list.
+6. **Write the genres into the files** once you're happy, with
+   [Write Genres to Files](library-editor.md#write-genres-to-files), so other
+   players see them too. It's one entry in the editor's history, so **Undo**
+   puts the old genres back.
 
 ### Identify songs by sound
 
