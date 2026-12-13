@@ -274,6 +274,56 @@ pub fn write_tags(path: &Path, changes: &[FieldValue]) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Makes `genre` the file's only genre: set in its main tag (None removes
+/// it) and taken out of every other tag it holds (an old ID3v1 tag, say).
+/// Returns false, writing nothing, when the file already says just that.
+pub fn replace_genre(path: &Path, genre: Option<&str>) -> Result<bool, String> {
+    let genre = genre.map(str::trim).filter(|g| !g.is_empty());
+    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let main_type = file.primary_tag_type();
+    let genres_in = |tag: &Tag| -> Vec<String> {
+        tag.get_strings(ItemKey::Genre)
+            .map(|g| g.trim().to_owned())
+            .filter(|g| !g.is_empty())
+            .collect()
+    };
+    let main_now = file.tag(main_type).map(genres_in).unwrap_or_default();
+    let others_have = file
+        .tags()
+        .iter()
+        .any(|t| t.tag_type() != main_type && !genres_in(t).is_empty());
+    let main_right = match genre {
+        Some(g) => main_now.len() == 1 && main_now[0] == g,
+        None => main_now.is_empty(),
+    };
+    if main_right && !others_have {
+        return Ok(false);
+    }
+    for tag in file.tags() {
+        if tag.tag_type() == main_type || genres_in(tag).is_empty() {
+            continue;
+        }
+        let mut other = tag.clone();
+        other.remove_genre();
+        other
+            .save_to_path(path, WriteOptions::default())
+            .map_err(|e| e.to_string())?;
+    }
+    if !main_right {
+        let mut main = file
+            .tag(main_type)
+            .cloned()
+            .unwrap_or_else(|| Tag::new(main_type));
+        main.remove_genre();
+        if let Some(g) = genre {
+            main.set_genre(g.to_owned());
+        }
+        main.save_to_path(path, WriteOptions::default())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
 /// The front cover embedded in a file, as (bytes, MIME type), if it has one.
 pub fn read_cover(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
     let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
@@ -417,6 +467,46 @@ mod tests {
             field: field.into(),
             value: value.map(str::to_owned),
         }
+    }
+
+    #[test]
+    fn a_genre_replaces_every_genre_the_file_holds() {
+        use lofty::tag::TagType;
+        let path = copy_of("gapless_a.mp3", "genre");
+        // Two genres in the main tag and one in an old ID3v1 tag.
+        let mut main = Tag::new(TagType::Id3v2);
+        main.push(lofty::tag::TagItem::new(
+            ItemKey::Genre,
+            lofty::tag::ItemValue::Text("Rock".into()),
+        ));
+        main.push(lofty::tag::TagItem::new(
+            ItemKey::Genre,
+            lofty::tag::ItemValue::Text("Pop".into()),
+        ));
+        main.save_to_path(&path, WriteOptions::default()).unwrap();
+        let mut old = Tag::new(TagType::Id3v1);
+        old.set_genre("Blues".into());
+        old.save_to_path(&path, WriteOptions::default()).unwrap();
+
+        assert!(replace_genre(&path, Some("Synth-pop, New wave")).unwrap());
+        let file = lofty::read_from_path(&path).unwrap();
+        let all: Vec<String> = file
+            .tags()
+            .iter()
+            .flat_map(|t| {
+                t.get_strings(ItemKey::Genre)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(all, ["Synth-pop, New wave"]);
+        // Already right: nothing written.
+        assert!(!replace_genre(&path, Some("Synth-pop, New wave")).unwrap());
+        // None takes it out.
+        assert!(replace_genre(&path, None).unwrap());
+        assert_eq!(read(&path, true).unwrap().genre, None);
+        assert!(!replace_genre(&path, Some("  ")).unwrap());
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

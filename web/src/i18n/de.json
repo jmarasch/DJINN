@@ -3891,12 +3891,21 @@
   "gsrc.unknown": "Wörter, die DJINN nicht verwendet hat ({n})",
   "gsrc.unknown_note": "Genres, die die Quellen geliefert haben und die nicht in DJINNs Genreliste stehen, mit der Zahl der Alben, die sie nannten. Sie bleiben weg.",
   "gr.title": "Genres löschen und neu aufbauen",
-  "gr.note": "Entfernt alle Genres, die DJINN speichert (was jede Quelle gefunden hat, die Genres von Alben und Künstlern, von Hand gesetzte Genres aus Tags bearbeiten oder dem Editor und von Songs entfernte KI-Stile) und fragt die Genre-Quellen erneut in der Reihenfolge aus Admin > Bibliothek. Deine Musikdateien behalten ihre Tags. Bis eine Quelle antwortet, zeigt jeder Song das Genre seiner Datei, wenn DJINN es kennt. Bei einer großen Bibliothek dauern die Abfragen Stunden.",
+  "gr.note": "Entfernt alle Genres aus DJINNs Datenbank außer denen, die du von Hand eingetragen hast. Danach sucht DJINN die Genres in der unter Genrequellen festgelegten Reihenfolge neu (eine große Bibliothek kann dafür lange brauchen).",
   "gr.counts": "Jetzt: {songs} Songs mit Genre, {albums} Alben, {artists} Künstler, {corrections} von Hand gesetzte Genres.",
   "gr.button": "Genres löschen und neu aufbauen...",
   "gr.type": "Zum Bestätigen {word} eingeben",
   "gr.word": "NEUAUFBAU",
   "gr.confirm": "Löschen und neu aufbauen",
   "gr.working": "Wird gelöscht...",
-  "gr.done": "Genres gelöscht ({n} von Hand gesetzt). Sie werden neu nachgeschlagen."
+  "gr.done": "Genres gelöscht. Sie werden neu gesucht.",
+  "gwf.stop": "Stopp",
+  "gwf.done": "Letzter Lauf: {written} Dateien geändert, {same} schon richtig, {skipped} in schreibgeschützten Ordnern, {failed} fehlgeschlagen.",
+  "gwf.progress": "{done} von {total} Songs: {written} geändert, {same} schon richtig, {skipped} in schreibgeschützten Ordnern, {failed} fehlgeschlagen",
+  "gwf.started": "Genres werden in die Dateien geschrieben.",
+  "gwf.confirm": "Genres schreiben",
+  "gwf.word": "SCHREIBEN",
+  "gwf.button": "Genres in Dateien schreiben...",
+  "gwf.note": "Ersetzt die Genre-Tags in jeder Songdatei durch DJINNs Genres. Songs ohne Genre in DJINN verlieren ihr Genre-Tag. Ordner, die nicht auf Lesen und Schreiben stehen, werden übersprungen. Rückgängig machen geht über den Verlauf des Bibliothekseditors.",
+  "gwf.title": "Genres in Dateien schreiben"
 }

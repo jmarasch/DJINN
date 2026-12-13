@@ -140,7 +140,8 @@ from its songs.
   is left out, and **Words DJINN Didn't Use** lists those words.
 - A song no source has found keeps its file's genre, when DJINN knows it.
 - AI listening only fills in genres for songs that have none.
-- A genre you set by hand in **Edit Tags** or the Library Editor always wins.
+- A genre you set by hand in **Edit Tags** or the Library Editor always wins,
+  and a rebuild keeps it.
 - Your music files are never changed.
 
 The sources are asked after each library check, for albums they haven't

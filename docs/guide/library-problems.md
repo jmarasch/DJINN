@@ -194,8 +194,9 @@ players and phones may get wrong. **Read Every MP3 Again** starts it over. The
 editor can add a length header to them (see
 [Library Editor](library-editor.md#mp3-length-headers)).
 
-## Clear and rebuild genres
+## Genres
 
-At the bottom of the tab, **Clear and Rebuild Genres...** starts every genre
-DJINN keeps over and asks the genre sources again. See
+At the bottom of the tab, **Clear and Rebuild Genres...** looks every genre up
+again (keeping the ones you entered by hand), and **Write Genres to Files...**
+puts DJINN's genres into the song files. See
 [Library Editor](library-editor.md#clear-and-rebuild-genres).

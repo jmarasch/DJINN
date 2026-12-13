@@ -35,13 +35,42 @@ pub struct Job {
     again: AtomicBool,
     progress: Mutex<Progress>,
     last: Mutex<Option<(Summary, i64)>>,
+    /// Writing DJINN's genres into the files.
+    files_running: AtomicBool,
+    files_stop: AtomicBool,
+    files: Mutex<FileProgress>,
 }
+
+/// Where writing genres into the files has got to.
+#[derive(Clone, Default, Serialize)]
+pub struct FileProgress {
+    running: bool,
+    done: usize,
+    total: usize,
+    /// Files whose genre changed.
+    written: usize,
+    /// Files that already said DJINN's genre.
+    same: usize,
+    /// Files in folders DJINN may not change.
+    view_only: usize,
+    failed: usize,
+    /// The editor history entry that undoes it.
+    batch: Option<i64>,
+    finished_at: Option<i64>,
+}
+
+/// Songs written per step.
+const FILES_AT_ONCE: usize = 200;
 
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/genre-sources", get(status).put(save))
         .route("/genre-sources/lookup", post(lookup_now))
         .route("/genre-sources/rebuild", post(rebuild))
+        .route(
+            "/genre-sources/files",
+            get(files_status).post(write_files).delete(stop_files),
+        )
 }
 
 /// The accounts the sources may use.
@@ -246,12 +275,6 @@ async fn lookup_now(_: AdminUser, State(state): State<AppState>) -> StatusCode {
     StatusCode::ACCEPTED
 }
 
-#[derive(Serialize)]
-struct RebuildDone {
-    /// Songs whose genre set by hand was taken off.
-    corrections: usize,
-}
-
 /// Clears every genre DJINN keeps (each source's answers, the genres
 /// chosen from them, albums' and artists' genres, genres set by hand and
 /// AI styles taken off songs) and asks the sources again. Files are never
@@ -261,23 +284,153 @@ async fn rebuild(
     Elevated(admin): Elevated,
     device: Device,
     State(state): State<AppState>,
-) -> ApiResult<Json<RebuildDone>> {
+) -> ApiResult<StatusCode> {
     crate::protected::audit(&state, &admin, device.ip.as_deref(), "genres_rebuilt", "").await;
     let job = &state.scan.genres;
     job.stop.store(true, Ordering::Release);
-    let corrected = state.store.clear_genres().await?;
-    // Songs whose genre was set by hand read their file's again.
-    if !corrected.is_empty() {
-        crate::library_api::reread(&state, &corrected).await?;
-    }
+    state.store.clear_genres().await?;
     choose_again(&state).await?;
     if let Ok(mut last) = job.last.lock() {
         *last = None;
     }
     start(&state);
-    Ok(Json(RebuildDone {
-        corrections: corrected.len(),
-    }))
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn files_status(_: AdminUser, State(state): State<AppState>) -> Json<FileProgress> {
+    let progress = state.scan.genres.files.lock().map(|p| p.clone());
+    Json(progress.unwrap_or_default())
+}
+
+async fn stop_files(_: AdminUser, State(state): State<AppState>) -> StatusCode {
+    state.scan.genres.files_stop.store(true, Ordering::Release);
+    StatusCode::NO_CONTENT
+}
+
+/// Writes DJINN's genre into every song's file, replacing whatever genre
+/// tags it held (none when DJINN has none). Folders DJINN may not change are
+/// left out. One entry in the editor's history undoes it.
+async fn write_files(
+    Elevated(admin): Elevated,
+    device: Device,
+    State(state): State<AppState>,
+) -> ApiResult<StatusCode> {
+    let job = &state.scan.genres;
+    if job.files_running.swap(true, Ordering::AcqRel) {
+        return Err(ApiError::conflict("genres are being written already"));
+    }
+    crate::protected::audit(&state, &admin, device.ip.as_deref(), "genres_written", "").await;
+    job.files_stop.store(false, Ordering::Release);
+    if let Ok(mut p) = job.files.lock() {
+        *p = FileProgress {
+            running: true,
+            ..FileProgress::default()
+        };
+    }
+    let worker = state.clone();
+    tokio::spawn(async move {
+        if let Err(e) = write_all(&worker, admin.id).await {
+            tracing::warn!("writing genres into the files stopped: {e}");
+        }
+        let job = &worker.scan.genres;
+        if let Ok(mut p) = job.files.lock() {
+            p.running = false;
+            p.finished_at = Some(crate::logs::now_ms());
+        }
+        job.files_running.store(false, Ordering::Release);
+        chosen(&worker).await;
+    });
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn write_all(state: &AppState, user_id: i64) -> anyhow::Result<()> {
+    use djinn_store::NewFileEdit;
+    let job = &state.scan.genres;
+    // DJINN's genres as they stand now, by the current rules and answers.
+    sources::choose(&state.store).await?;
+    let rows = state.store.genre_file_rows(0, i64::MAX).await?;
+    let editable = crate::editable::editable_roots(state).await?;
+    let library_roots = crate::folders::library_roots(state).await?;
+    let original_years = djinn_library::original_years(&state.store).await?;
+    let batch = state.store.next_file_batch().await?;
+    if let Ok(mut p) = job.files.lock() {
+        p.total = rows.len();
+    }
+    for chunk in rows.chunks(FILES_AT_ONCE) {
+        if job.files_stop.load(Ordering::Acquire) {
+            break;
+        }
+        let (allowed, view_only): (Vec<_>, Vec<_>) =
+            chunk.iter().cloned().partition(|(_, path, _)| {
+                crate::editable::really_inside(std::path::Path::new(path), &editable)
+            });
+        let results = tokio::task::spawn_blocking(move || {
+            allowed
+                .into_iter()
+                .map(|(id, path, genre)| {
+                    let file = std::path::Path::new(&path);
+                    let done =
+                        djinn_library::compare::read(file, original_years).and_then(|before| {
+                            let wanted = Some(genre.as_str()).filter(|g| !g.trim().is_empty());
+                            if !djinn_library::write::replace_genre(file, wanted)? {
+                                return Ok(None);
+                            }
+                            let (size, mtime) =
+                                crate::editor_api::stat(file).map_err(|e| e.to_string())?;
+                            Ok(Some((before, size, mtime)))
+                        });
+                    (id, path, genre, done)
+                })
+                .collect::<Vec<_>>()
+        })
+        .await?;
+        let mut written = Vec::new();
+        let (mut same, mut failed) = (0, 0);
+        for (id, path, genre, done) in results {
+            match done {
+                Ok(Some((before, size, mtime))) => {
+                    let after = [djinn_library::write::FieldValue {
+                        field: "genre".into(),
+                        value: Some(genre).filter(|g| !g.trim().is_empty()),
+                    }];
+                    state
+                        .store
+                        .record_file_edit(&NewFileEdit {
+                            batch,
+                            track_id: Some(id),
+                            path: &path,
+                            kind: "tags",
+                            before: &serde_json::to_string(&before)?,
+                            after: &serde_json::to_string(&after)?,
+                            size,
+                            mtime,
+                            made_by: Some(user_id),
+                        })
+                        .await?;
+                    written.push(path);
+                }
+                Ok(None) => same += 1,
+                Err(e) => {
+                    failed += 1;
+                    tracing::debug!("couldn't write the genre into {path}: {e}");
+                }
+            }
+        }
+        if !written.is_empty() {
+            djinn_library::reread(&state.store, &library_roots, &state.art_dir, &written).await?;
+        }
+        if let Ok(mut p) = job.files.lock() {
+            p.done += chunk.len();
+            p.written += written.len();
+            p.same += same;
+            p.failed += failed;
+            p.view_only += view_only.len();
+            if p.written > 0 {
+                p.batch = Some(batch);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -344,7 +497,121 @@ mod tests {
         let (status, _) = call(&state, Method::POST, rebuild, None, Some(&user)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         let (status, _) = call(&state, Method::POST, rebuild, None, Some(&admin)).await;
-        assert_eq!(status, StatusCode::OK);
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn djinns_genres_are_written_into_allowed_files() {
+        let state = AppState::for_tests().await;
+        let admin = session(&state, "admin", Role::Admin).await;
+        let files = "/api/genre-sources/files";
+        // Locked like every change to the music folders.
+        let (status, _) = call(&state, Method::POST, files, None, Some(&admin)).await;
+        assert_eq!(status, StatusCode::LOCKED);
+        state
+            .store
+            .set_setting(crate::protected::LEVEL, "off")
+            .await
+            .unwrap();
+        let base = std::env::temp_dir().join(format!("djinn-genre-files-{}", std::process::id()));
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../djinn-engine/tests/fixtures/gapless_a.flac");
+        let mut songs = Vec::new();
+        for name in ["open", "shut"] {
+            let dir = base.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            crate::folders::add_root_for_tests(&state, &dir).await;
+            let song = dir.join("song.flac");
+            std::fs::copy(&fixture, &song).unwrap();
+            djinn_library::write::write_tags(
+                &song,
+                &[djinn_library::write::FieldValue {
+                    field: "genre".into(),
+                    value: Some("Rock; Pop".into()),
+                }],
+            )
+            .unwrap();
+            let path = song.to_string_lossy().into_owned();
+            state
+                .store
+                .save_scanned(&[djinn_store::ScannedTrack {
+                    path: path.clone(),
+                    title: "song".into(),
+                    ..Default::default()
+                }])
+                .await
+                .unwrap();
+            crate::library_api::reread(&state, std::slice::from_ref(&path))
+                .await
+                .unwrap();
+            songs.push(song);
+        }
+        // Set by hand, so DJINN's choice keeps it.
+        let ids: Vec<i64> = state
+            .store
+            .genre_file_rows(0, 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(id, _, _)| id)
+            .collect();
+        state
+            .store
+            .edit_tags(
+                &ids,
+                &djinn_store::TagChange {
+                    genre: Some(Some("Synth-pop, New wave".into())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        state
+            .store
+            .set_setting(crate::editable::KEY, &base.join("open").to_string_lossy())
+            .await
+            .unwrap();
+        let run = || async {
+            let (status, _) = call(&state, Method::POST, files, None, Some(&admin)).await;
+            assert_eq!(status, StatusCode::ACCEPTED);
+            for _ in 0..200 {
+                if !state.scan.genres.files_running.load(Ordering::Acquire) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            let (_, body) = get_body(&state, files, &admin).await;
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()
+        };
+        let first = run().await;
+        assert_eq!(
+            (
+                &first["written"],
+                &first["view_only"],
+                &first["failed"],
+                &first["running"]
+            ),
+            (
+                &serde_json::json!(1),
+                &serde_json::json!(1),
+                &serde_json::json!(0),
+                &serde_json::json!(false)
+            ),
+            "{first}"
+        );
+        assert!(first["batch"].is_i64(), "{first}");
+        let genre_of =
+            |song: &std::path::Path| djinn_library::write::read(song, true).unwrap().genre;
+        assert_eq!(genre_of(&songs[0]).as_deref(), Some("Synth-pop, New wave"));
+        assert_eq!(genre_of(&songs[1]).as_deref(), Some("Rock; Pop"));
+        // Again: the allowed file already says it.
+        let again = run().await;
+        assert_eq!(
+            (&again["written"], &again["same"]),
+            (&serde_json::json!(0), &serde_json::json!(1)),
+            "{again}"
+        );
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]

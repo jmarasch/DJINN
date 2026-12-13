@@ -5,7 +5,8 @@
 ### Genres
 
 - **You choose where genres come from.** Each album's genres are asked of Discogs, Deezer, Apple, MusicBrainz and Spotify, and the first source in Admin > Library > Online Info > Genre Sources that finds the album with a genre DJINN knows decides it. Move sources up or down or switch them off. Words outside DJINN's genre list are left out and listed. Discogs needs a free personal token.
-- **Clear and Rebuild Genres**, on the Library Editor's Library Problems tab, takes away every genre DJINN keeps and asks the sources again. A protected action behind a typed word; music files are never changed.
+- **Clear and Rebuild Genres**, on the Library Editor's Library Problems tab, removes every genre from DJINN's database except the ones you entered by hand and looks them up again.
+- **Write Genres to Files** replaces the genre tags in every song file with DJINN's genres (folders set to Read and Write only). Undo is in the editor's history.
 - A genre set by hand still wins, songs no source found keep their file's genre when DJINN knows it, and AI listening only fills in songs with no genre.
 - **A tidier genre list:** 821 genres down to 583. Micro-scenes, joke genres, regional offshoots and musical forms fold into the genre above them as other names, so songs tagged with them still land in the right place.
 

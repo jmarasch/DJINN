@@ -3891,12 +3891,21 @@
   "gsrc.unknown": "Words DJINN Didn't Use ({n})",
   "gsrc.unknown_note": "Genres the sources gave that aren't in DJINN's genre list, with how many albums gave each. They're left out.",
   "gr.title": "Clear and Rebuild Genres",
-  "gr.note": "Takes away every genre DJINN keeps (what each source found, albums' and artists' genres, genres set by hand in Edit tags or the editor, and AI styles taken off songs) and asks the genre sources again in the order set in Admin > Library. Your music files keep their tags. Until a source answers, each song shows its file's genre when DJINN knows it. With a big library the lookups take hours.",
+  "gr.note": "Removes all genres from DJINN's database except the ones you entered by hand. Once they're cleared, DJINN looks genres up again in the order set in Genre Sources (a large library can take a long time to rebuild).",
   "gr.counts": "Now: {songs} songs with a genre, {albums} albums, {artists} artists, {corrections} genres set by hand.",
   "gr.button": "Clear and Rebuild Genres...",
   "gr.type": "Type {word} to confirm",
   "gr.word": "REBUILD",
   "gr.confirm": "Clear and Rebuild",
   "gr.working": "Clearing...",
-  "gr.done": "Genres cleared ({n} set by hand). Looking them up again."
+  "gr.done": "Genres cleared. Looking them up again.",
+  "gwf.stop": "Stop",
+  "gwf.done": "Last run: {written} files changed, {same} already right, {skipped} in view-only folders, {failed} failed.",
+  "gwf.progress": "{done} of {total} songs: {written} changed, {same} already right, {skipped} in view-only folders, {failed} failed",
+  "gwf.started": "Writing genres into the files.",
+  "gwf.confirm": "Write Genres",
+  "gwf.word": "WRITE",
+  "gwf.button": "Write Genres to Files...",
+  "gwf.note": "Replaces the genre tags in every song file with DJINN's genres. Songs DJINN has no genre for get their genre tag removed. Folders not set to Read and Write are skipped. Undo is in the Library Editor's history.",
+  "gwf.title": "Write Genres to Files"
 }

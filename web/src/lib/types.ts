@@ -2109,6 +2109,19 @@ export interface GenreSourceSetting {
   on: boolean
 }
 
+/** Where writing DJINN's genres into the song files has got to. */
+export interface GenreFiles {
+  running: boolean
+  done: number
+  total: number
+  written: number
+  same: number
+  view_only: number
+  failed: number
+  batch: number | null
+  finished_at: number | null
+}
+
 /** Admin > Library's genre sources and the lookups' progress. */
 export interface GenreSources {
   sources: (GenreSourceSetting & { missing: string | null })[]

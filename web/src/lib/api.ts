@@ -674,7 +674,11 @@ export const api = {
   saveGenreSources: (body: { sources?: import('./types').GenreSourceSetting[]; discogs_token?: string }) =>
     put<void>('/genre-sources', body),
   genreLookupNow: () => post<void>('/genre-sources/lookup'),
-  rebuildGenres: () => post<{ corrections: number }>('/genre-sources/rebuild'),
+  rebuildGenres: () => post<void>('/genre-sources/rebuild'),
+  /** Writing DJINN's genres into the song files. */
+  genreFiles: () => get<import('./types').GenreFiles>('/genre-sources/files'),
+  writeGenreFiles: () => post<void>('/genre-sources/files'),
+  stopGenreFiles: () => del<void>('/genre-sources/files'),
   checkPlaylist: (id: number) => post<void>(`/playlists/${id}/check`),
   playlistCheck: () => get<PlaylistCheck | null>('/playlists/check'),
   shareTargets: () => get<ShareTarget[]>('/playlists/share-targets'),

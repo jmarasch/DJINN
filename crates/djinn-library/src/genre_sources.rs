@@ -1036,12 +1036,12 @@ mod tests {
             chosen(&store).await,
             vec!["Swamp Stomp".to_string(), "Hard rock".to_string()]
         );
-        // The clear takes the hand-set genre too.
+        // The clear keeps the hand-set genre; the rest waits for the sources.
         store.clear_genres().await.unwrap();
         choose(&store).await.unwrap();
         assert_eq!(
             chosen(&store).await,
-            vec!["Blues".to_string(), String::new()]
+            vec!["Swamp Stomp".to_string(), String::new()]
         );
     }
 

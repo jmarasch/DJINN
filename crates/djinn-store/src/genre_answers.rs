@@ -189,18 +189,11 @@ impl Store {
         Ok(counts)
     }
 
-    /// Clears every genre DJINN keeps: the sources' answers, the chosen
-    /// genres, albums' and artists' genres, genres set by hand and the AI
-    /// styles taken off songs. The files keep theirs. Returns the paths of
-    /// songs whose hand-set genre was cleared, to read again from their files.
-    pub async fn clear_genres(&self) -> Result<Vec<String>> {
+    /// Clears every genre DJINN worked out: each source's answers, songs'
+    /// chosen genres, albums' and artists' genres and the AI styles taken
+    /// off songs. Genres set by hand stay.
+    pub async fn clear_genres(&self) -> Result<()> {
         let mut tx = self.pool().begin().await?;
-        let corrected: Vec<String> = sqlx::query_scalar(
-            "SELECT t.path FROM tag_edits e JOIN tracks t ON t.id = e.track_id
-             WHERE e.genre IS NOT NULL",
-        )
-        .fetch_all(&mut *tx)
-        .await?;
         sqlx::query("DELETE FROM genre_answers")
             .execute(&mut *tx)
             .await?;
@@ -213,22 +206,31 @@ impl Store {
         sqlx::query("UPDATE artists SET genres = NULL WHERE genres IS NOT NULL")
             .execute(&mut *tx)
             .await?;
-        sqlx::query("UPDATE tag_edits SET genre = NULL WHERE genre IS NOT NULL")
-            .execute(&mut *tx)
-            .await?;
-        // A correction with nothing left in it is no correction.
-        sqlx::query(
-            "DELETE FROM tag_edits WHERE title IS NULL AND artist IS NULL AND album IS NULL
-               AND album_artist IS NULL AND year IS NULL AND genre IS NULL
-               AND track_no IS NULL AND disc_no IS NULL AND cover IS NULL",
-        )
-        .execute(&mut *tx)
-        .await?;
         sqlx::query("DELETE FROM removed_styles")
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok(corrected)
+        Ok(())
+    }
+
+    /// (id, path, DJINN's genre: the chosen one, else the song's own) of
+    /// songs after `after`, by id, for writing genres into the files.
+    pub async fn genre_file_rows(
+        &self,
+        after: i64,
+        limit: i64,
+    ) -> Result<Vec<(i64, String, String)>> {
+        let rows = sqlx::query_as(
+            "SELECT t.id, t.path, coalesce(t.chosen_genre, t.genre, '')
+             FROM tracks t
+             WHERE t.removed_at IS NULL AND t.id > ?
+             ORDER BY t.id LIMIT ?",
+        )
+        .bind(after)
+        .bind(limit)
+        .fetch_all(self.pool())
+        .await?;
+        Ok(rows)
     }
 }
 

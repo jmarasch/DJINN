@@ -26,18 +26,19 @@ The window has four tabs: **Editor**, **Library Folders**, **Compare** and
 
 ## Clear and rebuild genres
 
-**Clear and Rebuild Genres...**, at the bottom of the editor window's
-**Library Problems** tab, starts genres over.
-It takes away every genre DJINN keeps: what each
-[genre source](your-library.md#genre-sources) found, albums' and artists'
-genres, genres set by hand in **Edit Tags** or the editor, and AI styles taken
-off songs. Then it asks the genre sources again, in the order set in
-**Admin > Library**. Your music files keep their tags.
+**Clear and Rebuild Genres...**, on the editor window's **Library Problems**
+tab, removes all genres from DJINN's database except the ones you entered by
+hand. Then DJINN looks them up again in the order set in
+[Genre Sources](your-library.md#genre-sources). A large library can take a long
+time to rebuild. Type the word it shows to confirm.
 
-Until a source answers, each song shows its file's genre when DJINN knows it.
-With a big library the lookups take hours. It's a
-[protected area](accounts-and-roles.md#protected-areas), and you type the word
-it shows to confirm.
+## Write genres to files
+
+**Write Genres to Files...**, under it, replaces the genre tags in every song
+file with DJINN's genres. Songs DJINN has no genre for get their genre tag
+removed. Folders not set to Read and Write are skipped. It runs in the
+background with a progress bar and **Stop**, and the whole run is one entry in
+the editor's history, so **Undo** puts the old genres back.
 
 ## Library folders: what may be changed
 

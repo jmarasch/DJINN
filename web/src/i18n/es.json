@@ -3891,12 +3891,21 @@
   "gsrc.unknown": "Palabras que DJINN no usó ({n})",
   "gsrc.unknown_note": "Géneros que dieron las fuentes y que no están en la lista de DJINN, con cuántos álbumes dieron cada uno. Se dejan fuera.",
   "gr.title": "Borrar y reconstruir géneros",
-  "gr.note": "Quita todos los géneros que guarda DJINN (lo que encontró cada fuente, los géneros de álbumes y artistas, los géneros puestos a mano en Editar etiquetas o en el editor, y los estilos de IA quitados de canciones) y vuelve a consultar las fuentes en el orden fijado en Admin > Biblioteca. Tus archivos de música conservan sus etiquetas. Hasta que una fuente responda, cada canción muestra el género de su archivo si DJINN lo conoce. Con una biblioteca grande las búsquedas tardan horas.",
+  "gr.note": "Quita todos los géneros de la base de datos de DJINN excepto los que escribiste a mano. Después, DJINN vuelve a buscar los géneros en el orden fijado en Fuentes de géneros (una biblioteca grande puede tardar mucho en reconstruirse).",
   "gr.counts": "Ahora: {songs} canciones con género, {albums} álbumes, {artists} artistas, {corrections} géneros puestos a mano.",
   "gr.button": "Borrar y reconstruir géneros...",
   "gr.type": "Escribe {word} para confirmar",
   "gr.word": "RECONSTRUIR",
   "gr.confirm": "Borrar y reconstruir",
   "gr.working": "Borrando...",
-  "gr.done": "Géneros borrados ({n} puestos a mano). Buscándolos de nuevo."
+  "gr.done": "Géneros borrados. Buscándolos de nuevo.",
+  "gwf.stop": "Detener",
+  "gwf.done": "Última vez: {written} archivos cambiados, {same} ya correctos, {skipped} en carpetas de solo lectura, {failed} con error.",
+  "gwf.progress": "{done} de {total} canciones: {written} cambiadas, {same} ya correctas, {skipped} en carpetas de solo lectura, {failed} con error",
+  "gwf.started": "Escribiendo los géneros en los archivos.",
+  "gwf.confirm": "Escribir géneros",
+  "gwf.word": "ESCRIBIR",
+  "gwf.button": "Escribir géneros en los archivos...",
+  "gwf.note": "Sustituye las etiquetas de género de cada archivo de canción por los géneros de DJINN. A las canciones sin género en DJINN se les quita la etiqueta de género. Las carpetas que no son de lectura y escritura se omiten. Se puede deshacer desde el historial del Editor de biblioteca.",
+  "gwf.title": "Escribir géneros en los archivos"
 }
