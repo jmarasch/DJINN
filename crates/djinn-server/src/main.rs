@@ -45,6 +45,7 @@ mod error;
 mod events;
 mod folders;
 mod genre_groups;
+mod genre_sources;
 mod go;
 mod go_announce;
 mod go_app;

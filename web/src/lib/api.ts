@@ -665,6 +665,12 @@ export const api = {
   spotify: () => get<{ client_id: string | null; has_secret: boolean }>('/spotify'),
   setSpotify: (clientId: string, clientSecret: string) =>
     put<void>('/spotify', { client_id: clientId, client_secret: clientSecret }),
+  /** Where genres come from (Admin > Library) and Clear and rebuild genres. */
+  genreSources: () => get<import('./types').GenreSources>('/genre-sources'),
+  saveGenreSources: (body: { sources?: import('./types').GenreSourceSetting[]; discogs_token?: string }) =>
+    put<void>('/genre-sources', body),
+  genreLookupNow: () => post<void>('/genre-sources/lookup'),
+  rebuildGenres: () => post<{ corrections: number }>('/genre-sources/rebuild'),
   checkPlaylist: (id: number) => post<void>(`/playlists/${id}/check`),
   playlistCheck: () => get<PlaylistCheck | null>('/playlists/check'),
   shareTargets: () => get<ShareTarget[]>('/playlists/share-targets'),

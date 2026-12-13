@@ -244,6 +244,8 @@ export const adminEntries: AdminEntry[] = [
     key: 'ai_listener_strippers',
   },
   { label: 'Spotify account for album lookups', text: 'libx.spotify', tab: 'library', keywords: 'spotify client id secret album lookup' },
+  { label: 'Genre sources', text: 'gsrc.title', tab: 'library', keywords: 'genre sources order priority discogs deezer apple musicbrainz spotify token' },
+  { label: 'Clear and rebuild genres', text: 'gr.title', tab: 'editor', keywords: 'genre clear rebuild reset wipe tags' },
   { label: 'Help with AI lyrics', text: 'nai.help', tab: 'nodes', keywords: 'ai lyrics node whisper helper' },
   // System
   { label: 'Status', text: 'ss.title', tab: 'home', keywords: 'running uptime addresses' },

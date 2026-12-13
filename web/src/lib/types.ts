@@ -2093,3 +2093,23 @@ export interface Discover {
   because: { artist: ArtistSummary; similar: ArtistSummary[] } | null
   explore: ArtistSummary[]
 }
+
+export type GenreSource = 'discogs' | 'deezer' | 'apple' | 'musicbrainz' | 'spotify'
+
+export interface GenreSourceSetting {
+  source: GenreSource
+  on: boolean
+}
+
+/** Admin > Library's genre sources and the lookups' progress. */
+export interface GenreSources {
+  sources: (GenreSourceSetting & { missing: string | null })[]
+  has_discogs_token: boolean
+  lookups_on: boolean
+  running: boolean
+  progress: { running: boolean; source: GenreSource | null; done: number; total: number; found: number }
+  last: { asked: number; found: number; unavailable: [GenreSource, string][] } | null
+  finished_at: number | null
+  counts: { songs: number; albums: number; artists: number; corrections: number; answers: number }
+  unknown: [string, number][]
+}

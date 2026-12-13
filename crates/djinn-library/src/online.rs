@@ -267,6 +267,49 @@ pub async fn lookup_artists(
     Ok(summary)
 }
 
+/// Asks MusicBrainz for albums' genres, for the genre sources
+/// (`genre_sources`), with the same strict matching and pacing as the
+/// album lookups.
+pub struct MusicBrainzGenres(Services);
+
+/// One genre source's answer: found (what it matched and its genres), not
+/// found, or the request failed (asked again next time).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GenreFetch {
+    Found {
+        matched: String,
+        genres: Vec<String>,
+    },
+    NotFound,
+    Failed(String),
+    /// The source refuses every request (a wrong token, an account it
+    /// needs): this run stops asking it.
+    Unavailable(String),
+}
+
+impl MusicBrainzGenres {
+    pub fn new(contact: &str) -> Result<Self, LibraryError> {
+        Ok(Self(Services::new(Some(contact))?))
+    }
+
+    pub async fn album(&mut self, title: &str, artist: &str) -> GenreFetch {
+        match self.0.musicbrainz_album(title, artist).await {
+            Fetch::Found(album) => GenreFetch::Found {
+                matched: album.mbid,
+                genres: album
+                    .genres
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(|g| g.trim().to_owned())
+                    .filter(|g| !g.is_empty())
+                    .collect(),
+            },
+            Fetch::NotFound => GenreFetch::NotFound,
+            Fetch::Failed => GenreFetch::Failed("MusicBrainz didn't answer".into()),
+        }
+    }
+}
+
 /// Artist photos from enabled providers. A failed source is retried later.
 pub async fn artist_pictures(
     source: &PictureSource,

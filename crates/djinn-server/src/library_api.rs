@@ -1465,6 +1465,9 @@ pub async fn retry_unfinished_lookups(state: &AppState) {
     if due {
         tracing::info!("finishing artist lookups that didn't complete last time");
         start_artist_lookup(state, false);
+    } else {
+        // Albums the genre sources haven't answered for yet.
+        crate::genre_sources::start(state);
     }
 }
 
@@ -1549,6 +1552,8 @@ pub fn start_artist_lookup(state: &AppState, force: bool) -> bool {
         let _ = state
             .events
             .send(ServerEvent::ArtistLookup(lookup_status(&state)));
+        // Then the genre sources, for albums they haven't answered yet.
+        crate::genre_sources::start(&state);
     });
     true
 }

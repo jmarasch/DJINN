@@ -60,6 +60,7 @@ pub fn router() -> Router<AppState> {
         .merge(problems_api::router())
         .merge(crate::mp3_check::router())
         .merge(crate::genre_groups::router())
+        .merge(crate::genre_sources::router())
         .merge(protected::router())
         .merge(duplicates::router())
         .merge(scheduled_check::router())

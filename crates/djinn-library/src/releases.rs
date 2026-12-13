@@ -114,7 +114,7 @@ fn join_unique(
 const MB_INTERVAL: Duration = Duration::from_millis(1100);
 static MB_NEXT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
-fn client(agent: &str) -> Result<reqwest::Client, LibraryError> {
+pub(crate) fn client(agent: &str) -> Result<reqwest::Client, LibraryError> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .user_agent(agent)
@@ -128,7 +128,7 @@ fn failed(what: &str, e: impl std::fmt::Display) -> LibraryError {
     LibraryError::Task(format!("{what} didn't answer: {e}"))
 }
 
-async fn get<T: serde::de::DeserializeOwned>(
+pub(crate) async fn get<T: serde::de::DeserializeOwned>(
     client: &reqwest::Client,
     url: &str,
     query: &[(&str, &str)],
@@ -194,7 +194,7 @@ async fn mb<T: serde::de::DeserializeOwned>(
     .await
 }
 
-const AGENT: &str = concat!("DJINN/", env!("CARGO_PKG_VERSION"));
+pub(crate) const AGENT: &str = concat!("DJINN/", env!("CARGO_PKG_VERSION"));
 
 // --- MusicBrainz ---
 

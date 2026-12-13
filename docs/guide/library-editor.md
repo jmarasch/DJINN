@@ -23,6 +23,20 @@ involved with **Fix in the Editor**.
 The window has four tabs: **Editor**, **Library Folders**, **Compare** and
 **[Library Problems](library-problems.md)**.
 
+## Clear and rebuild genres
+
+**Admin > Library Editor > Clear and Rebuild Genres...** starts genres over.
+It takes away every genre DJINN keeps: what each
+[genre source](your-library.md#genre-sources) found, albums' and artists'
+genres, genres set by hand in **Edit Tags** or the editor, and AI styles taken
+off songs. Then it asks the genre sources again, in the order set in
+**Admin > Library**. Your music files keep their tags.
+
+Until a source answers, each song shows its file's genre when DJINN knows it.
+With a big library the lookups take hours. It's a
+[protected area](accounts-and-roles.md#protected-areas), and you type the word
+it shows to confirm.
+
 ## Library folders: what may be changed
 
 Every library folder is **Read Only** until you make it **Read and Write**,

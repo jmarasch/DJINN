@@ -1,6 +1,6 @@
 # The smaller families. See README.md for how these files are written.
 
-Soundtrack = soundtracks, ost, original soundtrack [1930-]
+Soundtrack = soundtracks, ost, original soundtrack, stage & screen, stage and screen [1930-]
   Film score = score, film scores, film music, movie soundtrack [1930-] ~ orchestral
     Epic music = cinematic classical, trailer music [2000-] ~ orchestral
   Video game music = game music, vgm, video game soundtrack [1980-]

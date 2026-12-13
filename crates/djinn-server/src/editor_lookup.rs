@@ -32,8 +32,8 @@ pub fn router() -> Router<AppState> {
 const SPOTIFY_ID: &str = "spotify_client_id";
 const SPOTIFY_SECRET: &str = "spotify_client_secret";
 
-/// The accounts the lookups may use: MusicBrainz's contact, Spotify's app.
-async fn accounts(state: &AppState) -> ApiResult<Accounts> {
+/// The Spotify app's client ID and secret, when both are set.
+pub(crate) async fn spotify_keys(state: &AppState) -> anyhow::Result<Option<(String, String)>> {
     let id = state
         .store
         .get_setting(SPOTIFY_ID)
@@ -44,9 +44,14 @@ async fn accounts(state: &AppState) -> ApiResult<Accounts> {
         .get_setting(SPOTIFY_SECRET)
         .await?
         .filter(|v| !v.is_empty());
+    Ok(id.zip(secret))
+}
+
+/// The accounts the lookups may use: MusicBrainz's contact, Spotify's app.
+async fn accounts(state: &AppState) -> ApiResult<Accounts> {
     Ok(Accounts {
         musicbrainz: crate::settings::musicbrainz(&state.store).await?,
-        spotify: id.zip(secret),
+        spotify: spotify_keys(state).await?,
     })
 }
 

@@ -40,12 +40,13 @@ pub struct TrackFacts {
     pub id: i64,
     /// The song's year, else its album's.
     pub year: Option<i64>,
-    /// Genre words from the file's tag, its album, and its artists
-    /// (MusicBrainz), comma separated, lowercase.
+    /// Genre words: the song's chosen genre, its album's and its artists',
+    /// comma separated, lowercase.
     pub genres: String,
-    /// The file's own genre tag (or the one set in the app), the same way.
+    /// The song's chosen genre (`genre_sources::choose`), else its file's
+    /// tag, the same way.
     pub own_genres: String,
-    /// The album's genres (MusicBrainz), most voted first.
+    /// The album's chosen genres, in the source's order.
     pub album_genres: String,
     /// Times requested plus times played, anywhere.
     pub popularity: i64,
@@ -265,7 +266,8 @@ impl Store {
     pub async fn track_facts(&self) -> Result<Vec<TrackFacts>> {
         let rows = sqlx::query_as(
             "SELECT t.id, coalesce(t.year, al.year) AS year, \
-                    lower(CASE WHEN EXISTS (SELECT 1 FROM tag_edits e \
+                    lower(CASE WHEN t.chosen_genre IS NOT NULL THEN t.chosen_genre \
+                      WHEN EXISTS (SELECT 1 FROM tag_edits e \
                                             WHERE e.track_id = t.id AND e.genre IS NOT NULL) \
                       THEN t.genre \
                       ELSE coalesce(t.genre, '') || ',' || coalesce(al.genres, '') || ',' || \
@@ -273,7 +275,7 @@ impl Store {
                                   JOIN artists ar ON ar.id = ta.artist_id \
                                   WHERE ta.track_id = t.id AND ar.genres IS NOT NULL), '') \
                       END) AS genres, \
-                    lower(coalesce(t.genre, '')) AS own_genres, \
+                    lower(coalesce(t.chosen_genre, t.genre, '')) AS own_genres, \
                     lower(CASE WHEN EXISTS (SELECT 1 FROM tag_edits e \
                                             WHERE e.track_id = t.id AND e.genre IS NOT NULL) \
                       THEN '' ELSE coalesce(al.genres, '') END) AS album_genres, \

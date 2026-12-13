@@ -116,8 +116,8 @@ they're shown, so the first visit takes a few seconds.
 
 ### MusicBrainz
 
-Album covers from the Cover Art Archive, album and artist genres, and exact
-artist matches (which also finds better photos and bios). MusicBrainz needs no
+Album covers from the Cover Art Archive, album genres (as one of the
+[genre sources](#genre-sources)), and exact artist matches (which also finds better photos and bios). MusicBrainz needs no
 account, but asks apps to say who to contact if something goes wrong: fill in
 an email address or website under **Contact**, then switch it on. DJINN asks
 MusicBrainz at most once a second, as it requests.
@@ -125,6 +125,36 @@ MusicBrainz at most once a second, as it requests.
 With either lookup on, **Look Up New Artists** does it now and **Recheck All**
 redoes every artist. Automatic lookups after a library check only cover
 artists and albums not looked up yet.
+
+### Genre sources
+
+**Genre Sources** says where DJINN gets each album's genres: Discogs, Deezer,
+Apple, MusicBrainz and Spotify, in that order unless you change it. The arrows
+move a source up or down, and its tick box switches it off. For each album,
+the first source in the list that finds it and gives a genre DJINN knows
+decides its genres; the album's songs take them, and an artist's genres come
+from its songs.
+
+- Only genres in DJINN's own genre list (the
+  [family tree](#the-genre-family-tree)) are used. Anything else a source says
+  is left out, and **Words DJINN Didn't Use** lists those words.
+- A song no source has found keeps its file's genre, when DJINN knows it.
+- AI listening only fills in genres for songs that have none.
+- A genre you set by hand in **Edit Tags** or the Library Editor always wins.
+- Your music files are never changed.
+
+The sources are asked after each library check, for albums they haven't
+answered yet, while artist photos and bios or MusicBrainz are on. **Look Up
+Genres Now** asks them straight away. Discogs needs a free account: sign in at
+Discogs, open **Settings > Developers**, choose **Generate new token**, and
+paste it under **Discogs token**. MusicBrainz needs its contact (above), and
+Spotify the account under **Spotify and YouTube** (Spotify now only answers
+apps whose owner pays for Premium). Discogs is asked about one album a second
+and Apple about one every three seconds, so a big library takes hours the
+first time.
+
+To start genres over, use
+[Clear and Rebuild Genres](library-editor.md#clear-and-rebuild-genres).
 
 ### Identify songs by sound
 

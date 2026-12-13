@@ -6,6 +6,7 @@
   import { onMount } from 'svelte'
   import { api } from './api'
   import { clock, heldText } from './background'
+  import GenreSources from './GenreSources.svelte'
   import IdentifyPanel from './IdentifyPanel.svelte'
   import LyricsPanel from './LyricsPanel.svelte'
   import { app, toast } from './state.svelte'
@@ -371,6 +372,8 @@
     {t('libx.spotify_how_1')} <code>http://127.0.0.1:8066/</code> {t('libx.spotify_how_2')}
   </p>
 </section>
+
+<GenreSources />
 
 <section class="card" data-advanced>
   <h3>{t('libx.youtube', { state: hasYoutubeKey ? t('common.on') : t('common.off') })}</h3>

@@ -694,9 +694,17 @@ pub async fn refresh(state: &AppState) {
                 (*id, scored)
             })
             .collect();
-        // Each song's own styles: the genres the AI hears clearly in it.
+        // Each song's own styles: the genres the AI hears clearly in it,
+        // only for songs with no genre of their own (a genre from the file,
+        // a source or a hand edit always wins).
+        let has_genre: HashSet<i64> = facts
+            .iter()
+            .filter(|f| !f.own_genres.trim().is_empty())
+            .map(|f| f.id)
+            .collect();
         let styles: HashMap<i64, Vec<String>> = heard_genres
             .iter()
+            .filter(|(id, _)| !has_genre.contains(id))
             .map(|(id, scored)| {
                 let best = scored.first().map_or(0.0, |s| s.0);
                 let found: Vec<String> = scored

@@ -61,7 +61,7 @@ impl Store {
                                 photo_credit_url = CASE WHEN ? IS NULL THEN photo_credit_url
                                                         ELSE ? END,
                                 bio = coalesce(?, bio), bio_url = coalesce(?, bio_url),
-                                mbid = coalesce(?, mbid), genres = coalesce(?, genres),
+                                mbid = coalesce(?, mbid),
                                 commons_category = coalesce(?, commons_category),
                                 info_checked_at = CASE WHEN ? THEN ? ELSE info_checked_at END
              WHERE id = ?",
@@ -75,7 +75,8 @@ impl Store {
         .bind(&info.bio)
         .bind(&info.bio_url)
         .bind(&info.mbid)
-        .bind(&info.genres)
+        // An artist's genres are worked out from its songs' chosen genres
+        // (`genre_sources::choose`), not MusicBrainz's artist tags.
         .bind(&info.commons_category)
         .bind(info.checked)
         .bind(now_ms())
@@ -264,20 +265,25 @@ impl Store {
     ) -> Result<()> {
         sqlx::query(
             "UPDATE albums SET online_art_hash = coalesce(?, online_art_hash),
-                               mbid = coalesce(?, mbid), genres = coalesce(?, genres),
+                               mbid = coalesce(?, mbid),
                                first_year = coalesce(?, first_year),
                                info_checked_at = CASE WHEN ? THEN ? ELSE info_checked_at END
              WHERE id = ?",
         )
         .bind(cover)
         .bind(mbid)
-        .bind(genres)
         .bind(first_year)
         .bind(checked)
         .bind(now_ms())
         .bind(id)
         .execute(&self.pool)
         .await?;
+        // MusicBrainz's genres are one source's answer; the album's own
+        // genres are chosen from all of them (`genre_answers`).
+        if checked {
+            self.save_genre_answer(id, "musicbrainz", mbid, genres.unwrap_or(""))
+                .await?;
+        }
         Ok(())
     }
 
