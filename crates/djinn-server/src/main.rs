@@ -7,7 +7,9 @@
 /// mimalloc rather than the system's allocator: glibc's keeps a pool per busy
 /// thread and seldom hands freed memory back, so after the startup jobs
 /// (tag reading, analysis, AI listening, all decoding on many threads) DJINN
-/// held several gigabytes it no longer used.
+/// held several gigabytes it no longer used. Not in the MinGW build, whose
+/// headers are too old to build it (see Cargo.toml).
+#[cfg(not(all(windows, target_env = "gnu")))]
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
@@ -45,6 +47,7 @@ mod error;
 mod events;
 mod folders;
 mod genre_groups;
+mod genre_sources;
 mod go;
 mod go_announce;
 mod go_app;

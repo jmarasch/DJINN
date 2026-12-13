@@ -156,8 +156,8 @@ items form a menu down the left side.
 - **Overview:** the health dashboard (what's playing, library and background
   work, warnings, and all-time listening), Stats (with the Request Log as its
   second tab) and the User Guide.
-- **Music and Playback:** Library, Library Editor, Party and Queue, Smart Play,
-  Audio.
+- **Music and Playback:** Library, Genres, Party and Queue, Smart Play, Audio.
+  The Library Editor opens from **Library**.
 - **House and Devices:** Rooms, Nodes, DJINN GO, Visualizers.
 - **Access:** Users and Roles, Protected Areas.
 - **System:** AI, System.
@@ -171,7 +171,7 @@ Some sections have tabs along the top (Stats, Library, Audio, Smart Play and AI)
 Admin shows.
 Basic keeps to the everyday settings: music folders, party rules, sound,
 speakers, DJINN GO, accounts and the system's updates and backups. Advanced
-shows everything, including Genres, the Library Editor, Rooms, Nodes,
+shows everything, including Genres, the Library Editor's button, Rooms, Nodes,
 Visualizers, Protected Areas, AI and the logs. Hidden settings keep working;
 only what's shown changes. Each admin has their own choice, and everyone
 starts on Basic until they choose Advanced.

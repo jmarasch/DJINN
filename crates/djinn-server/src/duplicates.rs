@@ -11,7 +11,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use djinn_library::duplicates::{self, Group, Reason, MAX_SHIFT, MIN_OVERLAP};
-use djinn_store::DuplicateCandidate;
+use djinn_store::{DuplicateCandidate, ProblemItem};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AdminUser;
@@ -37,34 +37,71 @@ pub struct Duplicates {
 }
 
 impl Duplicates {
-    /// The groups worth showing the admin. A song on a greatest hits album
-    /// and on its original is fine, so unless `across` is on, a group keeps
-    /// only the songs that share an album with another in it (and songs with
-    /// no album), and drops out with fewer than two. Albums that are
-    /// themselves copies are the Problems page's business.
+    /// The groups worth showing the admin. Unless `across` is on, copies
+    /// sit in one folder at one place: the same disc and track number (no
+    /// disc counts as the first), or both without a number. So a song on
+    /// its single, its album and a greatest hits isn't listed, and neither
+    /// is anything in another folder. Albums that are themselves copies
+    /// are the Problems page's business.
     pub fn shown(&self, across: bool) -> Vec<Group> {
         if across {
             return self.groups.clone();
         }
-        self.groups
-            .iter()
-            .filter_map(|group| {
-                let album = |id: &i64| self.songs.get(id).and_then(|s| s.album_id);
-                let kept: Vec<i64> = group
-                    .songs
-                    .iter()
-                    .copied()
-                    .filter(|id| match album(id) {
-                        None => true,
-                        Some(a) => group.songs.iter().filter(|o| album(o) == Some(a)).count() > 1,
-                    })
-                    .collect();
-                (kept.len() > 1).then(|| Group {
-                    songs: kept,
-                    reasons: group.reasons.clone(),
-                })
+        let place = |id: &i64| {
+            self.songs.get(id).map(|s| {
+                let folder = s.path.rfind(['/', '\\']).map_or("", |at| &s.path[..at]);
+                let disc = s.track_no.map(|_| s.disc_no.unwrap_or(1));
+                (folder, disc, s.track_no)
             })
-            .collect()
+        };
+        let mut shown = Vec::new();
+        for group in &self.groups {
+            // Each place's songs, in the group's order (the keeper first).
+            let mut places: Vec<(Option<_>, Vec<i64>)> = Vec::new();
+            for id in &group.songs {
+                let at = place(id);
+                match places.iter_mut().find(|(p, _)| *p == at) {
+                    Some((_, ids)) => ids.push(*id),
+                    None => places.push((at, vec![*id])),
+                }
+            }
+            shown.extend(
+                places
+                    .into_iter()
+                    .filter(|(at, ids)| at.is_some() && ids.len() > 1)
+                    .map(|(_, songs)| Group {
+                        songs,
+                        reasons: group.reasons.clone(),
+                    }),
+            );
+        }
+        shown
+    }
+
+    /// Library Problems' Duplicates rows: the copies the card lists with
+    /// `across` off, each but the one to keep (its file is the detail),
+    /// so quarantining the kind takes only the extra copies.
+    pub fn problem_rows(&self) -> Vec<ProblemItem> {
+        let mut rows = Vec::new();
+        for group in self.shown(false) {
+            let Some(keep) = group.songs.first().and_then(|id| self.songs.get(id)) else {
+                continue;
+            };
+            for song in group.songs[1..].iter().filter_map(|id| self.songs.get(id)) {
+                rows.push(ProblemItem {
+                    path: Some(song.path.clone()),
+                    detail: keep.path.clone(),
+                    track_id: Some(song.id),
+                    album_id: song.album_id,
+                    title: Some(song.title.clone()),
+                    artist: song.artist.clone(),
+                    album: song.album.clone(),
+                    noticed_at: None,
+                });
+            }
+        }
+        rows.sort_by(|a, b| a.path.cmp(&b.path));
+        rows
     }
 
     /// The other copies of a song, if it has any.
@@ -303,37 +340,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn copies_in_different_albums_are_fine_unless_asked_for() {
-        let song = |id: i64, album: Option<i64>| DuplicateCandidate {
-            id,
-            album_id: album,
-            ..Default::default()
-        };
+    fn only_copies_in_one_folder_at_one_place_are_shown() {
+        let song =
+            |id: i64, path: &str, disc: Option<i64>, track: Option<i64>| DuplicateCandidate {
+                id,
+                path: path.into(),
+                disc_no: disc,
+                track_no: track,
+                ..Default::default()
+            };
         let groups = vec![
-            // The original and a greatest hits: different albums.
+            // A single, its album and a greatest hits: three folders.
             Group {
-                songs: vec![1, 2],
+                songs: vec![1, 2, 3],
                 reasons: vec![Reason::Name],
             },
-            // Twice in one album, and once more on a compilation.
+            // Copied twice into one folder at track 8 (disc 1 or none), and
+            // once more on track 3 of the same folder.
             Group {
-                songs: vec![3, 4, 5],
+                songs: vec![4, 5, 6, 7],
                 reasons: vec![Reason::Name],
             },
-            // Two loose songs.
+            // Two loose songs with no numbers in one folder.
             Group {
-                songs: vec![6, 7],
+                songs: vec![8, 9],
                 reasons: vec![Reason::Sound],
             },
         ];
         let songs = [
-            song(1, Some(10)),
-            song(2, Some(11)),
-            song(3, Some(12)),
-            song(4, Some(12)),
-            song(5, Some(13)),
-            song(6, None),
-            song(7, None),
+            song(1, "/m/A/Single/01 Song.m4a", None, Some(1)),
+            song(2, "/m/A/Album/08 Song.m4a", None, Some(8)),
+            song(3, "/m/A/Hits/08 Song.m4a", None, Some(8)),
+            song(4, "/m/A/Album/08 Song.flac", Some(1), Some(8)),
+            song(5, "/m/A/Album/08 Song (1).m4a", None, Some(8)),
+            song(6, "/m/A/Album/03 Song.m4a", None, Some(3)),
+            song(7, "/m/A/Album/CD2/08 Song.m4a", Some(2), Some(8)),
+            song(8, "C:\\Loose\\song.mp3", None, None),
+            song(9, "C:\\Loose\\song (copy).mp3", None, None),
         ]
         .into_iter()
         .map(|s| (s.id, s))
@@ -347,9 +390,23 @@ mod tests {
         let shown = found.shown(false);
         assert_eq!(
             shown.iter().map(|g| g.songs.clone()).collect::<Vec<_>>(),
-            vec![vec![3, 4], vec![6, 7]]
+            vec![vec![4, 5], vec![8, 9]]
         );
         assert_eq!(found.shown(true).len(), 3);
+
+        // Problems lists each copy but the one to keep, naming that one.
+        let rows: Vec<_> = found
+            .problem_rows()
+            .into_iter()
+            .map(|r| (r.track_id, r.detail))
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                (Some(5), "/m/A/Album/08 Song.flac".to_owned()),
+                (Some(9), "C:\\Loose\\song.mp3".to_owned()),
+            ]
+        );
     }
     use crate::test_util::{call, get_body, session};
     use axum::http::Method;

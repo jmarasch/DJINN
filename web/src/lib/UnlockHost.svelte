@@ -17,5 +17,5 @@
 </script>
 
 {#if unlockAsk.current}
-  <UnlockSheet onopened={() => finish(true)} onclose={() => finish(false)} />
+  <UnlockSheet confirm={unlockAsk.current.confirm} onopened={() => finish(true)} onclose={() => finish(false)} />
 {/if}

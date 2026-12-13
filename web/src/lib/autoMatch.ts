@@ -1,10 +1,11 @@
 // Laying songs on a release's tracks: what the release gives each song (the
 // Album Layout window's Use this layout), and the import's automatic look-up,
-// which takes a Deezer release only when it matches the album completely.
+// which asks the sources in the admin's order and takes a release only when
+// it matches the album completely.
 import { api } from './api'
 import { albumBase } from './importLayout'
 import { unlocked } from './protected.svelte'
-import type { EditorField, EditorSong, Release, ReleaseHit } from './types'
+import type { EditorField, EditorSong, Release, ReleaseHit, ReleaseSource } from './types'
 
 export type LayoutChange = { song: EditorSong; field: EditorField; value: string }
 
@@ -67,38 +68,55 @@ export interface AutoMatch {
   changes: LayoutChange[]
 }
 
-/** Looks the songs up on Deezer by their album and artist, and returns a
- * release only when it is the same album: the same number of tracks, every
- * song laid on one of them, and the album and artist names agreeing with
- * the tags. Anything less is left to the Album Layout window. */
+/** Looks the songs up by their album and artist on each source in the
+ * admin's order (switched on and ready; Deezer when the order can't be
+ * read), and returns a release only when it is the
+ * same album: the same number of tracks, every song laid on one of them, and
+ * the album and artist names agreeing with the tags. Anything less is left
+ * to the Album Layout window. */
 export async function autoMatch(songs: EditorSong[]): Promise<AutoMatch | null> {
   if (!songs.length) return null
   const album = albumBase(mostCommon(songs, (s) => s.album))
   const artist = mostCommon(songs, (s) => s.album_artist || s.artist)
   if (!album || !artist) return null
-  const hits = await unlocked(() => api.editorReleaseSearch('deezer', artist, album))
-  const same = hits
-    .filter((hit) => hit.tracks === songs.length && fold(hit.title) === fold(album))
-    .filter((hit) => fold(hit.artist).includes(fold(artist)) || fold(artist).includes(fold(hit.artist)))
-    .slice(0, 3)
-  for (const hit of same) {
-    const found = await unlocked(() => api.editorRelease(hit.source, hit.id, songs.map((s) => s.id), !!songs[0]?.staged))
-    const { release, matched } = found
-    const placed = new Set(matched.map((m) => m.id))
-    if (release.tracks.length !== songs.length || placed.size !== songs.length) continue
-    const onTrack = new Map(matched.map((m) => [m.track, m.id]))
-    const byId = new Map(songs.map((s) => [s.id, s]))
-    const take: Take = {
-      titles: true,
-      numbers: true,
-      album: true,
-      album_artist: true,
-      artist: release.tracks.some((track) => !!track.artist),
-      year: true,
-      genre: true,
+  let sources: ReleaseSource[] = ['deezer']
+  try {
+    const order = await unlocked(() => api.editorLookupOrder())
+    sources = order.filter((o) => o.on && o.ready).map((o) => o.source)
+  } catch {
+    // Deezer needs no account.
+  }
+  for (const source of sources) {
+    let hits: ReleaseHit[]
+    try {
+      hits = await unlocked(() => api.editorReleaseSearch(source, artist, album))
+    } catch {
+      continue
     }
-    const changes = releaseChanges(release, (i) => byId.get(onTrack.get(i) ?? -1), take)
-    return { hit, release, changes }
+    // Discogs's search doesn't give track counts (0); its track lists do.
+    const same = hits
+      .filter((hit) => (hit.tracks === songs.length || hit.tracks === 0) && fold(hit.title) === fold(album))
+      .filter((hit) => fold(hit.artist).includes(fold(artist)) || fold(artist).includes(fold(hit.artist)))
+      .slice(0, 3)
+    for (const hit of same) {
+      const found = await unlocked(() => api.editorRelease(hit.source, hit.id, songs.map((s) => s.id), !!songs[0]?.staged))
+      const { release, matched } = found
+      const placed = new Set(matched.map((m) => m.id))
+      if (release.tracks.length !== songs.length || placed.size !== songs.length) continue
+      const onTrack = new Map(matched.map((m) => [m.track, m.id]))
+      const byId = new Map(songs.map((s) => [s.id, s]))
+      const take: Take = {
+        titles: true,
+        numbers: true,
+        album: true,
+        album_artist: true,
+        artist: release.tracks.some((track) => !!track.artist),
+        year: true,
+        genre: true,
+      }
+      const changes = releaseChanges(release, (i) => byId.get(onTrack.get(i) ?? -1), take)
+      return { hit, release, changes }
+    }
   }
   return null
 }

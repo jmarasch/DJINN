@@ -1,8 +1,9 @@
 //! Releases of an album to compare with the songs DJINN has, for the library
 //! editor's album layout (like Picard): every release MusicBrainz has of an
-//! album, and searches by artist and album on MusicBrainz, Deezer, Apple's
-//! iTunes catalog (those two need no key) and Spotify (with the admin's
-//! developer app's client ID and secret). A release comes with its track
+//! album, and searches by artist and album on Discogs (with the admin's
+//! personal token), MusicBrainz, Deezer, Apple's iTunes catalog (those two
+//! need no key) and Spotify (with the admin's developer app's client ID and
+//! secret). A release comes with its track
 //! list and where its cover is. Only what the admin typed or picked is sent,
 //! and only when they ask.
 
@@ -17,6 +18,7 @@ use crate::LibraryError;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
+    Discogs,
     MusicBrainz,
     Deezer,
     Itunes,
@@ -28,6 +30,8 @@ pub enum Source {
 pub struct Accounts {
     /// The contact MusicBrainz asks for in each request.
     pub musicbrainz: Option<String>,
+    /// The admin's Discogs personal access token.
+    pub discogs: Option<String>,
     /// A Spotify developer app's client ID and secret.
     pub spotify: Option<(String, String)>,
 }
@@ -114,7 +118,7 @@ fn join_unique(
 const MB_INTERVAL: Duration = Duration::from_millis(1100);
 static MB_NEXT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
-fn client(agent: &str) -> Result<reqwest::Client, LibraryError> {
+pub(crate) fn client(agent: &str) -> Result<reqwest::Client, LibraryError> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .user_agent(agent)
@@ -128,7 +132,7 @@ fn failed(what: &str, e: impl std::fmt::Display) -> LibraryError {
     LibraryError::Task(format!("{what} didn't answer: {e}"))
 }
 
-async fn get<T: serde::de::DeserializeOwned>(
+pub(crate) async fn get<T: serde::de::DeserializeOwned>(
     client: &reqwest::Client,
     url: &str,
     query: &[(&str, &str)],
@@ -194,7 +198,7 @@ async fn mb<T: serde::de::DeserializeOwned>(
     .await
 }
 
-const AGENT: &str = concat!("DJINN/", env!("CARGO_PKG_VERSION"));
+pub(crate) const AGENT: &str = concat!("DJINN/", env!("CARGO_PKG_VERSION"));
 
 // --- MusicBrainz ---
 
@@ -951,6 +955,386 @@ async fn sp_release(keys: &(String, String), id: &str) -> Result<Option<Release>
     }))
 }
 
+// --- Discogs (database API, the admin's personal token) ---
+
+#[derive(Deserialize)]
+struct DgSearch {
+    #[serde(default)]
+    results: Vec<DgHit>,
+}
+
+#[derive(Deserialize)]
+struct DgHit {
+    #[serde(default)]
+    id: i64,
+    /// "Artist - Title".
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    year: Option<serde_json::Value>,
+    #[serde(default)]
+    country: Option<String>,
+    #[serde(default)]
+    format: Vec<String>,
+    #[serde(default)]
+    catno: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DgRelease {
+    #[serde(default)]
+    title: String,
+    /// The album all its pressings belong to, whose year is the first one's.
+    #[serde(default)]
+    master_id: Option<i64>,
+    #[serde(default)]
+    artists: Vec<DgArtist>,
+    #[serde(default)]
+    year: Option<i64>,
+    #[serde(default)]
+    country: Option<String>,
+    #[serde(default)]
+    genres: Vec<String>,
+    #[serde(default)]
+    styles: Vec<String>,
+    #[serde(default)]
+    labels: Vec<DgLabel>,
+    #[serde(default)]
+    identifiers: Vec<DgIdentifier>,
+    #[serde(default)]
+    tracklist: Vec<DgTrack>,
+    #[serde(default)]
+    images: Vec<DgImage>,
+}
+
+#[derive(Deserialize)]
+struct DgMaster {
+    #[serde(default)]
+    year: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct DgArtist {
+    #[serde(default)]
+    name: String,
+    /// The name as credited on this release.
+    #[serde(default)]
+    anv: String,
+    /// What joins it to the next artist ("&", ",", "Feat.").
+    #[serde(default)]
+    join: String,
+}
+
+#[derive(Deserialize)]
+struct DgLabel {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    catno: String,
+}
+
+#[derive(Deserialize)]
+struct DgIdentifier {
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default)]
+    value: String,
+}
+
+#[derive(Deserialize)]
+struct DgTrack {
+    #[serde(default)]
+    position: String,
+    /// "track", "heading" (a title over a group of tracks) or "index" (one
+    /// track made of parts).
+    #[serde(rename = "type_", default)]
+    kind: String,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    duration: String,
+    #[serde(default)]
+    artists: Vec<DgArtist>,
+    #[serde(default)]
+    sub_tracks: Vec<DgTrack>,
+}
+
+#[derive(Deserialize)]
+struct DgImage {
+    #[serde(rename = "type", default)]
+    kind: String,
+    #[serde(default)]
+    uri: String,
+}
+
+/// Discogs's credits as one name: "(2)" for namesakes dropped, the name as
+/// credited on the release when it has one.
+fn dg_artists(list: &[DgArtist]) -> String {
+    let mut out = String::new();
+    for a in list {
+        let credited = if a.anv.trim().is_empty() {
+            &a.name
+        } else {
+            &a.anv
+        };
+        out.push_str(crate::genre_sources::discogs_artist(credited));
+        match a.join.trim() {
+            "" => {}
+            "," => out.push_str(", "),
+            join => {
+                out.push(' ');
+                out.push_str(join);
+                out.push(' ');
+            }
+        }
+    }
+    out.trim().trim_end_matches(',').trim().to_owned()
+}
+
+/// "7:06" or "1:02:03" in milliseconds.
+fn dg_length(text: &str) -> Option<i64> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let mut total: i64 = 0;
+    for part in text.split(':') {
+        total = total.checked_mul(60)? + part.trim().parse::<i64>().ok()?;
+    }
+    (total > 0).then_some(total * 1000)
+}
+
+/// The disc a position like "2-05", "CD2-5" or "2.05" names; a plain "5"
+/// or a vinyl side's "A1" is on the first.
+fn dg_disc(position: &str) -> i64 {
+    position
+        .split_once(['-', '.'])
+        .and_then(|(disc, _)| {
+            disc.chars()
+                .filter(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+                .ok()
+        })
+        .filter(|d| *d > 0)
+        .unwrap_or(1)
+}
+
+/// Asks Discogs with the token, paced with the genre lookups' requests.
+async fn dg_get<T: serde::de::DeserializeOwned>(
+    token: &str,
+    url: &str,
+    query: &[(&str, &str)],
+) -> Result<T, LibraryError> {
+    crate::genre_sources::pace(
+        &crate::genre_sources::DISCOGS_NEXT,
+        Duration::from_millis(1100),
+    )
+    .await;
+    let response = client(AGENT)?
+        .get(url)
+        .query(query)
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("Discogs token={token}"),
+        )
+        .send()
+        .await
+        .map_err(|e| failed("Discogs", e))?;
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(LibraryError::Task(
+            "Discogs didn't accept the token (Admin > Library > Online Info)".into(),
+        ));
+    }
+    let response = response
+        .error_for_status()
+        .map_err(|e| failed("Discogs", e))?;
+    response.json().await.map_err(|e| failed("Discogs", e))
+}
+
+fn discogs_token(accounts: &Accounts) -> Result<&str, LibraryError> {
+    accounts.discogs.as_deref().ok_or_else(|| {
+        LibraryError::Task("add the Discogs token under Admin > Library > Online Info first".into())
+    })
+}
+
+async fn dg_search(
+    token: &str,
+    artist: &str,
+    album: &str,
+) -> Result<Vec<ReleaseHit>, LibraryError> {
+    let mut query = vec![("type", "release"), ("per_page", "25")];
+    if !artist.is_empty() {
+        query.push(("artist", artist));
+    }
+    if !album.is_empty() {
+        query.push(("release_title", album));
+    }
+    let found: DgSearch = dg_get(token, "https://api.discogs.com/database/search", &query).await?;
+    Ok(found.results.into_iter().map(dg_hit).collect())
+}
+
+fn dg_hit(hit: DgHit) -> ReleaseHit {
+    let (artist, title) = match hit.title.split_once(" - ") {
+        Some((a, t)) => (
+            crate::genre_sources::discogs_artist(a).to_owned(),
+            t.to_owned(),
+        ),
+        None => (String::new(), hit.title.clone()),
+    };
+    let year = hit
+        .year
+        .as_ref()
+        .map(|y| y.to_string().trim_matches('"').to_owned())
+        .filter(|y| !y.is_empty() && y != "null" && y != "0");
+    ReleaseHit {
+        source: Source::Discogs,
+        id: hit.id.to_string(),
+        title,
+        artist,
+        date: year,
+        country: hit.country.filter(|c| !c.is_empty()),
+        format: join_unique(hit.format, ", ", 3),
+        // The search doesn't say; the track list does.
+        tracks: 0,
+        note: hit
+            .catno
+            .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("none")),
+    }
+}
+
+async fn dg_release_raw(token: &str, id: &str) -> Result<DgRelease, LibraryError> {
+    if !id.chars().all(|c| c.is_ascii_digit()) {
+        return Err(LibraryError::Task("not a Discogs release".into()));
+    }
+    dg_get(
+        token,
+        &format!("https://api.discogs.com/releases/{id}"),
+        &[],
+    )
+    .await
+}
+
+fn dg_release(id: &str, r: DgRelease) -> Release {
+    let artist = dg_artists(&r.artists);
+    let genre = join_unique(
+        crate::genre_sources::discogs_genres(r.genres, r.styles),
+        ", ",
+        4,
+    );
+    let mut extra = BTreeMap::new();
+    if let Some(label) = r.labels.first() {
+        put_extra(
+            &mut extra,
+            "Label",
+            Some(crate::genre_sources::discogs_artist(&label.name).to_owned()),
+        );
+        put_extra(
+            &mut extra,
+            "CatalogNumber",
+            Some(label.catno.clone()).filter(|c| !c.eq_ignore_ascii_case("none")),
+        );
+    }
+    put_extra(
+        &mut extra,
+        "Barcode",
+        r.identifiers
+            .iter()
+            .find(|i| i.kind.eq_ignore_ascii_case("barcode"))
+            .map(|i| i.value.chars().filter(|c| !c.is_whitespace()).collect()),
+    );
+    put_extra(&mut extra, "ReleaseCountry", r.country);
+    let has_cover = r.images.iter().any(|i| !i.uri.is_empty());
+    let mut tracks = Vec::new();
+    let mut numbers: BTreeMap<i64, i64> = BTreeMap::new();
+    for t in r.tracklist {
+        if t.kind == "heading" || t.title.trim().is_empty() {
+            continue;
+        }
+        let position = if t.position.trim().is_empty() {
+            t.sub_tracks
+                .first()
+                .map(|s| s.position.clone())
+                .unwrap_or_default()
+        } else {
+            t.position.clone()
+        };
+        let disc = dg_disc(&position);
+        let number = numbers.entry(disc).or_insert(0);
+        *number += 1;
+        let length_ms = dg_length(&t.duration).or_else(|| {
+            let parts: Vec<i64> = t
+                .sub_tracks
+                .iter()
+                .filter_map(|s| dg_length(&s.duration))
+                .collect();
+            (!parts.is_empty()).then(|| parts.iter().sum())
+        });
+        let own = dg_artists(&t.artists);
+        tracks.push(ReleaseTrack {
+            disc,
+            number: *number,
+            title: t.title.trim().to_owned(),
+            artist: (!own.is_empty() && own != artist).then_some(own),
+            genre: None,
+            length_ms,
+            extra: BTreeMap::new(),
+        });
+    }
+    Release {
+        source: Source::Discogs,
+        id: id.to_owned(),
+        title: r.title,
+        artist,
+        year: r.year.filter(|y| *y > 0),
+        genre,
+        has_cover,
+        extra,
+        tracks,
+    }
+}
+
+/// Masters' years already asked for: every pressing of an album shares one.
+static DG_MASTER_YEARS: std::sync::Mutex<BTreeMap<i64, Option<i64>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// The year of a master's first release, asked once per master.
+async fn dg_master_year(token: &str, master: i64) -> Option<i64> {
+    if let Some(known) = DG_MASTER_YEARS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&master)
+    {
+        return *known;
+    }
+    let year = dg_get::<DgMaster>(
+        token,
+        &format!("https://api.discogs.com/masters/{master}"),
+        &[],
+    )
+    .await
+    .ok()?
+    .year
+    .filter(|y| *y > 0);
+    let mut kept = DG_MASTER_YEARS.lock().unwrap_or_else(|e| e.into_inner());
+    if kept.len() > 2_000 {
+        kept.clear();
+    }
+    kept.insert(master, year);
+    year
+}
+
+/// A release's cover: its primary picture, else the first.
+fn dg_cover(r: &DgRelease) -> Option<String> {
+    r.images
+        .iter()
+        .find(|i| i.kind == "primary")
+        .or_else(|| r.images.first())
+        .map(|i| i.uri.clone())
+        .filter(|u| !u.is_empty())
+}
+
 // --- All sources ---
 
 /// Releases matching an artist and album on `source`, best first.
@@ -966,6 +1350,7 @@ pub async fn search(
         return Ok(Vec::new());
     }
     match source {
+        Source::Discogs => dg_search(discogs_token(accounts)?, artist, album).await,
         Source::MusicBrainz => {
             let contact = contact.ok_or_else(|| {
                 LibraryError::Task("set the MusicBrainz contact under Rules first".into())
@@ -1138,6 +1523,21 @@ pub async fn release(
             })?;
             mb_release(contact, id).await
         }
+        Source::Discogs => {
+            let token = discogs_token(accounts)?;
+            let raw = dg_release_raw(token, id).await?;
+            // A reissue's own year isn't the album's: take the first
+            // pressing's, from the master, when Discogs has one.
+            let first_year = match raw.master_id.filter(|m| *m > 0) {
+                Some(master) => dg_master_year(token, master).await,
+                None => None,
+            };
+            let mut found = dg_release(id, raw);
+            if first_year.is_some() {
+                found.year = first_year;
+            }
+            Ok(Some(found))
+        }
         Source::Deezer => dz_release(id).await,
         Source::Itunes => it_release(id).await,
         Source::Spotify => sp_release(spotify_keys(accounts)?, id).await,
@@ -1156,6 +1556,7 @@ pub async fn cover(
         return Err(LibraryError::Task("that isn't a release".into()));
     }
     let url = match source {
+        Source::Discogs => dg_cover(&dg_release_raw(discogs_token(accounts)?, id).await?),
         Source::MusicBrainz => Some(format!(
             "https://coverartarchive.org/release/{id}/front-500"
         )),
@@ -1180,6 +1581,7 @@ pub async fn cover(
             u.scheme() == "https"
                 && u.host_str().is_some_and(|h| {
                     h == "coverartarchive.org"
+                        || h == "i.discogs.com"
                         || h.ends_with(".dzcdn.net")
                         || h.ends_with(".mzstatic.com")
                 })
@@ -1373,6 +1775,70 @@ mod tests {
     }
 
     #[test]
+    fn discogs_answers_read_as_releases() {
+        let raw: DgRelease = serde_json::from_str(
+            r#"{"title":"Dreamland","year":1996,"country":"Europe",
+            "artists":[{"name":"Robert Miles (2)","anv":"","join":""}],
+            "genres":["Electronic"],"styles":["Dream Trance","Progressive House"],
+            "labels":[{"name":"DBX Records","catno":"DBX 012"}],
+            "identifiers":[{"type":"Barcode","value":"8 032645 41514"}],
+            "images":[{"type":"secondary","uri":"https://i.discogs.com/b.jpg"},
+                      {"type":"primary","uri":"https://i.discogs.com/a.jpg"}],
+            "tracklist":[
+              {"position":"","type_":"heading","title":"Part One","duration":""},
+              {"position":"1-1","type_":"track","title":"Children (Dream Version)","duration":"7:06"},
+              {"position":"1-2","type_":"track","title":"Fable","duration":"6:25",
+               "artists":[{"name":"Robert Miles","anv":"","join":"Feat."},{"name":"Fiorella Quinn","anv":"","join":""}]},
+              {"position":"","type_":"index","title":"Suite","duration":"",
+               "sub_tracks":[{"position":"2-1a","title":"a","duration":"1:00"},{"position":"2-1b","title":"b","duration":"0:30"}]},
+              {"position":"2-2","type_":"track","title":"One and One","duration":"1:02:03"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            dg_cover(&raw).as_deref(),
+            Some("https://i.discogs.com/a.jpg")
+        );
+        let r = dg_release("123", raw);
+        assert_eq!(r.artist, "Robert Miles");
+        assert_eq!(r.year, Some(1996));
+        assert_eq!(r.genre.as_deref(), Some("Dream Trance, Progressive House"));
+        assert_eq!(
+            r.extra.get("Label").map(String::as_str),
+            Some("DBX Records")
+        );
+        assert_eq!(
+            r.extra.get("CatalogNumber").map(String::as_str),
+            Some("DBX 012")
+        );
+        assert_eq!(
+            r.extra.get("Barcode").map(String::as_str),
+            Some("803264541514")
+        );
+        let laid: Vec<_> = r
+            .tracks
+            .iter()
+            .map(|t| (t.disc, t.number, t.title.as_str(), t.length_ms))
+            .collect();
+        assert_eq!(
+            laid,
+            [
+                (1, 1, "Children (Dream Version)", Some(426_000)),
+                (1, 2, "Fable", Some(385_000)),
+                (2, 1, "Suite", Some(90_000)),
+                (2, 2, "One and One", Some(3_723_000)),
+            ]
+        );
+        assert_eq!(
+            r.tracks[1].artist.as_deref(),
+            Some("Robert Miles Feat. Fiorella Quinn")
+        );
+        assert_eq!(dg_disc("A1"), 1);
+        assert_eq!(dg_disc("CD2-5"), 2);
+        assert_eq!(dg_disc("3.07"), 3);
+    }
+
+    #[test]
     fn only_plain_ids_are_asked_for() {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1388,5 +1854,10 @@ mod tests {
             .block_on(release(Source::Spotify, &none, "abc"))
             .unwrap_err();
         assert!(err.to_string().contains("Spotify account"), "{err}");
+        // So does Discogs without a token.
+        let err = rt
+            .block_on(release(Source::Discogs, &none, "123"))
+            .unwrap_err();
+        assert!(err.to_string().contains("Discogs token"), "{err}");
     }
 }

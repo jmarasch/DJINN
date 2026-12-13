@@ -56,7 +56,7 @@ macro_rules! track_columns {
           FROM (SELECT a.id, a.name, ta.featured FROM track_artists ta \
                 JOIN artists a ON a.id = ta.artist_id \
                 WHERE ta.track_id = t.id ORDER BY ta.position) c) AS credits, \
-         t.track_no, t.disc_no, t.year, t.genre, t.duration_ms, \
+         t.track_no, t.disc_no, t.year, coalesce(t.chosen_genre, t.genre) AS genre, t.duration_ms, \
          coalesce(t.art_hash, (SELECT fa.art_hash FROM albums fa WHERE fa.id = t.album_id)) AS art_hash, \
          coalesce((SELECT CASE WHEN tl.synced IS NOT NULL THEN 2 WHEN tl.plain IS NOT NULL THEN 1 ELSE 0 END \
                    FROM lyrics tl WHERE tl.track_id = t.id), 0) AS lyrics, \
@@ -800,7 +800,7 @@ impl Store {
         // Genres corrected on songs they lead go in place of the ones looked
         // up online, which still stand for the songs not corrected.
         let led: Vec<(Option<String>, bool)> = sqlx::query_as(concat!(
-            "SELECT t.genre, EXISTS (SELECT 1 FROM tag_edits e
+            "SELECT coalesce(t.chosen_genre, t.genre), EXISTS (SELECT 1 FROM tag_edits e
                                      WHERE e.track_id = t.id AND e.genre IS NOT NULL)
              FROM tracks t JOIN track_artists ta ON ta.track_id = t.id
              WHERE ta.artist_id = ? AND NOT ta.featured AND ",

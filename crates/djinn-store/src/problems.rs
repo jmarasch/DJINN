@@ -38,8 +38,12 @@ pub enum ProblemKind {
     /// The same album filed twice (a copy in another folder, or under
     /// another name).
     DuplicateAlbums,
-    /// The same file twice in one album.
+    /// The same file twice in one folder.
     IdenticalFiles,
+    /// Copies of a song in one folder at one track number, found by name,
+    /// identification or sound (`djinn_library::duplicates`). The store
+    /// can't work these out: the server fills in their count and rows.
+    Duplicates,
     /// A track or disc number of 0 or less, or a length of 0.
     BogusValues,
     /// Under 10 seconds or over 3 hours long.
@@ -76,7 +80,7 @@ pub enum ProblemKind {
 }
 
 impl ProblemKind {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 31] = [
         Self::MissingFolder,
         Self::Unreadable,
         Self::BadName,
@@ -92,6 +96,7 @@ impl ProblemKind {
         Self::AlbumNoGenre,
         Self::DuplicateAlbums,
         Self::IdenticalFiles,
+        Self::Duplicates,
         Self::BogusValues,
         Self::OddLength,
         Self::LowBitrate,
@@ -135,6 +140,7 @@ impl ProblemKind {
             Self::AlbumNoGenre => "album_no_genre",
             Self::DuplicateAlbums => "duplicate_albums",
             Self::IdenticalFiles => "identical_files",
+            Self::Duplicates => "duplicates",
             Self::BogusValues => "bogus_values",
             Self::OddLength => "odd_length",
             Self::LowBitrate => "low_bitrate",
@@ -172,6 +178,7 @@ impl ProblemKind {
                 | Self::ReportedLyrics
                 | Self::DuplicateAlbums
                 | Self::IdenticalFiles
+                | Self::Duplicates
         )
     }
 
@@ -299,13 +306,21 @@ macro_rules! album_no_genre {
 }
 /// Songs listed only once the same file (size, length and title) sits twice
 /// in one album.
+/// Songs in one folder at one place (disc, none counting as 1, and track
+/// number) with the same size, length and title. The folder is the path
+/// with its file name trimmed off (`rtrim` by every character the path
+/// holds besides its slashes).
 macro_rules! identical_from {
     () => {
         "FROM tracks t JOIN (
-             SELECT album_id, size, duration_ms, lower(title) AS lt FROM tracks
-             WHERE removed_at IS NULL GROUP BY album_id, size, duration_ms, lt HAVING count(*) > 1
-         ) d ON d.album_id IS t.album_id AND d.size = t.size AND d.duration_ms IS t.duration_ms
-             AND d.lt = lower(t.title)
+             SELECT rtrim(path, replace(replace(path, '/', ''), '\\', '')) AS folder,
+                    coalesce(disc_no, 1) AS disc, track_no, size, duration_ms, lower(title) AS lt
+             FROM tracks
+             WHERE removed_at IS NULL
+             GROUP BY folder, disc, track_no, size, duration_ms, lt HAVING count(*) > 1
+         ) d ON d.size = t.size AND d.duration_ms IS t.duration_ms AND d.lt = lower(t.title)
+             AND d.track_no IS t.track_no AND d.disc = coalesce(t.disc_no, 1)
+             AND d.folder = rtrim(t.path, replace(replace(t.path, '/', ''), '\\', ''))
          WHERE t.removed_at IS NULL"
     };
 }
@@ -749,6 +764,7 @@ impl Store {
                 return Ok(i64::try_from(self.album_twins().await?.len()).unwrap_or(i64::MAX))
             }
             K::IdenticalFiles => sqlx::query_scalar(concat!("SELECT COUNT(*) ", identical_from!())),
+            K::Duplicates => return Ok(0),
             K::BogusValues => sqlx::query_scalar(concat!("SELECT COUNT(*) ", bogus_from!())),
             K::OddLength => sqlx::query_scalar(concat!("SELECT COUNT(*) ", odd_length_from!())),
             K::LowBitrate => sqlx::query_scalar(concat!("SELECT COUNT(*) ", low_bitrate_from!())),
@@ -948,11 +964,12 @@ impl Store {
                 " GROUP BY t.id ORDER BY noticed_at DESC LIMIT ? OFFSET ?"
             )),
             K::DuplicateAlbums => return self.duplicate_album_rows(offset, limit).await,
+            K::Duplicates => return Ok(Vec::new()),
             K::ArtistVariants => return self.artist_variant_rows(offset, limit).await,
             K::IdenticalFiles => sqlx::query_as(concat!(
-                song_columns!("'The same file twice in this album'", "NULL"),
+                song_columns!("'The same file twice in this folder'", "NULL"),
                 identical_from!(),
-                " ORDER BY t.album_id, lower(t.title), t.path LIMIT ? OFFSET ?"
+                " ORDER BY t.path LIMIT ? OFFSET ?"
             )),
             K::BogusValues => sqlx::query_as(concat!(
                 song_columns!(bogus_detail!(), "NULL"),
@@ -1237,6 +1254,15 @@ mod tests {
                 n,
             ));
         }
+        // The same songs in another order: another album, not a copy.
+        for n in 1..=12 {
+            songs.push(track(
+                &format!("/m/e/{n}.flac"),
+                "Abbey Road Sessions",
+                &format!("Song {}", 13 - n),
+                n,
+            ));
+        }
         // A deluxe edition with extra songs, and a greatest hits with a few of them.
         for n in 1..=20 {
             songs.push(track(
@@ -1387,11 +1413,17 @@ mod tests {
                 ..good(&format!("/m/split/{n}.flac"), &format!("Split {n}"))
             });
         }
-        // The same file twice in one album.
-        for dir in ["x", "y"] {
+        // The same file twice in one folder; not the copy in another folder
+        // or the one at another track number.
+        for (path, track) in [
+            ("/m/x/Echo.flac", Some(4)),
+            ("/m/x/Echo (1).flac", Some(4)),
+            ("/m/x/Echo again.flac", Some(9)),
+            ("/m/y/Echo.flac", Some(4)),
+        ] {
             songs.push(ScannedTrack {
-                album: Some("Twice".into()),
-                ..good(&format!("/m/{dir}/Echo.flac"), "Echo")
+                track_no: track,
+                ..good(path, "Echo")
             });
         }
         store.save_scanned(&songs).await.unwrap();
@@ -1415,7 +1447,8 @@ mod tests {
         assert_eq!(n(K::TitleJunk), 3);
         assert!(n(K::NameMismatch) >= 1);
         assert_eq!(n(K::ArtistVariants), 2);
-        assert_eq!(n(K::TrackGaps), 1);
+        // The gap, and the copied file's track 4 twice.
+        assert_eq!(n(K::TrackGaps), 2);
         assert_eq!(n(K::CoverDiffers), 1);
         assert_eq!(n(K::SplitAcrossArtists), 2);
         assert_eq!(n(K::IdenticalFiles), 2);

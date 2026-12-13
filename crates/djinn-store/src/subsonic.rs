@@ -72,7 +72,8 @@ macro_rules! ss_album {
         "SELECT al.id, al.title AS name, ar.name AS artist, al.artist_id, al.year, al.art_hash, \
          count(t.id) AS song_count, coalesce(sum(t.duration_ms), 0) AS duration_ms, \
          min(t.added_at) AS created, \
-         (SELECT t2.genre FROM tracks t2 WHERE t2.album_id = al.id AND t2.genre IS NOT NULL \
+         (SELECT coalesce(t2.chosen_genre, t2.genre) FROM tracks t2 WHERE t2.album_id = al.id \
+          AND coalesce(t2.chosen_genre, t2.genre, '') <> '' \
           AND t2.removed_at IS NULL LIMIT 1) AS genre \
          FROM albums al JOIN artists ar ON ar.id = al.artist_id \
          JOIN tracks t ON t.album_id = al.id AND t.removed_at IS NULL "
@@ -120,7 +121,7 @@ impl Store {
             .bind(*from),
             AlbumList::ByGenre(genre) => sqlx::query_as(concat!(
                 ss_album!(),
-                "WHERE t.genre = ? COLLATE NOCASE GROUP BY al.id ORDER BY al.title COLLATE NOCASE
+                "WHERE coalesce(t.chosen_genre, t.genre) = ? COLLATE NOCASE GROUP BY al.id ORDER BY al.title COLLATE NOCASE
                  LIMIT ? OFFSET ?"
             ))
             .bind(genre.clone()),
@@ -200,12 +201,14 @@ impl Store {
         Ok(files)
     }
 
-    /// Genres as tagged, with how many songs and albums have each.
+    /// Songs' genres (chosen, else as tagged), with how many songs and albums have each.
     pub async fn ss_genres(&self) -> Result<Vec<Genre>> {
         let genres = sqlx::query_as(
-            "SELECT t.genre AS name, count(*) AS songs, count(DISTINCT t.album_id) AS albums
-             FROM tracks t WHERE t.removed_at IS NULL AND t.genre IS NOT NULL AND t.genre != ''
-             GROUP BY t.genre COLLATE NOCASE ORDER BY t.genre COLLATE NOCASE",
+            "SELECT coalesce(t.chosen_genre, t.genre) AS name, count(*) AS songs,
+                    count(DISTINCT t.album_id) AS albums
+             FROM tracks t WHERE t.removed_at IS NULL
+               AND coalesce(t.chosen_genre, t.genre, '') != ''
+             GROUP BY 1 COLLATE NOCASE ORDER BY 1 COLLATE NOCASE",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -220,7 +223,7 @@ impl Store {
     ) -> Result<Vec<i64>> {
         let ids = sqlx::query_scalar(
             "SELECT t.id FROM tracks t
-             WHERE t.removed_at IS NULL AND t.genre = ? COLLATE NOCASE
+             WHERE t.removed_at IS NULL AND coalesce(t.chosen_genre, t.genre) = ? COLLATE NOCASE
              ORDER BY t.artist COLLATE NOCASE, t.album COLLATE NOCASE, coalesce(t.disc_no, 1), t.track_no
              LIMIT ? OFFSET ?",
         )
@@ -243,7 +246,7 @@ impl Store {
         let ids = sqlx::query_scalar(
             "SELECT t.id FROM tracks t
              WHERE t.removed_at IS NULL
-               AND (? IS NULL OR t.genre = ? COLLATE NOCASE)
+               AND (? IS NULL OR coalesce(t.chosen_genre, t.genre) = ? COLLATE NOCASE)
                AND (? IS NULL OR t.year >= ?)
                AND (? IS NULL OR t.year <= ?)
              ORDER BY random() LIMIT ?",

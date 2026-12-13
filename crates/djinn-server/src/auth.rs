@@ -1134,10 +1134,10 @@ async fn create_user(
             "guest accounts are not available yet",
         ));
     }
-    // Another admin could loosen the protected areas, so making one takes
-    // them unlocked.
+    // Another admin could loosen the protected areas, so making one asks for
+    // the password again, even with them unlocked.
     if body.role == Role::Admin {
-        crate::protected::require_open(&state, &session).await?;
+        crate::protected::require_confirmed(&state, &session).await?;
     }
     if state.store.role(body.role_id).await?.is_none() {
         return Err(ApiError::bad_request("that role doesn't exist"));
@@ -1229,7 +1229,13 @@ async fn update_user(
                     || body.role.is_some_and(|r| r != user.role)
                     || body.status.is_some_and(|s| s != user.status)));
     if to_admin || admins_account {
-        crate::protected::require_open(&state, &session).await?;
+        // Making an admin or changing another admin's account asks for the
+        // password again; your own admin password only needs the unlock.
+        if to_admin || others {
+            crate::protected::require_confirmed(&state, &session).await?;
+        } else {
+            crate::protected::require_open(&state, &session).await?;
+        }
         crate::protected::audit(
             &state,
             &admin,

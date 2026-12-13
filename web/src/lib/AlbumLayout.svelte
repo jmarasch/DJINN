@@ -14,7 +14,7 @@
   import { albumBase } from './importLayout'
   import { unlocked } from './protected.svelte'
   import { toast } from './state.svelte'
-  import type { EditorField, EditorSong, Release, ReleaseHit, ReleaseSource } from './types'
+  import type { EditorField, EditorSong, LookupSource, Release, ReleaseHit, ReleaseSource } from './types'
 
   let {
     songs,
@@ -29,12 +29,23 @@
     onclose: () => void
   } = $props()
 
-  const SOURCES: { key: ReleaseSource; label: string }[] = [
+  const ALL_SOURCES: { key: ReleaseSource; label: string }[] = [
+    { key: 'discogs', label: 'Discogs' },
     { key: 'musicbrainz', label: 'MusicBrainz' },
     { key: 'deezer', label: 'Deezer' },
     { key: 'itunes', label: 'Apple Music (iTunes)' },
     { key: 'spotify', get label() { return t('al.spotify_src') } },
   ]
+
+  /** The sources in the admin's order (Admin > Library > Online Info >
+   * Album Info Sources); Discogs is offered once its token is saved. */
+  let order = $state<LookupSource[]>([])
+  const SOURCES = $derived(
+    (order.length ? order.map((o) => o.source) : ALL_SOURCES.map((s) => s.key))
+      .filter((key) => key !== 'discogs' || order.some((o) => o.source === 'discogs' && o.ready))
+      .map((key) => ALL_SOURCES.find((s) => s.key === key))
+      .filter((s): s is { key: ReleaseSource; label: string } => !!s),
+  )
 
   // svelte-ignore state_referenced_locally
   const first = songs[0]
@@ -125,37 +136,79 @@
     return cut < 0 ? '' : rel.slice(0, cut)
   }
 
-  onMount(async () => {
-    const albumId = first?.album_id
-    // Not one DJINN has looked up (an import, or new to it): search for it
-    // by its tags straight away, on Deezer, which needs no account and
-    // answers quickly. Other sources are one choice away.
-    if (albumId == null) {
-      if (artist.trim() || album.trim()) {
-        source = 'deezer'
-        await runSearch()
-      }
-      return
+  /** Lays the songs on the release found closest to them in track count.
+   * Discogs's search doesn't give track counts, so its first few pressings
+   * are opened to see. */
+  async function chooseClosest(): Promise<boolean> {
+    const counted = hits.filter((h) => h.tracks > 0)
+    if (counted.length) {
+      const near = [...counted].sort(
+        (a, b) => Math.abs(a.tracks - songs.length) - Math.abs(b.tracks - songs.length),
+      )[0]
+      await choose(near)
+      return !!release && chosenHit === near
     }
+    let best: { hit: ReleaseHit; off: number } | null = null
+    for (const hit of hits.slice(0, 3)) {
+      await choose(hit)
+      if (!release || chosenHit !== hit) continue
+      const off = Math.abs(release.tracks.length - songs.length)
+      if (!best || off < best.off) best = { hit, off }
+      if (off === 0) return true
+    }
+    if (!best) return false
+    if (chosenHit !== best.hit) await choose(best.hit)
+    return true
+  }
+
+  /** Every MusicBrainz release of the album, when a library check looked
+   * it up; lays the songs on the closest. */
+  async function fromAlbumReleases(albumId: number): Promise<boolean> {
     searching = true
     try {
       const found = await unlocked(() => api.editorAlbumReleases(albumId))
-      if (found.known) {
-        hits = found.releases
-        hitsAbout = t('al.releases')
-        // Like Picard: start from the release closest in track count.
-        const best = [...hits].sort(
-          (a, b) => Math.abs(a.tracks - songs.length) - Math.abs(b.tracks - songs.length),
-        )[0]
-        if (best) await choose(best)
-      } else {
+      if (!found.known || !found.releases.length) {
         hitsAbout = t('al.unknown_mb')
+        return false
       }
+      source = 'musicbrainz'
+      hits = found.releases
+      hitsAbout = t('al.releases')
     } catch (e) {
       hitsAbout = e instanceof Error ? e.message : t('ed.mb_failed')
+      return false
     } finally {
       searching = false
     }
+    // Like Picard: start from the release closest in track count.
+    return chooseClosest()
+  }
+
+  onMount(async () => {
+    const albumId = first?.album_id
+    try {
+      order = await unlocked(() => api.editorLookupOrder())
+    } catch {
+      order = []
+    }
+    // Ask the sources in the admin's order, switched-on ones that have what
+    // they need, until one finds the album: MusicBrainz by the album a
+    // library check looked up (else by the tags), the rest by the tags.
+    const asking: ReleaseSource[] = order.length
+      ? order.filter((o) => o.on && o.ready).map((o) => o.source)
+      : ['musicbrainz', 'deezer']
+    const tagged = !!(artist.trim() || album.trim())
+    for (const next of asking) {
+      if (next === 'musicbrainz' && albumId != null) {
+        if (await fromAlbumReleases(albumId)) return
+        if (!tagged) continue
+      }
+      if (!tagged) continue
+      source = next
+      await runSearch()
+      if (hits.length && (await chooseClosest())) return
+    }
+    if (asking[0]) source = asking[0]
   })
 
   async function search(e: SubmitEvent) {
@@ -176,11 +229,19 @@
     }
   }
 
+  /** Track lists already fetched in this window, so going back to one
+   * (or settling on the closest after trying a few) asks nobody again. */
+  const fetched = new Map<string, Awaited<ReturnType<typeof api.editorRelease>>>()
+
   async function choose(hit: ReleaseHit) {
     chosenHit = hit
     loadingRelease = true
     try {
-      const found = await unlocked(() => api.editorRelease(hit.source, hit.id, songs.map((s) => s.id), !!songs[0]?.staged))
+      const cacheKey = `${hit.source}:${hit.id}`
+      const found =
+        fetched.get(cacheKey) ??
+        (await unlocked(() => api.editorRelease(hit.source, hit.id, songs.map((s) => s.id), !!songs[0]?.staged)))
+      fetched.set(cacheKey, found)
       release = found.release
       const next: (number | null)[] = found.release.tracks.map(() => null)
       for (const m of found.matched) next[m.track] = m.id
@@ -259,7 +320,7 @@
               <b>{hit.title}</b>
               <span class="small">{hit.artist}</span>
               <span class="small muted">
-                {[hit.date, hit.country, hit.format, t('al.n_tracks', { n: hit.tracks }), hit.note].filter(Boolean).join(' · ')}
+                {[hit.date, hit.country, hit.format, hit.tracks ? t('al.n_tracks', { n: hit.tracks }) : '', hit.note].filter(Boolean).join(' · ')}
               </span>
             </button>
           </li>

@@ -59,6 +59,18 @@ A library check can also run every night: see
 
 ![Admin > Library > Library Settings](images/admin-library-settings.webp)
 
+### Fill from file tags
+
+**Fill From File Tags** has a switch for each field DJINN fills in from your
+files' tags (genre so far). On, DJINN fills in what it's missing from the
+tags. Clearing a field in DJINN (like
+[Clear and Rebuild Genres](library-editor.md#clear-and-rebuild-genres)) turns
+its switch off, so new songs still come in while you work on that field in
+DJINN, and nothing from the files goes into it. Turn it back on to fill the
+gaps from the tags; what DJINN already has stays. When you're happy, write
+DJINN's values into the files (for genres,
+[Write Genres to Files](library-editor.md#write-genres-to-files)).
+
 ## Online info and extras
 
 A library check reads your music folders and the songs' tags, and that's all
@@ -107,31 +119,75 @@ they're shown, so the first visit takes a few seconds.
   pictures load straight from Unsplash, so **Allow remote image display**
   must be on).
 - **Picture Download Limits:** pictures per artist, MB per artist, the art
-  cache's maximum size, the largest image edge, and the smallest picture worth
-  taking. Pictures are resized before they're kept.
+  cache's size in MB (0 means no limit for both), the largest image edge, and
+  the smallest picture worth taking. Pictures are resized before they're kept.
 - **On an artist's page**, admins can **Manage Pictures**: put them in
   slideshow order, remove one, **Find Automatic Pictures Again**, search
   Unsplash, or **Add a Picture** of your own (a file you have the rights to,
   with its photo credit).
 
-### MusicBrainz
+**Looking Up Artists** runs the artist lookups: photos and bios, and with
+MusicBrainz ticked in [Album Info Sources](#album-info-sources), album covers
+(only for albums with no picture of their own), release years and exact
+artist matches. **Look Up New Artists** does the ones not looked up yet and
+**Recheck All** redoes every artist. It also runs after a library check finds
+new music.
 
-Album covers from the Cover Art Archive, album and artist genres, and exact
-artist matches (which also finds better photos and bios). MusicBrainz needs no
-account, but asks apps to say who to contact if something goes wrong: fill in
-an email address or website under **Contact**, then switch it on. DJINN asks
-MusicBrainz at most once a second, as it requests.
+### Album info sources
 
-With either lookup on, **Look Up New Artists** does it now and **Recheck All**
-redoes every artist. Automatic lookups after a library check only cover
-artists and albums not looked up yet.
+**Album Info Sources** says where DJINN looks up album info: genres, track
+lists and covers. **Look albums up online** switches it on or off. The sources are Discogs, Deezer, Apple, MusicBrainz and
+Spotify, in that order unless you change it. The arrows move a source up or
+down, and its tick box switches it off. The Library Editor's Album Layout,
+cover search and imports use the same order.
+
+Each album is asked of the sources in order until one has it. For genres, the
+first one with a genre in DJINN's genre list wins; the album's songs take it,
+and an artist's genres come from its songs. Answers are kept, so moving a
+source up only asks it about the albums it hasn't answered yet.
+
+- Only genres in DJINN's own genre list (the
+  [family tree](#the-genre-family-tree)) are used. Anything else a source says
+  is left out, and **Words DJINN Didn't Use** lists those words.
+- An album no source has gets its files' genre, if it's on the list and
+  [Fill From File Tags](#fill-from-file-tags) is on for genres.
+- AI listening only fills in genres for songs that have none.
+- A genre you set by hand in **Edit Tags** or the Library Editor always wins,
+  and a rebuild keeps it.
+
+The sources are asked after each library check, for albums they haven't
+answered yet. **Look Up Genres Now** asks them straight away. Changing the
+sources or a key while a lookup runs starts it over with the new list. The
+card shows a line per source (how many albums it was asked about and found, and how many it already knew from an earlier run),
+then the total checked and found. A source that keeps failing stops for that
+run, and its line says why. A source that
+needs a key takes it on its own row:
+
+- **Discogs:** a free account's token. Sign in at Discogs, open
+  **Settings > Developers**, choose **Generate new token**, and paste it.
+- **MusicBrainz:** a contact (email address or website), which MusicBrainz
+  asks every app for. Ticking MusicBrainz also turns on album covers, release
+  years and exact artist matches, and DJINN asks it at most once a second.
+- **Spotify:** a developer app's Client ID and secret (see
+  [Library Editor](library-editor.md#album-layout)). Spotify now only answers
+  apps whose owner pays for Premium.
+ Discogs is asked about one album a second
+and Apple about one every three seconds, so a big library takes hours the
+first time.
+
+The Library Editor's [Album Layout](library-editor.md#album-layout), its
+cover search and imports also ask the sources in this order.
+
+To start genres over, use
+[Clear and Rebuild Genres](library-editor.md#clear-and-rebuild-genres) on the
+editor window's **Library Problems** tab.
 
 ### Identify songs by sound
 
 Finds the album, year and genres for songs whose tags are missing them, by
 how they sound (AcoustID, then MusicBrainz). It only runs when you start it.
 
-1. Fill in the MusicBrainz contact, and an **AcoustID key**: free for
+1. Fill in the MusicBrainz contact (in Album Info Sources), and an **AcoustID key**: free for
    non-commercial use, register an application at
    [acoustid.org/new-application](https://acoustid.org/new-application) and
    paste its key.
@@ -143,13 +199,10 @@ A match must agree with the title and artist already in the file. What you
 keep is stored in DJINN's database; your files aren't changed. Only a
 fingerprint of each song (not the audio) goes to AcoustID.
 
-### Spotify and YouTube
+### YouTube
 
-- **Spotify Account for Album Lookups** lets the Library Editor's album
-  layout look albums up on Spotify too. See
-  [Library Editor](library-editor.md#album-layout).
-- **YouTube Playlist Links** lets people import YouTube playlists. See
-  [Playlists and radio](playlists-and-radio.md#turning-on-youtube-links).
+**YouTube Playlist Links** lets people import YouTube playlists. See
+[Playlists and radio](playlists-and-radio.md#turning-on-youtube-links).
 
 ### Lyrics
 

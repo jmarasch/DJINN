@@ -191,7 +191,7 @@ async fn songs_of(state: &AppState, kind: ProblemKind) -> ApiResult<Vec<i64>> {
     let mut albums = Vec::new();
     let mut offset = 0;
     loop {
-        let items = state.store.problems(kind, offset, ITEMS_AT_ONCE).await?;
+        let items = crate::problems_api::items(state, kind, offset, ITEMS_AT_ONCE).await?;
         for item in &items {
             match (item.track_id, item.album_id) {
                 (Some(song), _) => songs.push(song),

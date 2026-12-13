@@ -1,6 +1,6 @@
 //! The library editor's album layout: releases to compare an album's songs
-//! with (every MusicBrainz release of the album, or a search on MusicBrainz,
-//! Deezer or Apple), a release's track list with the songs matched to it,
+//! with (every MusicBrainz release of the album, or a search on Discogs,
+//! MusicBrainz, Deezer or Apple), a release's track list with the songs matched to it,
 //! and its cover. Nothing is changed here: the layout's choices go back to
 //! the grid as changes to approve. Behind the protected areas' lock.
 //! Spotify needs the admin's developer app (Admin > Library): its client
@@ -25,6 +25,7 @@ pub fn router() -> Router<AppState> {
         .route("/editor/release-search", get(search))
         .route("/editor/release", get(release))
         .route("/editor/release-cover", get(cover))
+        .route("/editor/lookup-order", get(lookup_order))
         .route("/spotify", get(spotify_status).put(set_spotify))
 }
 
@@ -32,8 +33,8 @@ pub fn router() -> Router<AppState> {
 const SPOTIFY_ID: &str = "spotify_client_id";
 const SPOTIFY_SECRET: &str = "spotify_client_secret";
 
-/// The accounts the lookups may use: MusicBrainz's contact, Spotify's app.
-async fn accounts(state: &AppState) -> ApiResult<Accounts> {
+/// The Spotify app's client ID and secret, when both are set.
+pub(crate) async fn spotify_keys(state: &AppState) -> anyhow::Result<Option<(String, String)>> {
     let id = state
         .store
         .get_setting(SPOTIFY_ID)
@@ -44,10 +45,60 @@ async fn accounts(state: &AppState) -> ApiResult<Accounts> {
         .get_setting(SPOTIFY_SECRET)
         .await?
         .filter(|v| !v.is_empty());
+    Ok(id.zip(secret))
+}
+
+/// The accounts the lookups may use: MusicBrainz's contact, Spotify's app.
+async fn accounts(state: &AppState) -> ApiResult<Accounts> {
     Ok(Accounts {
         musicbrainz: crate::settings::musicbrainz(&state.store).await?,
-        spotify: id.zip(secret),
+        discogs: state
+            .store
+            .get_setting(djinn_library::genre_sources::DISCOGS_TOKEN)
+            .await?
+            .filter(|t| !t.is_empty()),
+        spotify: spotify_keys(state).await?,
     })
+}
+
+#[derive(Serialize)]
+struct OrderedSource {
+    source: Source,
+    /// Switched on in the admin's order (Admin > Library > Online Info).
+    on: bool,
+    /// Has what it needs: Discogs its token, MusicBrainz its contact,
+    /// Spotify its app.
+    ready: bool,
+}
+
+/// The album lookups' sources in the admin's genre source order, so Album
+/// Layout and an import's automatic look-up ask them in that order.
+async fn lookup_order(
+    _: crate::auth::AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<OrderedSource>>> {
+    use djinn_library::genre_sources::{self, Source as Genre};
+    let accounts = accounts(&state).await?;
+    let order = genre_sources::order(&state.store).await?;
+    Ok(Json(
+        order
+            .into_iter()
+            .map(|s| {
+                let (source, ready) = match s.source {
+                    Genre::Discogs => (Source::Discogs, accounts.discogs.is_some()),
+                    Genre::Deezer => (Source::Deezer, true),
+                    Genre::Apple => (Source::Itunes, true),
+                    Genre::Musicbrainz => (Source::MusicBrainz, accounts.musicbrainz.is_some()),
+                    Genre::Spotify => (Source::Spotify, accounts.spotify.is_some()),
+                };
+                OrderedSource {
+                    source,
+                    on: s.on,
+                    ready,
+                }
+            })
+            .collect(),
+    ))
 }
 
 #[derive(Serialize)]
@@ -350,5 +401,41 @@ mod tests {
         assert_eq!(status, StatusCode::NO_CONTENT);
         let (_, body) = get_body(&state, "/api/spotify", &admin).await;
         assert!(body.contains("\"client_id\":null"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn lookups_follow_the_genre_source_order_and_say_what_is_ready() {
+        let state = AppState::for_tests().await;
+        let admin = session(&state, "admin", Role::Admin).await;
+        let guest = session(&state, "guest", Role::Guest).await;
+        let (status, _) = get_body(&state, "/api/editor/lookup-order", &guest).await;
+        assert!(status.is_client_error(), "{status}");
+        let (_, body) = get_body(&state, "/api/editor/lookup-order", &admin).await;
+        assert!(
+            body.starts_with(r#"[{"source":"discogs","on":true,"ready":false},{"source":"deezer""#),
+            "{body}"
+        );
+        let token = "abcdefghij0123456789";
+        state
+            .store
+            .set_setting(djinn_library::genre_sources::DISCOGS_TOKEN, token)
+            .await
+            .unwrap();
+        state
+            .store
+            .set_setting(
+                djinn_library::genre_sources::ORDER,
+                r#"[{"source":"apple","on":true},{"source":"discogs","on":false}]"#,
+            )
+            .await
+            .unwrap();
+        let (_, body) = get_body(&state, "/api/editor/lookup-order", &admin).await;
+        assert!(
+            body.starts_with(
+                r#"[{"source":"itunes","on":true,"ready":true},{"source":"discogs","on":false,"ready":true}"#
+            ),
+            "{body}"
+        );
+        assert!(!body.contains(token), "{body}");
     }
 }

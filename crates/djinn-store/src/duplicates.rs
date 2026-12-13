@@ -17,6 +17,8 @@ pub struct DuplicateCandidate {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub album_id: Option<i64>,
+    pub disc_no: Option<i64>,
+    pub track_no: Option<i64>,
     pub year: Option<i64>,
     pub duration_ms: Option<i64>,
     pub size: i64,
@@ -53,7 +55,8 @@ impl Store {
         print_version: i64,
     ) -> Result<Vec<DuplicateCandidate>> {
         Ok(sqlx::query_as(
-            "SELECT t.id, t.path, t.title, t.artist, t.album, t.album_id, t.year, t.duration_ms,
+            "SELECT t.id, t.path, t.title, t.artist, t.album, t.album_id, t.disc_no, t.track_no,
+                    t.year, t.duration_ms,
                     t.size, t.codec, t.sample_rate,
                     (t.art_hash IS NOT NULL OR a.art_hash IS NOT NULL
                         OR a.online_art_hash IS NOT NULL) AS has_art,

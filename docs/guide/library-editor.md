@@ -1,27 +1,46 @@
 # Library Editor
 
 The Library Editor is where you tidy your music: change tags, covers, file
-names and where files are kept, compare an album with MusicBrainz, Deezer,
-Apple or Spotify, bring in new albums, and find lyrics. It works like a
+names and where files are kept, compare an album with Discogs, MusicBrainz,
+Deezer, Apple or Spotify, bring in new albums, and find lyrics. It works like a
 spreadsheet, and nothing is changed until you approve it. Every change to a
 file can be undone.
 
 ## Opening it
 
-**Admin > Library Editor > Open the Library Editor** opens it in a window of
+**Admin > Library > Open the Library Editor** (on the **Folders and Checks**
+tab, under **Music Folders**) opens it in a window of
 its own, full width, so the rest of Admin stays out of the way. Because it can
 change your music, it's a [protected area](accounts-and-roles.md#protected-areas):
 it asks for your password (and, at the strictest level, a code from your
 authenticator app) every time it opens. It locks again when you close the
 window, press **Lock and Close**, or leave it ten minutes.
 
-![Admin > Library Editor](images/admin-editor-entry.webp)
+![The Library Editor card](images/admin-editor-entry.webp)
 
 [Library problems](library-problems.md) open the editor straight on the songs
 involved with **Fix in the Editor**.
 
 The window has four tabs: **Editor**, **Library Folders**, **Compare** and
 **[Library Problems](library-problems.md)**.
+
+## Clear and rebuild genres
+
+**Clear and Rebuild Genres...**, on the editor window's **Library Problems**
+tab, removes all genres from DJINN's database except the ones you entered by
+hand, and turns off [Fill From File Tags](your-library.md#fill-from-file-tags)
+for genres, so the files' genres don't come straight back. Then DJINN looks
+genres up again in the order set in
+[Album Info Sources](your-library.md#album-info-sources) (while **Look albums
+up online** is on). A large library can take a long time to rebuild. Type the word it shows to confirm.
+
+## Write genres to files
+
+**Write Genres to Files...**, under it, replaces the genre tags in every song
+file with DJINN's genres. Songs DJINN has no genre for get their genre tag
+removed. Folders not set to Read and Write are skipped. It runs in the
+background with a progress bar and **Stop**, and the whole run is one entry in
+the editor's history, so **Undo** puts the old genres back.
 
 ## Library folders: what may be changed
 
@@ -94,8 +113,8 @@ folders, like an artist spelled two ways.
 Above the grid:
 
 - **Find Album Info...:** opens [Album layout](#album-layout).
-- **Find a Cover...:** covers from MusicBrainz, Deezer, Apple Music and
-  Spotify, side by side.
+- **Find a Cover...:** covers from Discogs, MusicBrainz, Deezer, Apple Music
+  and Spotify, side by side.
 - **Identify by Sound:** each song's fingerprint goes to AcoustID, then
   MusicBrainz: title, artist, album, year and genre come in as changes to
   approve. Needs the AcoustID key and MusicBrainz contact (**Admin > Library >
@@ -132,8 +151,10 @@ The right side shows the album's cover. **Replace Cover** (from a file),
 **Make folder.jpg** (saves the cover as `folder.jpg` in the songs' folders).
 
 Click the cover to open it bigger in the **Album Cover** window: **Replace
-from a File...**, or **Search Online** for covers from MusicBrainz, Deezer,
-Apple and Spotify at once, and **Use This Cover**. Covers are put on straight
+from a File...**, or **Search Online** for covers from Discogs, MusicBrainz,
+Deezer, Apple and Spotify at once (in the order of
+[Album Info Sources](your-library.md#album-info-sources); sources switched off there
+start unticked), and **Use This Cover**. Covers are put on straight
 away (and can be undone from the history).
 
 ### Preview and approve
@@ -167,10 +188,17 @@ The new file is analyzed again.
 **Find Album Info...** opens **Album Layout**, which works like MusicBrainz
 Picard: it lays your songs on an album's real track list.
 
-1. **Where to look:** MusicBrainz (it lists every release of the album, like
-   the original, a deluxe edition or a reissue), Deezer, Apple Music, or
-   Spotify (needs its account under **Admin > Library > Online Info**). Search
-   by artist and album if what it found first is wrong.
+1. **Where to look:** Discogs (needs its token), MusicBrainz (it lists every
+   release of the album, like the original, a deluxe edition or a reissue),
+   Deezer, Apple Music, or Spotify (needs its account). The tokens and
+   accounts are under **Admin > Library > Online Info > Album Info Sources**. When the window
+   opens, it asks the sources in the order set in
+   [Album Info Sources](your-library.md#album-info-sources), skipping ones switched off
+   or not set up, and lays your songs on the first album found, the pressing
+   closest in track count. Discogs takes a second or two longer, since it
+   answers one request a second. Search by artist and album if what it found
+   first is wrong. A Discogs album's year is its first release's, even for a
+   reissue.
 2. **Pick a release** on the left. DJINN places each song on its track by
    title and length; songs it can't place go to **Unknown**. Each song shows
    its file name, length and folder.
@@ -191,8 +219,8 @@ the sources.
 choose **Create app**: any name and description, a Redirect URI (Spotify asks
 for one; DJINN doesn't use it), tick **Web API**, and save. Open the app's
 **Settings**, copy the **Client ID**, choose **View client secret** and copy
-that. Paste both under **Admin > Library > Online Info > Spotify Account for
-Album Lookups**; saving checks them with Spotify. DJINN only contacts Spotify
+that. Tick Spotify under **Admin > Library > Online Info > Album Info Sources** and
+paste both on its row; saving checks them with Spotify. DJINN only contacts Spotify
 when you search there.
 
 ## Bringing in new albums
@@ -217,7 +245,8 @@ library. They wait in DJINN's own folder until you approve or throw them away.
 3. Each file is checked to make sure it plays. A window shows how far it has
    got (**Hide** closes the window and the work carries on). The imports are
    listed on the left; choose one.
-4. **Opening an import** looks it up on Deezer once. When Deezer knows the
+4. **Opening an import** looks it up once, asking the sources in the
+   [Album Info Sources](your-library.md#album-info-sources) order. When one knows the
    album exactly (same number of songs, every song on a track, album and
    artist names agreeing), its tags are filled in as highlighted changes, and
    its cover too when the files have none. Otherwise use **Find Album

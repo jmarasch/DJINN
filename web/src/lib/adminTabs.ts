@@ -54,14 +54,6 @@ export const adminGroups = [
         },
       },
       {
-        id: 'editor',
-        advanced: true,
-        icon: 'list',
-        get label() {
-          return t('admin.menu.editor')
-        },
-      },
-      {
         id: 'rules',
         icon: 'queue-play',
         get label() {

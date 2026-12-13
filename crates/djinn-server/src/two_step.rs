@@ -20,7 +20,6 @@ use sha2::{Digest, Sha256};
 
 use crate::auth::{CurrentSession, Device};
 use crate::error::{ApiError, ApiResult};
-use crate::protected::Elevated;
 use crate::settings;
 use crate::state::AppState;
 
@@ -366,7 +365,7 @@ async fn turn_off(
 /// Takes the protected areas unlocked, since with only a stolen session this
 /// would strip an admin's second step.
 async fn admin_turn_off(
-    Elevated(admin): Elevated,
+    crate::protected::Confirmed(admin): crate::protected::Confirmed,
     device: Device,
     State(state): State<AppState>,
     Path(id): Path<i64>,

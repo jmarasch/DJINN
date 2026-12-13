@@ -22,5 +22,8 @@ tracing.workspace = true
 unicode-normalization = "0.1"
 walkdir = "2.5.0"
 
+[dev-dependencies]
+sqlx.workspace = true
+
 [lints]
 workspace = true

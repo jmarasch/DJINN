@@ -26,6 +26,7 @@ import type {
   EditorAfterMove,
   Release,
   ReleaseHit,
+  LookupSource,
   ReleaseSource,
   EditorSong,
   EditableFolder,
@@ -414,6 +415,9 @@ export const api = {
   /** Every MusicBrainz release of an album DJINN looked up. */
   editorAlbumReleases: (albumId: number) =>
     get<{ known: boolean; releases: ReleaseHit[] }>(`/editor/releases?album_id=${albumId}`),
+  /** The album lookups' sources in the admin's order (Admin > Library >
+   * Online Info > Album Info Sources), each switched on or off and ready or not. */
+  editorLookupOrder: () => get<LookupSource[]>('/editor/lookup-order'),
   editorReleaseSearch: (source: ReleaseSource, artist: string, album: string) =>
     get<ReleaseHit[]>(
       `/editor/release-search?source=${source}&artist=${encodeURIComponent(artist)}&album=${encodeURIComponent(album)}`,
@@ -491,6 +495,7 @@ export const api = {
   startLibraryCompare: () => post<void>('/library/compare'),
   protectedStatus: () => get<ProtectedStatus>('/protected'),
   protectedEnter: (password: string, code: string) => post<void>('/protected/enter', { password, code }),
+  protectedConfirm: (password: string, code: string) => post<void>('/protected/confirm', { password, code }),
   protectedLeave: () => post<void>('/protected/leave'),
   lockedAccounts: () => get<number[]>('/protected/locked'),
   unlockAccount: (id: number) => post<void>(`/users/${id}/unlock`),
@@ -664,6 +669,18 @@ export const api = {
   spotify: () => get<{ client_id: string | null; has_secret: boolean }>('/spotify'),
   setSpotify: (clientId: string, clientSecret: string) =>
     put<void>('/spotify', { client_id: clientId, client_secret: clientSecret }),
+  /** Where genres come from (Admin > Library) and Clear and rebuild genres. */
+  genreSources: () => get<import('./types').GenreSources>('/genre-sources'),
+  saveGenreSources: (body: { sources?: import('./types').GenreSourceSetting[]; discogs_token?: string; musicbrainz_contact?: string; on?: boolean }) =>
+    put<void>('/genre-sources', body),
+  genreLookupNow: () => post<void>('/genre-sources/lookup'),
+  rebuildGenres: () => post<void>('/genre-sources/rebuild'),
+  fillFromTags: () => get<{ genre: boolean }>('/library/fill-from-tags'),
+  setFillFromTags: (body: { genre: boolean }) => put<void>('/library/fill-from-tags', body),
+  /** Writing DJINN's genres into the song files. */
+  genreFiles: () => get<import('./types').GenreFiles>('/genre-sources/files'),
+  writeGenreFiles: () => post<void>('/genre-sources/files'),
+  stopGenreFiles: () => del<void>('/genre-sources/files'),
   checkPlaylist: (id: number) => post<void>(`/playlists/${id}/check`),
   playlistCheck: () => get<PlaylistCheck | null>('/playlists/check'),
   shareTargets: () => get<ShareTarget[]>('/playlists/share-targets'),

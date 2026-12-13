@@ -1,6 +1,7 @@
 <script lang="ts">
-  // The password (and, at the strictest level, a two-step code) that opens
-  // the protected areas. In a sheet over Admin (UnlockSheet) or on the
+  // The password (and, at the strictest level, a two-step code for admins
+  // who have two-step) that opens the protected areas, or confirms one
+  // dangerous action again. In a sheet over Admin (UnlockSheet) or on the
   // library editor window's own lock screen.
   import { t } from './i18n.svelte'
   import { onMount } from 'svelte'
@@ -11,15 +12,20 @@
     onopened,
     note,
     skipIfOpen = true,
+    confirm = false,
   }: {
     onopened: () => void
     /** What unlocking is for and when it locks again. */
     note: string
     /** Carries on at once if the areas are already open. */
     skipIfOpen?: boolean
+    /** Confirms one dangerous action: asks even when already open. */
+    confirm?: boolean
   } = $props()
 
   let status = $state<ProtectedStatus | null>(null)
+  // A code only from admins who have two-step turned on.
+  const needCode = $derived(status?.level === 'max' && status.two_step)
   let password = $state('')
   let code = $state('')
   let busy = $state(false)
@@ -30,7 +36,7 @@
       .protectedStatus()
       .then((s) => {
         status = s
-        if (skipIfOpen && s.open) onopened()
+        if (skipIfOpen && !confirm && s.open) onopened()
       })
       .catch((e) => (error = e instanceof Error ? e.message : t('uf.load_failed')))
   })
@@ -40,7 +46,7 @@
     busy = true
     error = ''
     try {
-      await api.protectedEnter(password, code)
+      await (confirm ? api.protectedConfirm(password, code) : api.protectedEnter(password, code))
       onopened()
     } catch (err) {
       error = err instanceof Error ? err.message : t('common.failed')
@@ -54,25 +60,24 @@
 <form onsubmit={submit}>
   <p class="small muted">
     {note}
-    {status?.level === 'max' ? t('uf.enter_code') : t('uf.enter')}
+    {#if confirm}
+      {needCode ? t('uf.confirm_enter_code') : t('uf.confirm_enter')}
+    {:else}
+      {needCode ? t('uf.enter_code') : t('uf.enter')}
+    {/if}
   </p>
-  {#if status && !status.can_open}
-    <p class="small bad">
-      {t('uf.needs_two_step')}
-    </p>
-  {/if}
   <label>
     {t('uf.password')}
     <input type="password" autocomplete="current-password" bind:value={password} />
   </label>
-  {#if status?.level === 'max'}
+  {#if needCode}
     <label>
       {t('uf.code')}
       <input inputmode="numeric" autocomplete="one-time-code" placeholder={t('uf.code_hint')} bind:value={code} />
     </label>
   {/if}
   {#if error}<p class="small bad">{error}</p>{/if}
-  <button class="primary" disabled={busy || !password || (status !== null && !status.can_open)}>{t('ed.unlock')}</button>
+  <button class="primary" disabled={busy || !password}>{confirm ? t('uf.confirm') : t('ed.unlock')}</button>
 </form>
 
 <style>

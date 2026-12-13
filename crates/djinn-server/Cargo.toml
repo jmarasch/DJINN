@@ -12,7 +12,6 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 argon2 = "0.6.0"
-mimalloc = { version = "0.1.52", default-features = false }
 axum.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap.workspace = true
@@ -61,6 +60,13 @@ tracing.workspace = true
 tracing-log = "0.2"
 tracing-subscriber.workspace = true
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+
+# mimalloc everywhere but the MinGW build (Windows nodes' test builds, made with
+# cross), whose headers are too old for it; that one keeps Windows' allocator.
+# The release builds Windows with MSVC and has mimalloc.
+[target.'cfg(not(all(windows, target_env = "gnu")))'.dependencies]
+mimalloc = { version = "0.1.52", default-features = false }
 
 [features]
 # The AI reader on a GPU (see djinn-ai); the CPU otherwise.

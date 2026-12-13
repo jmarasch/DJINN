@@ -536,23 +536,10 @@ async fn update_settings(
         ));
     }
     body.picture_settings.validate()?;
-    let contact = body.musicbrainz_contact.trim();
-    if contact.chars().count() > 200 || contact.chars().any(char::is_control) {
-        return Err(ApiError::bad_request(
-            "the MusicBrainz contact should be an email address or website",
-        ));
-    }
-    if body.musicbrainz && contact.is_empty() {
-        return Err(ApiError::bad_request(
-            "MusicBrainz needs a contact: an email address or website",
-        ));
-    }
+    // MusicBrainz's switch and contact are set from Album Info Sources
+    // (`genre_sources::save`), so they're kept as they are here.
     let store = &state.store;
     let had_musicbrainz = settings::musicbrainz(store).await?.is_some();
-    store
-        .set_setting(settings::MUSICBRAINZ_CONTACT, contact)
-        .await?;
-    settings::set_flag(store, settings::MUSICBRAINZ, body.musicbrainz).await?;
     let was_analyzing = crate::audio_api::analysis_on(&state).await;
     let had_pictures = settings::flag(store, crate::library_api::ARTIST_PICTURES, false).await?;
     let old_picture_settings = crate::library_api::PictureSettings::load(store).await?;
@@ -712,16 +699,14 @@ async fn update_settings(
             .await?;
         crate::library_api::start_scan(&state);
     }
-    // Turning a lookup on looks up every artist now: MusicBrainz adds
-    // covers and genres to artists already checked, and photos and bios
-    // need artists checked by MusicBrainz alone.
+    // Turning a lookup on looks up every artist now: photos and bios need
+    // artists checked by MusicBrainz alone.
     // Pictures need each artist's Commons category, which lookups before
     // this existed didn't keep.
     let added_photos = body.online_artist_info && !was_online;
-    let added_musicbrainz = body.musicbrainz && !had_musicbrainz;
     let added_pictures = body.artist_pictures && !had_pictures && body.online_artist_info;
-    if added_photos || added_musicbrainz || added_pictures || changed_primary_sources {
-        let force = added_musicbrainz || added_pictures || (added_photos && had_musicbrainz);
+    if added_photos || added_pictures || changed_primary_sources {
+        let force = added_pictures || (added_photos && had_musicbrainz);
         crate::library_api::start_artist_lookup(&state, force);
     }
     if body.sound_analysis && !was_analyzing {
@@ -974,21 +959,6 @@ mod tests {
         assert_eq!(settings["background"]["when"], "any");
 
         let base = r#""history_window":25,"per_user_limit":3,"max_queue":0,"guest_mode":false"#;
-        let no_contact = format!(r#"{{{base},"musicbrainz":true}}"#);
-        let (status, _) = call(
-            &state,
-            Method::PUT,
-            "/api/settings",
-            Some(&no_contact),
-            Some(&admin),
-        )
-        .await;
-        assert_eq!(
-            status,
-            StatusCode::BAD_REQUEST,
-            "MusicBrainz needs a contact"
-        );
-
         let on = format!(
             r#"{{{base},"musicbrainz":true,"musicbrainz_contact":"dj@example.com","sound_analysis":true,
                 "background":{{"when":"hours","from":22,"until":6}}}}"#
@@ -1003,6 +973,18 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert!(crate::audio_api::analysis_on(&state).await);
+        // MusicBrainz is set from Album Info Sources, not here.
+        assert_eq!(settings::musicbrainz(&state.store).await.unwrap(), None);
+        let mb = r#"{"musicbrainz_contact":"dj@example.com","sources":[{"source":"musicbrainz","on":true}]}"#;
+        let (status, _) = call(
+            &state,
+            Method::PUT,
+            "/api/genre-sources",
+            Some(mb),
+            Some(&admin),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
         assert_eq!(
             settings::musicbrainz(&state.store)
                 .await
@@ -1019,8 +1001,8 @@ mod tests {
             }
         );
 
-        // Switched off, the contact stays but MusicBrainz isn't used.
-        let off = format!(r#"{{{base},"musicbrainz_contact":"dj@example.com"}}"#);
+        // Saving other settings leaves MusicBrainz as it is.
+        let off = format!(r#"{{{base},"musicbrainz":false}}"#);
         let (status, _) = call(
             &state,
             Method::PUT,
@@ -1030,7 +1012,19 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(settings::musicbrainz(&state.store).await.unwrap(), None);
+        assert!(settings::musicbrainz(&state.store).await.unwrap().is_some());
         assert!(!crate::audio_api::analysis_on(&state).await);
+        // Unticked in the list, MusicBrainz isn't used; the contact stays.
+        let mb_off = r#"{"sources":[{"source":"musicbrainz","on":false}]}"#;
+        let (status, _) = call(
+            &state,
+            Method::PUT,
+            "/api/genre-sources",
+            Some(mb_off),
+            Some(&admin),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(settings::musicbrainz(&state.store).await.unwrap(), None);
     }
 }

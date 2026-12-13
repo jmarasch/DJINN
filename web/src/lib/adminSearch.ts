@@ -39,7 +39,7 @@ export const adminEntries: AdminEntry[] = [
     key: 'avoid_copies',
   },
   {
-    label: 'Also list copies in different albums', text: 'dup.across',
+    label: 'Also list copies in other folders or at another track', text: 'dup.across',
     tab: 'library',
     keywords: 'duplicates copies songs albums greatest hits',
     key: 'duplicates_across_albums',
@@ -118,7 +118,7 @@ export const adminEntries: AdminEntry[] = [
     key: 'ai_lyrics_min_match',
   },
   { label: 'Genres to leave out', text: 'aw.skip', tab: 'ai', keywords: 'ai lyrics genres exclude skip instrumental classical' },
-  { label: 'Library Editor', text: 'admin.menu.editor', tab: 'editor', keywords: 'compare database files tags differences corrections write grid' },
+  { label: 'Library Editor', text: 'admin.menu.editor', tab: 'library', keywords: 'compare database files tags differences corrections write grid' },
   { label: 'Protected Areas', text: 'admin.menu.protected', tab: 'protected', keywords: 'lock library changes strictness password two-step 2fa unlock max medium off' },
   { label: 'Audit trail', text: 'pa.audit', tab: 'protected', keywords: 'audit log records purge turn off who unlocked changed' },
   { label: 'Sign-In Log', text: 'admin.menu.signins', tab: 'signins', keywords: 'logins security attempts clear old' },
@@ -180,7 +180,7 @@ export const adminEntries: AdminEntry[] = [
   { label: 'More pictures, as a slideshow', text: 'libx.more_pictures', tab: 'library', keywords: 'artist pictures slideshow', key: 'artist_pictures' },
   { label: 'Picture download limits', text: 'libx.picture_limits', tab: 'library', keywords: 'image cache size pixels' },
   { label: 'Artist picture sources', text: 'libx.sources', tab: 'library', keywords: 'fanart audiodb unsplash commons api key' },
-  { label: 'MusicBrainz', tab: 'library', keywords: 'covers genres lookup contact' },
+  { label: 'MusicBrainz', text: 'gsrc.title', tab: 'library', keywords: 'covers genres lookup contact' },
   {
     label: 'Show genres in their containers', text: 'gg.on',
     tab: 'genres',
@@ -193,9 +193,10 @@ export const adminEntries: AdminEntry[] = [
   { label: 'YouTube playlist links', text: 'libx.youtube', tab: 'library', keywords: 'youtube import api key' },
   { label: 'Image cache', text: 'admin.image_cache', tab: 'library', keywords: 'art covers folder' },
   // Problems
-  { label: 'Problems', text: 'admin.home.problems', tab: 'editor', keywords: 'broken missing unsupported tags reported diagnostics' },
-  { label: 'Possible duplicates', text: 'dup.title', tab: 'editor', keywords: 'copies duplicate same song' },
-  { label: 'Check the library every night', text: 'sc.on', tab: 'editor', keywords: 'nightly scheduled check summary', key: 'scheduled_check' },
+  { label: 'Problems', text: 'admin.home.problems', tab: 'library', keywords: 'broken missing unsupported tags reported diagnostics' },
+  { label: 'Possible duplicates', text: 'dup.title', tab: 'library', keywords: 'copies duplicate same song' },
+  { label: 'Duplicates', text: 'prob.duplicates', tab: 'library', keywords: 'copies duplicate same song twice folder problems' },
+  { label: 'Check the library every night', text: 'sc.on', tab: 'library', keywords: 'nightly scheduled check summary', key: 'scheduled_check' },
   // AI
   { label: 'Listen to songs with AI', text: 'ai.listen_on', tab: 'ai', keywords: 'ai listening clap genres' },
   {
@@ -242,7 +243,11 @@ export const adminEntries: AdminEntry[] = [
     keywords: 'ai lyrics vocals strippers demucs separate parallel',
     key: 'ai_listener_strippers',
   },
-  { label: 'Spotify account for album lookups', text: 'libx.spotify', tab: 'library', keywords: 'spotify client id secret album lookup' },
+  { label: 'Spotify account for album lookups', text: 'gsrc.title', tab: 'library', keywords: 'spotify client id secret album lookup' },
+  { label: 'Fill from file tags', text: 'fill.title', tab: 'library', keywords: 'fill tags genre database clear files' },
+  { label: 'Album info sources', text: 'gsrc.title', tab: 'library', keywords: 'album info genre sources order priority discogs deezer apple musicbrainz spotify token' },
+  { label: 'Clear and rebuild genres', text: 'gr.title', tab: 'library', keywords: 'genre clear rebuild reset wipe tags' },
+  { label: 'Write genres to files', text: 'gwf.title', tab: 'library', keywords: 'genre write files tags retag' },
   { label: 'Help with AI lyrics', text: 'nai.help', tab: 'nodes', keywords: 'ai lyrics node whisper helper' },
   // System
   { label: 'Status', text: 'ss.title', tab: 'home', keywords: 'running uptime addresses' },

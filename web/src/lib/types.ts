@@ -883,6 +883,7 @@ export type ProblemKind =
   | 'album_no_genre'
   | 'duplicate_albums'
   | 'identical_files'
+  | 'duplicates'
   | 'bogus_values'
   | 'odd_length'
   | 'low_bitrate'
@@ -1013,7 +1014,7 @@ export interface DuplicateListing {
   total: number
   songs: number
   groups: DuplicateGroup[]
-  /** Copies in different albums are listed too. */
+  /** Copies in other folders or at another track are listed too. */
   across_albums: boolean
   sound_analysis: boolean
 }
@@ -1597,7 +1598,15 @@ export interface EditorBatch {
 }
 
 /** Where a release comes from. */
-export type ReleaseSource = 'musicbrainz' | 'deezer' | 'itunes' | 'spotify'
+export type ReleaseSource = 'discogs' | 'musicbrainz' | 'deezer' | 'itunes' | 'spotify'
+
+/** An album lookup source in the admin's order: switched on there, and
+ * whether it has what it needs (a token, a contact, an app). */
+export interface LookupSource {
+  source: ReleaseSource
+  on: boolean
+  ready: boolean
+}
 
 /** A release found, before its tracks are fetched. */
 export interface ReleaseHit {
@@ -1789,8 +1798,8 @@ export interface ProtectedStatus {
   /** This session has the protected areas open (always true when off). */
   open: boolean
   seconds_left: number | null
+  /** The admin has two-step turned on, so the strictest level asks for a code. */
   two_step: boolean
-  can_open: boolean
   audit_on: boolean
   audit_count: number
   /** The host's recovery command was used (until dismissed). */
@@ -2091,4 +2100,54 @@ export interface Discover {
   popular_songs: Track[]
   because: { artist: ArtistSummary; similar: ArtistSummary[] } | null
   explore: ArtistSummary[]
+}
+
+export type GenreSource = 'discogs' | 'deezer' | 'apple' | 'musicbrainz' | 'spotify'
+
+export interface GenreSourceSetting {
+  source: GenreSource
+  on: boolean
+}
+
+/** Where writing DJINN's genres into the song files has got to. */
+export interface GenreFiles {
+  running: boolean
+  done: number
+  total: number
+  written: number
+  same: number
+  view_only: number
+  failed: number
+  batch: number | null
+  finished_at: number | null
+}
+
+/** Admin > Library's genre sources and the lookups' progress. */
+/** One source's part in an album lookup run. */
+export interface SourceCount {
+  source: GenreSource
+  asked: number
+  found: number
+  known?: number
+  stopped: string | null
+}
+
+export interface GenreSources {
+  sources: (GenreSourceSetting & { missing: string | null })[]
+  has_discogs_token: boolean
+  musicbrainz_contact: string
+  on: boolean
+  running: boolean
+  progress: { running: boolean; source: GenreSource | null; done: number; total: number; found: number; by_source: SourceCount[] }
+  last: {
+    asked: number
+    found: number
+    checked?: number
+    albums_found?: number
+    unavailable: [GenreSource, string][]
+    by_source?: SourceCount[]
+  } | null
+  finished_at: number | null
+  counts: { songs: number; albums: number; artists: number; corrections: number; answers: number }
+  unknown: [string, number][]
 }

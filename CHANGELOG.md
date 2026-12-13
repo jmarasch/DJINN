@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026.12.12 (December 12, 2026)
+
+### Genres
+
+- **You choose where album info comes from.** Admin > Library > Online Info > Album Info Sources lists Discogs, Deezer, Apple, MusicBrainz and Spotify; move them up or down or switch them off. Each album is asked of them in that order until one has it, and for genres the first one with a genre in DJINN's genre list wins. Words outside the list are left out and listed. Discogs needs a free personal token.
+- **Clear and Rebuild Genres**, on the Library Editor's Library Problems tab, removes every genre from DJINN's database except the ones you entered by hand and looks them up again.
+- **Fill From File Tags** (Admin > Library > Library Settings) has a switch per field DJINN takes from the files' tags, genre so far. A clear turns its field off, so new songs still come in without the files' values while you work on it in DJINN; turning it back on fills the gaps.
+- **Write Genres to Files** replaces the genre tags in every song file with DJINN's genres (folders set to Read and Write only). Undo is in the editor's history.
+- A genre set by hand still wins. Once every source has been asked about an album and none found it, its songs take their file's genre when it's in DJINN's genre list. AI listening only fills in songs with no genre.
+- **A tidier genre list:** 821 genres down to 583. Micro-scenes, joke genres, regional offshoots and musical forms fold into the genre above them as other names, so songs tagged with them still land in the right place.
+
+### Library editor
+
+- **Discogs for album lookups:** Album Layout, the cover search and an import's automatic look-up ask Discogs too, and all three ask the sources in your Album Info Sources order. A Discogs album's year is its first release's, even for a reissue.
+- **The editor's Database side shows DJINN's genre**, not the file's, so cleared genres show as empty there.
+- **Open the Library Editor** moved to Admin > Library > Folders and Checks, and the Library Editor page left the Admin menu.
+- **Fewer false duplicates:** a song and its instrumental, live, remix or other version are never copies, and Possible Duplicates lists only copies in one folder at one track number unless you ask for more.
+- **Library Problems has a Duplicates line**, so Quarantine can take only the extra copies.
+
+### Admin
+
+- **Online Info's cards stack in columns** with no gaps, Artist Picture Sources shows each key only while its source is on, and Picture Download Limits is more compact.
+- **Online Info is laid out in sections** (Sound and Background Work, Artists, Albums and Genres, Identifying Songs, Lyrics, Other Services) that reflow to the window.
+- **Album Info Sources holds each source's key on its own row** (Discogs token, MusicBrainz contact, Spotify app) and has its own on/off switch. MusicBrainz's tick box replaces its separate card, and Looking Up Artists moved to the Artists section.
+- **Albums are looked up one at a time**, asking the sources in order until one has it, so each album is done at once and nothing is asked twice. The card shows a line per source (asked, found) and the total checked and found, and changing the sources starts a running lookup over with the new list.
+
+### Security
+
+- **The most dangerous changes ask for the password every time:** making an admin, changing another admin's account, turning off someone's two-step sign-in and deleting the audit trail.
+- **Two-step is only asked of admins who have it**, so an admin without it is never stuck. DJINN GO's own "Require two-step sign-in" is unchanged.
+
+### DJINN GO
+
+- Android: "Skip, play less" no longer reports the song twice.
+
 ## 2026.12.11 (December 11, 2026)
 
 ### DJINN GO

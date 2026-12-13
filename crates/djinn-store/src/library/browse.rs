@@ -139,8 +139,9 @@ impl Store {
     }
 
     /// Pairs of albums by one artist whose songs are nearly the same (at
-    /// least 85% of the larger one's songs, by title, and nearly the same
-    /// number of songs): the same album filed twice, as a copy in another
+    /// least 85% of the larger one's songs at the same disc and track number
+    /// with the same title, and nearly the same number of songs): the same
+    /// album filed twice, as a copy in another
     /// folder or under a slightly different name. A deluxe edition with
     /// extra songs isn't one, and a song on several albums isn't either.
     pub(crate) async fn album_twins(&self) -> Result<Arc<Vec<crate::AlbumTwin>>> {
@@ -150,7 +151,9 @@ impl Store {
         }
         let twins: Vec<crate::AlbumTwin> = sqlx::query_as(
             "WITH t AS (
-                 SELECT t.album_id, a.artist_id, lower(trim(t.title)) AS k
+                 SELECT t.album_id, a.artist_id,
+                        coalesce(t.disc_no, 1) || ':' || coalesce(t.track_no, '') || ':'
+                            || lower(trim(t.title)) AS k
                  FROM tracks t JOIN albums a ON a.id = t.album_id
                  WHERE t.removed_at IS NULL
                  GROUP BY t.album_id, a.artist_id, k),

@@ -249,6 +249,8 @@
                   <button class="small-button done" onclick={() => peek(item)}>{t('prob.show_lyrics')}</button>
                   <button class="small-button done danger" onclick={() => removeLyrics(item)}>{t('prob.remove_block')}</button>
                   <button class="small-button done" onclick={() => done(item)}>{t('prob.done')}</button>
+                {:else if k.kind === 'duplicates'}
+                  <div class="small muted">{t('prob.copy_of', { file: name(item.detail) })}</div>
                 {:else if item.detail}<div class="small muted">{item.detail}</div>{/if}
                 {#if k.kind === 'low_bitrate' && item.title}
                   <button
