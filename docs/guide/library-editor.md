@@ -29,7 +29,7 @@ The window has four tabs: **Editor**, **Library Folders**, **Compare** and
 **Clear and Rebuild Genres...**, on the editor window's **Library Problems**
 tab, removes all genres from DJINN's database except the ones you entered by
 hand. Then DJINN looks them up again in the order set in
-[Genre Sources](your-library.md#genre-sources). A large library can take a long
+[Album Info Sources](your-library.md#album-info-sources). A large library can take a long
 time to rebuild. Type the word it shows to confirm.
 
 ## Write genres to files
@@ -151,7 +151,7 @@ The right side shows the album's cover. **Replace Cover** (from a file),
 Click the cover to open it bigger in the **Album Cover** window: **Replace
 from a File...**, or **Search Online** for covers from Discogs, MusicBrainz,
 Deezer, Apple and Spotify at once (in the order of
-[Genre Sources](your-library.md#genre-sources); sources switched off there
+[Album Info Sources](your-library.md#album-info-sources); sources switched off there
 start unticked), and **Use This Cover**. Covers are put on straight
 away (and can be undone from the history).
 
@@ -191,7 +191,7 @@ Picard: it lays your songs on an album's real track list.
    Deezer, Apple Music, or Spotify (needs its account). The tokens and
    accounts are under **Admin > Library > Online Info**. When the window
    opens, it asks the sources in the order set in
-   [Genre Sources](your-library.md#genre-sources), skipping ones switched off
+   [Album Info Sources](your-library.md#album-info-sources), skipping ones switched off
    or not set up, and lays your songs on the first album found, the pressing
    closest in track count. Discogs takes a second or two longer, since it
    answers one request a second. Search by artist and album if what it found
@@ -244,7 +244,7 @@ library. They wait in DJINN's own folder until you approve or throw them away.
    got (**Hide** closes the window and the work carries on). The imports are
    listed on the left; choose one.
 4. **Opening an import** looks it up once, asking the sources in the
-   [Genre Sources](your-library.md#genre-sources) order. When one knows the
+   [Album Info Sources](your-library.md#album-info-sources) order. When one knows the
    album exactly (same number of songs, every song on a track, album and
    artist names agreeing), its tags are filled in as highlighted changes, and
    its cover too when the files have none. Otherwise use **Find Album

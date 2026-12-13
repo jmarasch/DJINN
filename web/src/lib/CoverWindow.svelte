@@ -55,7 +55,7 @@
   let album = $state(song.album || '')
   let use = $state<Record<ReleaseSource, boolean>>({ discogs: false, musicbrainz: true, deezer: true, itunes: true, spotify: false })
   /** The sources in the admin's order (Admin > Library > Online Info >
-   * Genre Sources), ticked when switched on there and set up. */
+   * Album Info Sources), ticked when switched on there and set up. */
   let order = $state<LookupSource[]>([])
   const SOURCES = $derived(
     order.length

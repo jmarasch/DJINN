@@ -416,7 +416,7 @@ export const api = {
   editorAlbumReleases: (albumId: number) =>
     get<{ known: boolean; releases: ReleaseHit[] }>(`/editor/releases?album_id=${albumId}`),
   /** The album lookups' sources in the admin's order (Admin > Library >
-   * Online Info > Genre Sources), each switched on or off and ready or not. */
+   * Online Info > Album Info Sources), each switched on or off and ready or not. */
   editorLookupOrder: () => get<LookupSource[]>('/editor/lookup-order'),
   editorReleaseSearch: (source: ReleaseSource, artist: string, album: string) =>
     get<ReleaseHit[]>(

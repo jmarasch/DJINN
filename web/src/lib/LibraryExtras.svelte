@@ -437,7 +437,7 @@
 
 <style>
   /* Cards line up in rows and reflow to the window: one, two or three
-     across; Genre Sources and the identify list take a whole row. */
+     across; Album Info Sources and the identify list take a whole row. */
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));

@@ -9,7 +9,7 @@
 //! web knows; nothing. Words the web doesn't know are never used. The music
 //! files are never written.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -775,14 +775,18 @@ pub async fn ask(
     }
 }
 
-/// Asks every source that's on, in the admin's order, about the albums it
-/// hasn't answered for yet, keeping each answer and choosing genres as it
-/// goes. `go_on` is asked before each album (false stops the run: switched
-/// off, or the background hours ended); `report` is told the progress.
+/// Looks albums up one at a time, asking the sources that are on, in the
+/// admin's order, until one finds the album with a genre the genre web
+/// knows; answers already kept are used, not asked again, so a changed
+/// order only asks what's missing. An album none of them finds is asked of
+/// every source, after which its songs may take their files' genres. Genres
+/// are chosen as it goes. `go_on` is asked before each album (false stops
+/// the run: switched off, or the background hours ended); `report` is told
+/// the progress.
 pub async fn lookup<G, GF, R>(
     store: &Store,
     accounts: &Accounts,
-    mut go_on: G,
+    go_on: G,
     report: R,
 ) -> Result<Summary, LibraryError>
 where
@@ -790,96 +794,161 @@ where
     GF: Future<Output = bool>,
     R: Fn(&Progress),
 {
+    let musicbrainz = std::sync::Arc::new(tokio::sync::Mutex::new(None));
+    walk(store, accounts, go_on, report, |source, artist, album| {
+        let musicbrainz = musicbrainz.clone();
+        async move {
+            let mut musicbrainz = musicbrainz.lock().await;
+            ask(source, accounts, &mut musicbrainz, &artist, &album).await
+        }
+    })
+    .await
+}
+
+/// `lookup` with the asking passed in.
+async fn walk<G, GF, R, A, AF>(
+    store: &Store,
+    accounts: &Accounts,
+    mut go_on: G,
+    report: R,
+    mut ask: A,
+) -> Result<Summary, LibraryError>
+where
+    G: FnMut() -> GF,
+    GF: Future<Output = bool>,
+    R: Fn(&Progress),
+    A: FnMut(Source, String, String) -> AF,
+    AF: Future<Output = GenreFetch>,
+{
+    let web = Web::builtin();
     let mut summary = Summary::default();
-    let asking = asking(store, accounts).await?;
-    let mut musicbrainz = None;
-    let mut since_choice = 0usize;
-    'sources: for setting in order(store).await? {
+    let mut sources = Vec::new();
+    for setting in order(store).await? {
         if !setting.on {
             continue;
         }
-        let source = setting.source;
-        if let Some(why) = accounts.missing(source) {
-            summary.unavailable.push((source, why.to_owned()));
-            continue;
+        match accounts.missing(setting.source) {
+            Some(why) => summary.unavailable.push((setting.source, why.to_owned())),
+            None => sources.push(setting.source),
         }
-        let albums = store.albums_without_answer(source.key()).await?;
-        if albums.is_empty() {
-            continue;
-        }
-        let mut progress = Progress {
-            running: true,
-            source: Some(source),
-            done: 0,
-            total: albums.len(),
-            found: 0,
-        };
-        report(&progress);
-        // Editions of one album have the same name: ask once.
-        let mut asked: HashMap<(String, String), (Option<String>, String)> = HashMap::new();
-        let mut failures = 0usize;
-        for album in albums {
-            if !go_on().await {
-                break 'sources;
+    }
+    // Every album some source hasn't answered for, in name order.
+    let mut seen = HashSet::new();
+    let mut albums = Vec::new();
+    for source in &sources {
+        for album in store.albums_without_answer(source.key()).await? {
+            if seen.insert(album.id) {
+                albums.push(album);
             }
-            let key = (simple(&album.artist), simple(&album.title));
-            let answer = match asked.get(&key) {
+        }
+    }
+    albums.sort_by(|a, b| {
+        (a.artist.to_lowercase(), a.title.to_lowercase())
+            .cmp(&(b.artist.to_lowercase(), b.title.to_lowercase()))
+    });
+    if albums.is_empty() {
+        return Ok(summary);
+    }
+    let mut kept: HashMap<i64, HashMap<String, (bool, String)>> = HashMap::new();
+    for answer in store.genre_answers().await? {
+        if seen.contains(&answer.album_id) {
+            kept.entry(answer.album_id)
+                .or_default()
+                .insert(answer.source, (answer.matched.is_some(), answer.genres));
+        }
+    }
+    let settled =
+        |found: bool, genres: &str| found && !known_genres(web, &words(genres)).0.is_empty();
+
+    let mut progress = Progress {
+        running: true,
+        source: None,
+        done: 0,
+        total: albums.len(),
+        found: 0,
+    };
+    report(&progress);
+    let mut out: HashSet<Source> = HashSet::new();
+    let mut failures: HashMap<Source, usize> = HashMap::new();
+    // Editions of one album have the same name: each source is asked once.
+    let mut asked: HashMap<(Source, String, String), (Option<String>, String)> = HashMap::new();
+    let mut since_choice = 0usize;
+    for album in albums {
+        if !go_on().await {
+            break;
+        }
+        let known = kept.remove(&album.id).unwrap_or_default();
+        let key = (simple(&album.artist), simple(&album.title));
+        let mut found_here = false;
+        for &source in &sources {
+            if let Some((found, genres)) = known.get(source.key()) {
+                if settled(*found, genres) {
+                    found_here = true;
+                    break;
+                }
+                continue;
+            }
+            if out.contains(&source) {
+                continue;
+            }
+            progress.source = Some(source);
+            report(&progress);
+            let ask_key = (source, key.0.clone(), key.1.clone());
+            let answer = match asked.get(&ask_key) {
                 Some(known) => Some(known.clone()),
-                None => match ask(
-                    source,
-                    accounts,
-                    &mut musicbrainz,
-                    &album.artist,
-                    &album.title,
-                )
-                .await
-                {
+                None => match ask(source, album.artist.clone(), album.title.clone()).await {
                     GenreFetch::Found { matched, genres } => {
-                        failures = 0;
+                        failures.remove(&source);
                         Some((Some(matched), genres.join(", ")))
                     }
                     GenreFetch::NotFound => {
-                        failures = 0;
+                        failures.remove(&source);
                         Some((None, String::new()))
                     }
                     GenreFetch::Failed(why) => {
-                        failures += 1;
-                        if failures >= FAILURES_IN_A_ROW {
+                        let count = failures.entry(source).or_default();
+                        *count += 1;
+                        if *count >= FAILURES_IN_A_ROW {
                             summary.unavailable.push((source, why));
-                            break;
+                            out.insert(source);
                         }
                         None
                     }
                     GenreFetch::Unavailable(why) => {
                         summary.unavailable.push((source, why));
-                        break;
+                        out.insert(source);
+                        None
                     }
                 },
             };
-            progress.done += 1;
             if let Some((matched, genres)) = answer {
-                asked.insert(key, (matched.clone(), genres.clone()));
+                asked.insert(ask_key, (matched.clone(), genres.clone()));
                 store
                     .save_genre_answer(album.id, source.key(), matched.as_deref(), &genres)
                     .await?;
                 summary.asked += 1;
                 if matched.is_some() {
                     summary.found += 1;
-                    progress.found += 1;
                 }
                 since_choice += 1;
-                if since_choice >= CHOOSE_EVERY {
-                    choose(store, &asking).await?;
-                    since_choice = 0;
+                if settled(matched.is_some(), &genres) {
+                    found_here = true;
+                    break;
                 }
             }
-            report(&progress);
         }
-        choose(store, &asking).await?;
-        since_choice = 0;
+        progress.done += 1;
+        if found_here {
+            progress.found += 1;
+        }
+        if since_choice >= CHOOSE_EVERY {
+            choose(store, &sources).await?;
+            since_choice = 0;
+        }
+        report(&progress);
     }
     if since_choice > 0 {
-        choose(store, &asking).await?;
+        choose(store, &sources).await?;
     }
     report(&Progress::default());
     Ok(summary)
@@ -1034,6 +1103,65 @@ mod tests {
         let off = r#"[{"source":"musicbrainz","on":false},{"source":"discogs","on":false}]"#;
         store.set_setting(ORDER, off).await.unwrap();
         choose(&store, &[]).await.unwrap();
+        assert_eq!(
+            chosen(&store).await,
+            vec!["Blues".to_string(), String::new()]
+        );
+    }
+
+    /// Runs the walk with answers given per source, and says who was asked.
+    async fn walk_with(store: &Store, answers: &[(Source, bool)]) -> Vec<Source> {
+        let accounts = Accounts {
+            discogs: Some("token".into()),
+            ..Accounts::default()
+        };
+        let calls = std::sync::Mutex::new(Vec::new());
+        walk(
+            store,
+            &accounts,
+            || async { true },
+            |_| {},
+            |source, _, _| {
+                calls.lock().unwrap().push(source);
+                let found = answers.iter().any(|&(s, f)| s == source && f);
+                async move {
+                    if found {
+                        GenreFetch::Found {
+                            matched: "Band - Record".into(),
+                            genres: vec!["Rock".into()],
+                        }
+                    } else {
+                        GenreFetch::NotFound
+                    }
+                }
+            },
+        )
+        .await
+        .unwrap();
+        calls.into_inner().unwrap()
+    }
+
+    #[tokio::test]
+    async fn albums_are_asked_in_order_until_one_source_finds_them() {
+        let (store, _, _) = library().await;
+        let asked = walk_with(&store, &[(Source::Deezer, true)]).await;
+        assert_eq!(asked, vec![Source::Discogs, Source::Deezer]);
+        assert_eq!(chosen(&store).await, vec!["Rock".to_string(); 2]);
+        // Answers kept aren't asked again.
+        assert!(walk_with(&store, &[]).await.is_empty());
+        // Apple moved first: only Apple is asked, and its answer counts.
+        let apple_first = r#"[{"source":"apple","on":true},{"source":"discogs","on":true},{"source":"deezer","on":true}]"#;
+        store.set_setting(ORDER, apple_first).await.unwrap();
+        assert_eq!(walk_with(&store, &[]).await, vec![Source::Apple]);
+        assert_eq!(chosen(&store).await, vec!["Rock".to_string(); 2]);
+    }
+
+    #[tokio::test]
+    async fn an_album_nobody_finds_takes_its_files_genre() {
+        let (store, _, _) = library().await;
+        let asked = walk_with(&store, &[]).await;
+        // MusicBrainz and Spotify aren't set up, so they aren't asked.
+        assert_eq!(asked, vec![Source::Discogs, Source::Deezer, Source::Apple]);
         assert_eq!(
             chosen(&store).await,
             vec!["Blues".to_string(), String::new()]

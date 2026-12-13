@@ -38,7 +38,7 @@
   ]
 
   /** The sources in the admin's order (Admin > Library > Online Info >
-   * Genre Sources); Discogs is offered once its token is saved. */
+   * Album Info Sources); Discogs is offered once its token is saved. */
   let order = $state<LookupSource[]>([])
   const SOURCES = $derived(
     (order.length ? order.map((o) => o.source) : ALL_SOURCES.map((s) => s.key))

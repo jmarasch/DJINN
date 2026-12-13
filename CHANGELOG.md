@@ -4,7 +4,7 @@
 
 ### Genres
 
-- **You choose where genres come from.** Each album's genres are asked of Discogs, Deezer, Apple, MusicBrainz and Spotify, and the first source in Admin > Library > Online Info > Genre Sources that finds the album with a genre DJINN knows decides it. Move sources up or down or switch them off. Words outside DJINN's genre list are left out and listed. Discogs needs a free personal token.
+- **You choose where album info comes from.** Admin > Library > Online Info > Album Info Sources lists Discogs, Deezer, Apple, MusicBrainz and Spotify; move them up or down or switch them off. Each album is asked of them in that order until one has it, and for genres the first one with a genre in DJINN's genre list wins. Words outside the list are left out and listed. Discogs needs a free personal token.
 - **Clear and Rebuild Genres**, on the Library Editor's Library Problems tab, removes every genre from DJINN's database except the ones you entered by hand and looks them up again.
 - **Write Genres to Files** replaces the genre tags in every song file with DJINN's genres (folders set to Read and Write only). Undo is in the editor's history.
 - A genre set by hand still wins. Once every source has been asked about an album and none found it, its songs take their file's genre when it's in DJINN's genre list. AI listening only fills in songs with no genre.
@@ -12,7 +12,7 @@
 
 ### Library editor
 
-- **Discogs for album lookups:** Album Layout, the cover search and an import's automatic look-up ask Discogs too, and all three ask the sources in your Genre Sources order. A Discogs album's year is its first release's, even for a reissue.
+- **Discogs for album lookups:** Album Layout, the cover search and an import's automatic look-up ask Discogs too, and all three ask the sources in your Album Info Sources order. A Discogs album's year is its first release's, even for a reissue.
 - **Open the Library Editor** moved to Admin > Library > Folders and Checks, and the Library Editor page left the Admin menu.
 - **Fewer false duplicates:** a song and its instrumental, live, remix or other version are never copies, and Possible Duplicates lists only copies in one folder at one track number unless you ask for more.
 - **Library Problems has a Duplicates line**, so Quarantine can take only the extra copies.

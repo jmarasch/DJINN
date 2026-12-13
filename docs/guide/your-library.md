@@ -117,7 +117,7 @@ they're shown, so the first visit takes a few seconds.
 ### MusicBrainz
 
 Album covers from the Cover Art Archive, album genres (as one of the
-[genre sources](#genre-sources)), and exact artist matches (which also finds better photos and bios). MusicBrainz needs no
+[album info sources](#album-info-sources)), and exact artist matches (which also finds better photos and bios). MusicBrainz needs no
 account, but asks apps to say who to contact if something goes wrong: fill in
 an email address or website under **Contact**, then switch it on. DJINN asks
 MusicBrainz at most once a second, as it requests.
@@ -126,23 +126,26 @@ With either lookup on, **Look Up New Artists** does it now and **Recheck All**
 redoes every artist. Automatic lookups after a library check only cover
 artists and albums not looked up yet.
 
-### Genre sources
+### Album info sources
 
-**Genre Sources** says where DJINN gets each album's genres: Discogs, Deezer,
-Apple, MusicBrainz and Spotify, in that order unless you change it. The arrows
-move a source up or down, and its tick box switches it off. For each album,
-the first source in the list that finds it and gives a genre DJINN knows
-decides its genres; the album's songs take them, and an artist's genres come
-from its songs.
+**Album Info Sources** says where DJINN looks up album info: genres, track
+lists and covers. The sources are Discogs, Deezer, Apple, MusicBrainz and
+Spotify, in that order unless you change it. The arrows move a source up or
+down, and its tick box switches it off. The Library Editor's Album Layout,
+cover search and imports use the same order.
+
+Each album is asked of the sources in order until one has it. For genres, the
+first one with a genre in DJINN's genre list wins; the album's songs take it,
+and an artist's genres come from its songs. Answers are kept, so moving a
+source up only asks it about the albums it hasn't answered yet.
 
 - Only genres in DJINN's own genre list (the
   [family tree](#the-genre-family-tree)) are used. Anything else a source says
   is left out, and **Words DJINN Didn't Use** lists those words.
-- Once every source has been asked about an album and none found a genre, its songs take their file's genre, when it's in DJINN's genre list.
+- An album no source has gets its files' genre, if it's on the list.
 - AI listening only fills in genres for songs that have none.
 - A genre you set by hand in **Edit Tags** or the Library Editor always wins,
   and a rebuild keeps it.
-- Your music files are never changed.
 
 The sources are asked after each library check, for albums they haven't
 answered yet, while artist photos and bios or MusicBrainz are on. **Look Up

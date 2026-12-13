@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Admin > Library: where genres come from. The sources count in the order
-  // listed (the first that finds an album gives its genres), each can be
-  // switched off, and Discogs needs the admin's own token.
+  // Admin > Library: where album info comes from. Albums are asked of the
+  // sources in the order listed until one has them (for genres, one with a
+  // genre in the list), each can be switched off, and Discogs needs a token.
   import { onDestroy, onMount } from 'svelte'
   import { api } from './api'
   import SecretInput from './SecretInput.svelte'

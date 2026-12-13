@@ -145,7 +145,7 @@ Radio by sound needs [sound analysis](your-library.md#sound-analysis)
 A song's ⋯ menu also has **More Like This**, a list of songs that sound alike,
 and shows the song's genres. Artist pages list similar artists. Both need
 [sound analysis](your-library.md#sound-analysis); similar artists also use
-their genres (see [genre sources](your-library.md#genre-sources)).
+their genres (see [album info sources](your-library.md#album-info-sources)).
 
 ## Genres
 
