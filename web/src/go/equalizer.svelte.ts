@@ -12,7 +12,12 @@ const BAND_HZ = [32, 64, 125, 250, 500, 1000, 2000, 4000, 6000, 8000, 12000, 160
 const Q = 1.4
 const MAX_BAND_DB = 12
 
-const flat = (): EqualizerSettings => ({ enabled: false, bands_db: Array(BAND_HZ.length).fill(0), output_gain_db: 0 })
+const flat = (): EqualizerSettings => ({
+  enabled: false,
+  bands_db: Array(BAND_HZ.length).fill(0),
+  output_gain_db: 0,
+  auto_headroom: true,
+})
 
 function read(): EqualizerSettings {
   try {
@@ -24,7 +29,13 @@ function read(): EqualizerSettings {
       saved.bands_db.every((g) => Number.isFinite(g) && Math.abs(g) <= MAX_BAND_DB) &&
       Number.isFinite(saved.output_gain_db)
     ) {
-      return { enabled: !!saved.enabled, bands_db: saved.bands_db, output_gain_db: saved.output_gain_db }
+      return {
+        enabled: !!saved.enabled,
+        bands_db: saved.bands_db,
+        output_gain_db: saved.output_gain_db,
+        // Absent in settings saved before this field existed: default on.
+        auto_headroom: saved.auto_headroom !== false,
+      }
     }
   } catch {
     // Private browsing or a bad value: start flat.
@@ -89,7 +100,10 @@ function apply() {
   if (!context || !level) return
   const at = context.currentTime
   filters.forEach((filter, i) => filter.gain.setTargetAtTime(settings.enabled ? settings.bands_db[i] : 0, at, 0.02))
-  level.gain.setTargetAtTime(settings.enabled ? 10 ** (settings.output_gain_db / 20) : 1, at, 0.02)
+  // Auto headroom cuts the output by the biggest boost so the EQ never adds
+  // level (the limiter then only mops up band overlap, not a whole preset).
+  const headroom = settings.enabled && settings.auto_headroom ? -Math.max(0, ...settings.bands_db) : 0
+  level.gain.setTargetAtTime(settings.enabled ? 10 ** ((settings.output_gain_db + headroom) / 20) : 1, at, 0.02)
 }
 
 /** For the settings panel. */

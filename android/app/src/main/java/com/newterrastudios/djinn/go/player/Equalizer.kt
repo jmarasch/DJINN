@@ -22,6 +22,8 @@ data class EqSettings(
     val enabled: Boolean = false,
     val bandsDb: List<Float> = List(EQ_BAND_HZ.size) { 0f },
     val outputGainDb: Float = 0f,
+    /** Lower the output by the biggest band boost so the EQ never adds level. */
+    val autoHeadroom: Boolean = true,
 )
 
 val EQ_BAND_HZ = intArrayOf(32, 64, 125, 250, 500, 1000, 2000, 4000, 6000, 8000, 12000, 16000)
@@ -88,7 +90,10 @@ class EqualizerProcessor : BaseAudioProcessor() {
         // Filters that stay keep their memory, so a change doesn't click much.
         memory = Array(coefficients.size) { band -> memory.getOrNull(band)?.takeIf { it.size == channels } ?: Array(channels) { DoubleArray(4) } }
         gain = if (settings.enabled) {
-            10f.pow(settings.outputGainDb.coerceIn(EQ_MIN_OUTPUT_DB, EQ_MAX_OUTPUT_DB) / 20f)
+            // Auto headroom cuts the output by the biggest boost so the EQ
+            // never adds level; the soft limiter only mops up band overlap.
+            val headroom = if (settings.autoHeadroom) -maxOf(0f, settings.bandsDb.maxOrNull() ?: 0f) else 0f
+            10f.pow((settings.outputGainDb.coerceIn(EQ_MIN_OUTPUT_DB, EQ_MAX_OUTPUT_DB) + headroom) / 20f)
         } else {
             1f
         }

@@ -115,6 +115,7 @@ async fn equalizer_restores_and_reaches_the_engine() {
         enabled: true,
         bands_db: [0.0, 6.0, 0.0, -3.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, -1.0, 0.0],
         output_gain_db: 2.0,
+        ..EqualizerSettings::default()
     };
     store
         .set_setting(EQUALIZER_SETTING, &serde_json::to_string(&saved).unwrap())

@@ -247,8 +247,12 @@ class Prefs(context: Context, private val scope: () -> String = { "" }) {
         set(value) = prefs.edit {
             putString(
                 "equalizer",
-                listOf(if (value.enabled) "1" else "0", value.outputGainDb.toString(), value.bandsDb.joinToString(","))
-                    .joinToString(";"),
+                listOf(
+                    if (value.enabled) "1" else "0",
+                    value.outputGainDb.toString(),
+                    value.bandsDb.joinToString(","),
+                    if (value.autoHeadroom) "1" else "0",
+                ).joinToString(";"),
             )
         }
 
@@ -736,10 +740,13 @@ internal fun parseEqualizer(saved: String?): EqSettings {
     val parts = saved?.split(";") ?: return EqSettings()
     val bands = parts.getOrNull(2)?.split(",")?.mapNotNull { it.toFloatOrNull() }
     val output = parts.getOrNull(1)?.toFloatOrNull()
-    if (parts.size != 3 || output == null || bands == null || bands.size != EQ_BAND_HZ.size) return EqSettings()
+    // A fourth part (auto headroom) was added later; settings saved without it
+    // default to on.
+    if (parts.size !in 3..4 || output == null || bands == null || bands.size != EQ_BAND_HZ.size) return EqSettings()
     return EqSettings(
         enabled = parts[0] == "1",
         bandsDb = bands.map { it.coerceIn(-EQ_MAX_BAND_DB, EQ_MAX_BAND_DB) },
         outputGainDb = output.coerceIn(EQ_MIN_OUTPUT_DB, EQ_MAX_OUTPUT_DB),
+        autoHeadroom = parts.getOrNull(3) != "0",
     )
 }

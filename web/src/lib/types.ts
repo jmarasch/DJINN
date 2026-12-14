@@ -897,6 +897,7 @@ export type ProblemKind =
   | 'no_loudness'
   | 'vanished'
   | 'ai_lyrics'
+  | 'promo_lyrics'
   | 'no_length_header'
   | 'messy_genres'
 
@@ -1159,6 +1160,8 @@ export interface EqualizerSettings {
   /** Twelve frequency bands in dB, from 32 Hz to 16 kHz. */
   bands_db: number[]
   output_gain_db: number
+  /** Lower the output by the biggest band boost so the EQ never adds level. */
+  auto_headroom: boolean
 }
 
 export interface CastDevice {
