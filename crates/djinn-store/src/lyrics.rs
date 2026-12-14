@@ -174,7 +174,8 @@ impl Store {
         let now = now_ms();
         let done = sqlx::query(
             "UPDATE lyrics SET synced = ?, plain = ?, instrumental = 0, source = ?,
-                    ai = 0, ai_model = NULL, ai_match = NULL, online_checked_at = ?, updated_at = ?
+                    ai = 0, ai_model = NULL, ai_match = NULL, promo = NULL,
+                    online_checked_at = ?, updated_at = ?
              WHERE track_id = ? AND synced IS NULL",
         )
         .bind(found.synced)
@@ -208,8 +209,8 @@ impl Store {
             found
         };
         sqlx::query(
-            "INSERT INTO lyrics (track_id, synced, plain, instrumental, source, file_mtime, updated_at)
-             SELECT id, ?, ?, ?, ?, ?, ? FROM tracks WHERE id = ?
+            "INSERT INTO lyrics (track_id, synced, plain, instrumental, source, promo, file_mtime, updated_at)
+             SELECT id, ?, ?, ?, ?, NULL, ?, ? FROM tracks WHERE id = ?
              ON CONFLICT (track_id) DO UPDATE SET
                synced = CASE WHEN lyrics.source = 'bulk' AND excluded.source = 'none'
                              THEN lyrics.synced ELSE excluded.synced END,
@@ -223,12 +224,45 @@ impl Store {
                          THEN lyrics.ai ELSE 0 END,
                ai_model = CASE WHEN lyrics.source = 'bulk' AND excluded.source = 'none'
                                THEN lyrics.ai_model ELSE NULL END,
+               promo = NULL,
                file_mtime = excluded.file_mtime, updated_at = excluded.updated_at",
         )
         .bind(found.synced)
         .bind(found.plain)
         .bind(found.instrumental)
         .bind(found.source)
+        .bind(file_mtime)
+        .bind(now_ms())
+        .bind(track_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// A song whose only "lyrics" are a release group's watermark (a link, not
+    /// the song's words): stored as no lyrics, so it's looked up afresh, with
+    /// the watermark kept for the Library Problems list. Imported lyrics are
+    /// left in place (the problem list only shows songs still without lyrics).
+    pub async fn note_promo_lyrics(
+        &self,
+        track_id: i64,
+        file_mtime: i64,
+        watermark: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO lyrics (track_id, synced, plain, instrumental, source, promo, file_mtime, updated_at)
+             SELECT id, NULL, NULL, 0, 'none', ?, ?, ? FROM tracks WHERE id = ?
+             ON CONFLICT (track_id) DO UPDATE SET
+               synced = CASE WHEN lyrics.source = 'bulk' THEN lyrics.synced ELSE NULL END,
+               plain = CASE WHEN lyrics.source = 'bulk' THEN lyrics.plain ELSE NULL END,
+               instrumental = CASE WHEN lyrics.source = 'bulk' THEN lyrics.instrumental ELSE 0 END,
+               source = CASE WHEN lyrics.source = 'bulk' THEN 'bulk' ELSE 'none' END,
+               ai = CASE WHEN lyrics.source = 'bulk' THEN lyrics.ai ELSE 0 END,
+               ai_model = CASE WHEN lyrics.source = 'bulk' THEN lyrics.ai_model ELSE NULL END,
+               promo = excluded.promo,
+               file_mtime = excluded.file_mtime, updated_at = excluded.updated_at",
+        )
+        .bind(watermark)
         .bind(file_mtime)
         .bind(now_ms())
         .bind(track_id)
@@ -273,7 +307,8 @@ impl Store {
             Some(found) => {
                 sqlx::query(
                     "UPDATE lyrics SET synced = ?, plain = ?, instrumental = ?, source = ?,
-                            ai = 0, ai_model = NULL, ai_match = NULL, online_checked_at = ?, updated_at = ?
+                            ai = 0, ai_model = NULL, ai_match = NULL, promo = NULL,
+                            online_checked_at = ?, updated_at = ?
                      WHERE track_id = ? AND (source = 'none' OR ai = 1)",
                 )
                 .bind(found.synced)
@@ -361,7 +396,7 @@ impl Store {
                synced = excluded.synced, plain = excluded.plain,
                instrumental = excluded.instrumental, source = 'bulk',
                ai = excluded.ai, ai_model = excluded.ai_model, ai_match = excluded.ai_match,
-               import_name = excluded.import_name, imported_at = excluded.imported_at,
+               import_name = excluded.import_name, imported_at = excluded.imported_at, promo = NULL,
                file_mtime = CASE WHEN lyrics.source IN ('lrc', 'file', 'lrclib')
                                  THEN (SELECT mtime FROM tracks WHERE id = lyrics.track_id) END,
                updated_at = excluded.updated_at
@@ -1212,6 +1247,70 @@ mod tests {
             got.push((t.lyrics, t.lyrics_ai));
         }
         assert_eq!(got, [(2, 1), (2, 2), (2, 0)]);
+    }
+
+    #[tokio::test]
+    async fn a_promo_watermark_counts_as_no_lyrics_and_is_flagged() {
+        use crate::ProblemKind;
+        let (store, ids) = store_with(&["One", "Two"]).await;
+        store
+            .note_promo_lyrics(ids[0], 7, "www.t.me/pmedia_music")
+            .await
+            .unwrap();
+        store
+            .save_read_lyrics(ids[1], 7, &NewLyrics::NONE)
+            .await
+            .unwrap();
+        // It reads as no lyrics: nothing to show, the song counts as wordless.
+        assert_eq!(store.lyrics(ids[0]).await.unwrap(), None);
+        assert_eq!(store.track(ids[0]).await.unwrap().unwrap().lyrics, 0);
+        assert!(store.lyrics_for_export().await.unwrap().is_empty());
+        // It's looked up like any wordless song, and listed as a problem.
+        assert_eq!(store.lyrics_to_look_up(10).await.unwrap().len(), 2);
+        let count = store
+            .problem_counts()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|(k, _)| *k == ProblemKind::PromoLyrics)
+            .map(|(_, n)| n);
+        assert_eq!(count, Some(1));
+        let rows = store
+            .problems(ProblemKind::PromoLyrics, 0, 10)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(
+            rows[0].detail.contains("www.t.me/pmedia_music"),
+            "{:?}",
+            rows[0].detail
+        );
+        // Found online, it's replaced and leaves the problem list.
+        let found = NewLyrics {
+            synced: None,
+            plain: Some("the real words"),
+            instrumental: false,
+            source: "lrclib",
+        };
+        store
+            .save_looked_up_lyrics(ids[0], Some(&found))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .lyrics(ids[0])
+                .await
+                .unwrap()
+                .unwrap()
+                .plain
+                .as_deref(),
+            Some("the real words")
+        );
+        assert!(store
+            .problems(ProblemKind::PromoLyrics, 0, 10)
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]

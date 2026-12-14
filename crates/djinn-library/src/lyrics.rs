@@ -49,14 +49,29 @@ pub struct Found {
     pub plain: Option<String>,
     pub instrumental: bool,
     pub source: Source,
+    /// Set when the "lyrics" are only a release group's watermark (a Telegram
+    /// or web link, not any words of the song): the watermark text, so it can
+    /// be shown as a problem. `synced` and `plain` are both `None` then, so the
+    /// song counts as having no lyrics and is still looked up.
+    pub promo: Option<String>,
 }
 
 impl Found {
-    /// Sorts text into timed or plain. Blank text is nothing.
+    /// Sorts text into timed or plain. Blank text is nothing. Text that is
+    /// only a release group's watermark becomes a promo marker with no words.
     pub(crate) fn from_text(text: &str, source: Source) -> Option<Found> {
         let text = text.trim_start_matches('\u{feff}').trim();
         if text.is_empty() {
             return None;
+        }
+        if let Some(mark) = promo_watermark(text) {
+            return Some(Found {
+                synced: None,
+                plain: None,
+                instrumental: false,
+                source,
+                promo: Some(mark),
+            });
         }
         Some(if is_timed(text) {
             Found {
@@ -64,6 +79,7 @@ impl Found {
                 synced: Some(text.to_owned()),
                 instrumental: false,
                 source,
+                promo: None,
             }
         } else {
             Found {
@@ -71,6 +87,7 @@ impl Found {
                 plain: Some(clean(text)?),
                 instrumental: false,
                 source,
+                promo: None,
             }
         })
     }
@@ -83,6 +100,73 @@ impl Found {
 
 /// Said by lyrics sites in place of the full words: the rest is only an excerpt.
 const EXCERPT_NOTICES: [&str; 1] = ["we are not licensed to display the full lyrics"];
+
+/// A watermark is a few short lines at most; real lyrics are many.
+const MAX_PROMO_LINES: usize = 4;
+/// A line of the watermark that isn't a link may carry a short label
+/// ("Downloaded from", "PMEDIA"); more real words than this means lyrics.
+const PROMO_LABEL_WORDS: usize = 3;
+
+/// A release group's watermark instead of the song's words: PMEDIA and others
+/// stamp a Telegram or web link (for example `www.t.me/pmedia_music`) into the
+/// lyrics tag or a `.lrc` file. Returns the text when the whole thing is only
+/// such a watermark (every line is a link or a short label and at least one
+/// link is present), so it can be shown as a problem while the lyrics count as
+/// none and are looked up afresh. Real lyrics, even with a trailing credit
+/// line, are not a watermark (their lines have words and no link).
+pub fn promo_watermark(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() || lines.len() > MAX_PROMO_LINES {
+        return None;
+    }
+    let mut has_link = false;
+    for line in &lines {
+        if line.split_whitespace().any(is_link_token) {
+            has_link = true;
+        } else if line.split_whitespace().count() > PROMO_LABEL_WORDS {
+            return None;
+        }
+    }
+    has_link.then(|| lines.join(" "))
+}
+
+/// A token that is a web link, a Telegram link or an `@handle`.
+fn is_link_token(token: &str) -> bool {
+    let t = token
+        .to_ascii_lowercase()
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | ',' | '|' | '•' | '*' | '.'
+            )
+        })
+        .to_owned();
+    if t.len() < 2 {
+        return false;
+    }
+    if t.contains("t.me") || t.contains("://") || t.contains("telegram") || t.starts_with("www.") {
+        return true;
+    }
+    if t.starts_with('@') && t[1..].chars().any(|c| c.is_ascii_alphanumeric()) {
+        return true;
+    }
+    // A bare domain like "site.me/x": a name, a dot, a known ending.
+    let host = t.split('/').next().unwrap_or(&t);
+    host.rsplit_once('.').is_some_and(|(name, tld)| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            && matches!(
+                tld,
+                "me" | "com" | "net" | "org" | "ru" | "io" | "co" | "tv" | "info" | "biz" | "cc"
+            )
+    })
+}
 
 /// Plain lyrics as tagging tools copied them off web pages: scripts, HTML tags,
 /// wiki templates and entities taken out, `<br>` kept as a line break. An
@@ -302,13 +386,19 @@ pub fn sidecar(song: &Path) -> Option<PathBuf> {
 }
 
 /// Lyrics on disk: the `.lrc` beside the song first, then its tags (timed
-/// ones before plain). Reads files only.
+/// ones before plain). Reads files only. Real lyrics win over a watermark
+/// wherever both turn up, so the watermark is only returned when it's all
+/// there is.
 pub fn local(song: &Path) -> Option<Found> {
+    let mut promo: Option<Found> = None;
     if let Some(found) = sidecar(song)
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|bytes| Found::from_text(&String::from_utf8_lossy(&bytes), Source::Lrc))
     {
-        return Some(found);
+        if found.promo.is_none() {
+            return Some(found);
+        }
+        promo = Some(found);
     }
     let file = std::panic::catch_unwind(|| lofty::read_from_path(song))
         .ok()?
@@ -323,7 +413,15 @@ pub fn local(song: &Path) -> Option<Found> {
     }
     // Timed text wins over plain when a file has both.
     texts.sort_by_key(|t| !is_timed(t));
-    texts.iter().find_map(|t| Found::from_text(t, Source::File))
+    for text in &texts {
+        if let Some(found) = Found::from_text(text, Source::File) {
+            if found.promo.is_none() {
+                return Some(found);
+            }
+            promo.get_or_insert(found);
+        }
+    }
+    promo
 }
 
 /// What an export file holds: the timed LRC when there is one, otherwise
@@ -428,6 +526,7 @@ impl Lrclib {
                 plain: None,
                 instrumental: true,
                 source: Source::Lrclib,
+                promo: None,
             }));
         }
         let synced = song.synced.filter(|s| is_timed(s));
@@ -443,6 +542,7 @@ impl Lrclib {
             plain,
             instrumental: false,
             source: Source::Lrclib,
+            promo: None,
         }))
     }
 }
@@ -557,6 +657,39 @@ mod tests {
         let excerpt = "Hide you[...]\n\nUnfortunately, we are not licensed to display the full lyrics for this song at the moment. Until then, how about a ?[<span style=\"font-size:80%;\">]";
         assert_eq!(clean(excerpt), None);
         assert_eq!(Found::from_text(excerpt, Source::File), None);
+    }
+
+    #[test]
+    fn a_release_group_watermark_counts_as_no_lyrics() {
+        // The real PMEDIA case: one bare link line.
+        assert_eq!(
+            promo_watermark("www.t.me/pmedia_music").as_deref(),
+            Some("www.t.me/pmedia_music")
+        );
+        // A short label line beside the link is still a watermark.
+        assert_eq!(
+            promo_watermark("Downloaded from\nwww.t.me/pmedia_music").as_deref(),
+            Some("Downloaded from www.t.me/pmedia_music")
+        );
+        assert!(promo_watermark("https://t.me/somepack\n@somepack").is_some());
+        assert!(promo_watermark("Join us: site.me/x").is_some());
+        // Real lyrics are not a watermark, even with a trailing credit line.
+        assert_eq!(
+            promo_watermark("Is this the real life\nIs this just fantasy\nCaught in a landslide"),
+            None
+        );
+        assert_eq!(
+            promo_watermark("I walk this road alone tonight\nwww.lyrics.com"),
+            None
+        );
+        // No link at all: not a watermark.
+        assert_eq!(promo_watermark("Hey\nHo\nLet's go"), None);
+        // Read as a promo marker with no words.
+        let found = Found::from_text("www.t.me/pmedia_music", Source::File).unwrap();
+        assert_eq!(
+            (found.synced, found.plain, found.promo.as_deref()),
+            (None, None, Some("www.t.me/pmedia_music"))
+        );
     }
 
     #[test]

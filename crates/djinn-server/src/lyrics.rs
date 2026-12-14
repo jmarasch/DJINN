@@ -188,11 +188,23 @@ async fn read_files(state: &AppState) -> anyhow::Result<()> {
         })
         .await?;
         for (song, result) in batch.iter().zip(results) {
-            let new = result.as_ref().map(to_new).unwrap_or(NewLyrics::NONE);
-            state
-                .store
-                .save_read_lyrics(song.id, song.mtime, &new)
-                .await?;
+            // A release group's watermark in place of words counts as no
+            // lyrics, kept as a problem; everything else is saved as found.
+            match result.as_ref().and_then(|f| f.promo.as_deref()) {
+                Some(watermark) => {
+                    state
+                        .store
+                        .note_promo_lyrics(song.id, song.mtime, watermark)
+                        .await?;
+                }
+                None => {
+                    let new = result.as_ref().map(to_new).unwrap_or(NewLyrics::NONE);
+                    state
+                        .store
+                        .save_read_lyrics(song.id, song.mtime, &new)
+                        .await?;
+                }
+            }
         }
         tell(state, false).await;
     }

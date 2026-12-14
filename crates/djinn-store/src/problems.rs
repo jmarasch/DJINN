@@ -70,6 +70,9 @@ pub enum ProblemKind {
     Vanished,
     /// Lyrics an AI made by listening (guesses worth checking).
     AiLyrics,
+    /// A release group's watermark (a Telegram or web link) in the lyrics tag
+    /// in place of the song's words. Read as no lyrics and looked up afresh.
+    PromoLyrics,
     /// A variable bit rate MP3 with no length header (found by the thorough
     /// check), so players other than DJINN show the wrong length.
     NoLengthHeader,
@@ -80,7 +83,7 @@ pub enum ProblemKind {
 }
 
 impl ProblemKind {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::MissingFolder,
         Self::Unreadable,
         Self::BadName,
@@ -110,6 +113,7 @@ impl ProblemKind {
         Self::NoLoudness,
         Self::Vanished,
         Self::AiLyrics,
+        Self::PromoLyrics,
         Self::NoLengthHeader,
         Self::MessyGenres,
     ];
@@ -154,6 +158,7 @@ impl ProblemKind {
             Self::NoLoudness => "no_loudness",
             Self::Vanished => "vanished",
             Self::AiLyrics => "ai_lyrics",
+            Self::PromoLyrics => "promo_lyrics",
             Self::NoLengthHeader => "no_length_header",
             Self::MessyGenres => "messy_genres",
         }
@@ -486,6 +491,20 @@ macro_rules! ai_lyrics_detail {
          || ')' || CASE WHEN l.import_name IS NOT NULL THEN ', from ' || l.import_name ELSE '' END"
     };
 }
+/// Songs whose lyrics are only a release group's watermark: stored as no
+/// lyrics (so they're looked up afresh) with the watermark kept in `promo`.
+macro_rules! promo_lyrics_from {
+    () => {
+        "FROM lyrics l JOIN tracks t ON t.id = l.track_id
+         WHERE t.removed_at IS NULL AND l.source = 'none' AND l.promo IS NOT NULL
+           AND l.instrumental = 0"
+    };
+}
+macro_rules! promo_lyrics_detail {
+    () => {
+        "'Only a release group''s watermark, not lyrics: ' || l.promo"
+    };
+}
 macro_rules! vanished_from {
     () => {
         "FROM tracks t WHERE t.removed_at IS NOT NULL AND t.removed_at > ?
@@ -779,6 +798,7 @@ impl Store {
             K::NoLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", no_lyrics_from!())),
             K::NoLoudness => sqlx::query_scalar(concat!("SELECT COUNT(*) ", no_loudness_from!())),
             K::AiLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", ai_lyrics_from!())),
+            K::PromoLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", promo_lyrics_from!())),
             K::Vanished => sqlx::query_scalar(concat!("SELECT COUNT(*) ", vanished_from!()))
                 .bind(vanished_since()),
             K::ArtistVariants => {
@@ -1019,6 +1039,11 @@ impl Store {
             K::AiLyrics => sqlx::query_as(concat!(
                 song_columns!(ai_lyrics_detail!(), "l.imported_at"),
                 ai_lyrics_from!(),
+                " ORDER BY t.path LIMIT ? OFFSET ?"
+            )),
+            K::PromoLyrics => sqlx::query_as(concat!(
+                song_columns!(promo_lyrics_detail!(), "l.updated_at"),
+                promo_lyrics_from!(),
                 " ORDER BY t.path LIMIT ? OFFSET ?"
             )),
             K::Vanished => sqlx::query_as(concat!(
