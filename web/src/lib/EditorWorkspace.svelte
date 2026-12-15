@@ -19,6 +19,7 @@
   import ImportProgress from './ImportProgress.svelte'
   import Mp3FixWindow from './Mp3FixWindow.svelte'
   import GenreNameList from './GenreNameList.svelte'
+  import LyricsEdit from './LyricsEdit.svelte'
   import { GENRE_LIST_ID, settleGenres } from './genreNames.svelte'
   import { COMMON_TAGS, MORE_TAGS, NUMBER_TAGS, tagLabel } from './editorTags'
   import { autoMatch } from './autoMatch'
@@ -1044,6 +1045,8 @@
 
   /** What the lyrics tools are doing, for the button row. */
   let lyricsBusy = $state('')
+  /** The song whose lyrics are being typed by hand, if any. */
+  let editingLyrics = $state<{ id: number; title: string } | null>(null)
   /** Songs Find lyrics found nothing for anywhere, to offer the AI. */
   let noLyrics = $state<number[]>([])
 
@@ -1987,7 +1990,17 @@
                       </td>
                     {/each}
                     <td class="lyrics-cell" class:muted={!song.lyrics}>
-                      {song.lyrics === 2 ? t('ed.lyr_timed_cell') : song.lyrics === 1 ? t('ed.lyr_words_cell') : t('ed.lyr_none_cell')}
+                      {#if canEdit && importing === null}
+                        <button
+                          class="link lyr-edit"
+                          onclick={() => (editingLyrics = { id: song.id, title: song.title })}
+                          title={t('ed.lyr_edit_title', { title: song.title })}
+                        >
+                          {song.lyrics === 2 ? t('ed.lyr_timed_cell') : song.lyrics === 1 ? t('ed.lyr_words_cell') : t('ed.lyr_none_cell')}
+                        </button>
+                      {:else}
+                        {song.lyrics === 2 ? t('ed.lyr_timed_cell') : song.lyrics === 1 ? t('ed.lyr_words_cell') : t('ed.lyr_none_cell')}
+                      {/if}
                       {#if song.ai_job}<span class="ai-job">{aiLabel(song.ai_job)}</span>{/if}
                     </td>
                     <td class="mono muted" title={song.rel_path}>{fileName(song.path)}</td>
@@ -2314,6 +2327,13 @@
       <div class="layout-window" bind:this={layoutBox}>
         <AlbumLayout songs={layoutSongs} {editingFiles} onapply={useLayout} onclose={() => (layoutSongs = null)} />
       </div>
+    {/if}
+    {#if editingLyrics}
+      <LyricsEdit
+        song={editingLyrics}
+        onsaved={() => loadSongs(0)}
+        onclose={() => (editingLyrics = null)}
+      />
     {/if}
   </div>
 {/if}

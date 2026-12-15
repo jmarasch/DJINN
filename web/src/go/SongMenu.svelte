@@ -2,6 +2,7 @@
   // Everything you can do with one song in DJINN GO.
   import { api } from '../lib/api'
   import { t } from '../lib/i18n.svelte'
+  import LyricsSheet from '../lib/LyricsSheet.svelte'
   import ReportSong from '../lib/ReportSong.svelte'
   import Sheet from '../lib/Sheet.svelte'
   import { app, toast } from '../lib/state.svelte'
@@ -12,6 +13,7 @@
   const track = $derived(ui.menu)
   const close = () => (ui.menu = null)
   let reporting = $state<{ id: number; title: string } | null>(null)
+  let viewing = $state<{ id: number; title: string } | null>(null)
 
   async function sendToParty() {
     if (!track) return
@@ -54,6 +56,9 @@
       <button onclick={() => act(() => playNext([song]))}>{t('menu.play_next')}</button>
       <button onclick={() => act(() => addToEnd([song]))}>{t('menu.add_to_end')}</button>
       <button onclick={() => act(() => startRadio(song))}>{t('menu.start_radio_song')}</button>
+      {#if song.lyrics}
+        <button onclick={() => act(() => (viewing = { id: song.id, title: song.title }))}>{t('menu.view_lyrics')}</button>
+      {/if}
       <button onclick={() => act(() => toggleLike('track', song.id))}>
         {likes.track.has(song.id) ? t('player.unlike') : t('player.like')}
       </button>
@@ -78,6 +83,9 @@
 {/snippet}
 {#if reporting}
   <ReportSong song={reporting} onclose={() => (reporting = null)} />
+{/if}
+{#if viewing}
+  <LyricsSheet song={viewing} onclose={() => (viewing = null)} />
 {/if}
 
 <style>

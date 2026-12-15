@@ -45,6 +45,8 @@ pub fn has_songs(kind: ProblemKind) -> bool {
             | K::Unsupported
             | K::Vanished
             | K::ArtistVariants
+            // A watermark is just a bad lyrics tag; the song stays put.
+            | K::JunkLyrics
     )
 }
 

@@ -102,6 +102,10 @@ in and plays."
   **Measure Now** measures them.
 - **No lyrics**, and **Lyrics an AI made** (with the model, how well it
   matched, and the zip it came from).
+- **Junk in the lyrics, not the song's words** (see
+  [Junk in the lyrics](#junk-in-the-lyrics)): a scraper's web page code, a
+  release group's link or an "Instrumental" placeholder sitting in the lyrics
+  tag or `.lrc` file. **Clean Lyrics in Files** takes it out.
 - **Songs that went missing lately:** gone from the library in the last 30
   days and not back under another path (a song you moved isn't listed).
   **Look for It** searches the editor in case it came back retagged.
@@ -118,6 +122,29 @@ folders). The editor can only change files in folders you've allowed it to.
 
 To fix by hand instead, change the files with your usual tagger or file
 manager, then **Check Again**.
+
+## Junk in the lyrics
+
+Some rips carry something other than the song's words in the lyrics tag or the
+`.lrc` file beside it: a lyrics site's web page code (a `<script>` ad widget),
+a release group's link (such as `www.t.me/pmedia_music`), a bare site address,
+or an "Instrumental" placeholder standing in for a wordless track. DJINN
+ignores all of it, so none of it shows as the lyrics; when real words came with
+the junk it keeps the words, and a song left with none is looked up afresh.
+Each affected file is listed here with a note of what was found.
+
+**Clean Lyrics in Files** (at the top of this list) takes the junk out of the
+files themselves, all at once:
+
+- Junk sitting in front of real words is stripped and the words are kept.
+- A tag or `.lrc` that was only junk is emptied.
+- An "Instrumental" placeholder is taken out and the song is marked an
+  instrumental, so it isn't then listed under **No lyrics**.
+
+It writes only in folders you've allowed the editor to change (see
+[Library Editor](library-editor.md)); songs in view-only folders are left
+alone. The change is recorded in the editor's history, so **Undo** there puts
+the files back as they were. A row leaves this list once its file is clean.
 
 ## Possible duplicates
 

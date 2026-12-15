@@ -91,12 +91,27 @@ const PLAN_WISH_SECS: u64 = 30;
 
 pub type EngineSink = Box<dyn Fn(Command) + Send + Sync>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EqualizerSettings {
     pub enabled: bool,
     pub bands_db: [f32; BAND_HZ.len()],
     pub output_gain_db: f32,
+    /// Lower the output by the biggest band boost so the EQ never adds level
+    /// (and so a preset can't drive a loud song into the limiter). Defaults on,
+    /// including for settings saved before this field existed.
+    pub auto_headroom: bool,
+}
+
+impl Default for EqualizerSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            bands_db: [0.0; BAND_HZ.len()],
+            output_gain_db: 0.0,
+            auto_headroom: true,
+        }
+    }
 }
 
 impl EqualizerSettings {
@@ -113,6 +128,7 @@ impl EqualizerSettings {
             enabled: self.enabled,
             bands_db: self.bands_db,
             output_gain_db: self.output_gain_db,
+            auto_headroom: self.auto_headroom,
         }
     }
 }
@@ -163,6 +179,7 @@ fn parse_equalizer(saved: Option<&str>) -> EqualizerSettings {
         enabled: old.enabled,
         bands_db,
         output_gain_db: 0.0,
+        auto_headroom: true,
     }
 }
 

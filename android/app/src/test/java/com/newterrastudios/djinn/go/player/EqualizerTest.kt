@@ -48,13 +48,21 @@ class EqualizerTest {
     @Test
     fun aBoostedBandIsLouder() {
         val boosted = List(12) { if (EQ_BAND_HZ[it] == 1000) 6f else 0f }
-        val peak = peakOfTone(EqSettings(enabled = true, bandsDb = boosted))
+        val peak = peakOfTone(EqSettings(enabled = true, bandsDb = boosted, autoHeadroom = false))
         assertTrue("6 dB is about twice as loud: $peak", peak in 0.45f..0.55f)
     }
 
     @Test
+    fun autoHeadroomStopsABoostAddingLevel() {
+        val boosted = List(12) { if (EQ_BAND_HZ[it] == 1000) 6f else 0f }
+        val peak = peakOfTone(EqSettings(enabled = true, bandsDb = boosted, autoHeadroom = true))
+        // The +6 dB band is cut back to near the original 0.25, not lifted.
+        assertTrue("auto headroom keeps it near unity: $peak", peak in 0.22f..0.30f)
+    }
+
+    @Test
     fun peaksAreEasedNotClipped() {
-        val loud = EqSettings(enabled = true, bandsDb = List(12) { 12f }, outputGainDb = 6f)
+        val loud = EqSettings(enabled = true, bandsDb = List(12) { 12f }, outputGainDb = 6f, autoHeadroom = false)
         assertTrue("never past full scale", peakOfTone(loud) <= 1f)
     }
 
@@ -63,10 +71,14 @@ class EqualizerTest {
         assertEquals(EqSettings(), parseEqualizer(null))
         assertEquals(EqSettings(), parseEqualizer("nonsense"))
         val bands = List(12) { it - 3f }
+        // No fourth part: auto headroom defaults on.
         assertEquals(
             EqSettings(enabled = true, bandsDb = bands, outputGainDb = -2f),
             parseEqualizer("1;-2.0;${bands.joinToString(",")}"),
         )
+        // The fourth part carries auto headroom and round-trips off.
+        val off = EqSettings(enabled = true, bandsDb = bands, outputGainDb = -2f, autoHeadroom = false)
+        assertEquals(off, parseEqualizer("1;-2.0;${bands.joinToString(",")};0"))
         assertEquals(12f, parseEqualizer("0;0;${List(12) { 40f }.joinToString(",")}").bandsDb[0], 0f)
     }
 }

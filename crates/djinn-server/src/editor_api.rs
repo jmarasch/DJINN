@@ -745,6 +745,28 @@ async fn undo(
                 .map_err(|e| e.to_string())
                 .and_then(|r| r)
             }
+            "lyrics" => {
+                #[derive(Default, serde::Deserialize)]
+                struct Before {
+                    tag: Option<String>,
+                    sidecar: Option<String>,
+                }
+                let before: Before = serde_json::from_str(&edit.before).unwrap_or_default();
+                let path = edit.path.clone();
+                tokio::task::spawn_blocking(move || {
+                    let file = Path::new(&path);
+                    writer::replace_lyrics(file, before.tag.as_deref())?;
+                    if let Some(saved) = &before.sidecar {
+                        let lrc = file.with_extension("lrc");
+                        std::fs::copy(saved, &lrc).map_err(|e| e.to_string())?;
+                        let _ = std::fs::remove_file(saved);
+                    }
+                    Ok((path, "{}".to_owned(), "{}".to_owned()))
+                })
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|r| r)
+            }
             other => Err(format!("can't undo {other}")),
         };
         match result {

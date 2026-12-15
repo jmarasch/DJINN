@@ -105,6 +105,9 @@ internal fun EqualizerSettings(nav: Nav) {
             valueRange = EQ_MIN_OUTPUT_DB..EQ_MAX_OUTPUT_DB,
             modifier = Modifier.fillMaxWidth(),
         )
+        Toggle(t("eq.auto_headroom"), t("eq.auto_headroom_hint"), settings.autoHeadroom) {
+            change(settings.copy(autoHeadroom = it))
+        }
         TextButton(
             enabled = preset != "eq.flat" || settings.outputGainDb != 0f,
             onClick = { change(settings.copy(bandsDb = EQ_PRESETS.first().second, outputGainDb = 0f)) },

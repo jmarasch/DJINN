@@ -668,6 +668,7 @@ mod tests {
             enabled: true,
             bands_db: [0.0; 12],
             output_gain_db: -12.0,
+            auto_headroom: false,
         });
         let chunk = vec![0.5; 4800 * 2];
         for _ in 0..4 {

@@ -49,30 +49,71 @@ pub struct Found {
     pub plain: Option<String>,
     pub instrumental: bool,
     pub source: Source,
+    /// Set when the lyrics field held something that isn't the song's words: a
+    /// scraper's web page code, a release group's watermark (a Telegram or web
+    /// link), or a placeholder like "Instrumental". Holds a short description,
+    /// so it can be shown as a problem and the file offered for cleaning. When
+    /// the junk was all there was, `synced` and `plain` are both `None` (the
+    /// song counts as having no lyrics and is looked up afresh); when real words
+    /// came with it, they are kept and this still flags the file.
+    pub promo: Option<String>,
 }
 
 impl Found {
-    /// Sorts text into timed or plain. Blank text is nothing.
+    /// Sorts text into timed or plain. Blank text is nothing. Scraper code, a
+    /// release group's watermark or a placeholder standing in for absent words
+    /// is taken out and noted in `promo`: when words remain they are kept, and
+    /// when nothing does the song counts as having no lyrics.
     pub(crate) fn from_text(text: &str, source: Source) -> Option<Found> {
         let text = text.trim_start_matches('\u{feff}').trim();
         if text.is_empty() {
             return None;
         }
-        Some(if is_timed(text) {
-            Found {
-                plain: Some(plain_of(text)),
-                synced: Some(text.to_owned()),
-                instrumental: false,
-                source,
-            }
+        // A scraper's or ad network's code pasted in with (or instead of) the
+        // words: drop those lines, and what's left is the words or nothing.
+        let script = text.lines().find(|l| is_script_line(l));
+        let body: String = text
+            .lines()
+            .filter(|l| !is_script_line(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let body = body.trim();
+        let placeholder = placeholder(body);
+
+        // What in here isn't the song's words.
+        let junk = script
+            .map(|l| format!("web page code: {}", shorten(l, 60)))
+            .or_else(|| promo_watermark(body))
+            .or_else(|| placeholder.as_ref().map(|(p, _)| p.clone()));
+
+        // The words left once the junk is gone.
+        let words = if body.is_empty() || promo_watermark(body).is_some() || placeholder.is_some() {
+            None
+        } else if is_timed(body) {
+            Some((Some(body.to_owned()), Some(plain_of(body))))
         } else {
-            Found {
-                synced: None,
-                plain: Some(clean(text)?),
+            clean(body).map(|p| (None, Some(p)))
+        };
+
+        match (words, junk) {
+            (Some((synced, plain)), promo) => Some(Found {
+                synced,
+                plain,
                 instrumental: false,
                 source,
-            }
-        })
+                promo,
+            }),
+            // Nothing but junk: no lyrics, and an "Instrumental" placeholder
+            // says the song is an instrumental.
+            (None, Some(mark)) => Some(Found {
+                synced: None,
+                plain: None,
+                instrumental: placeholder.is_some_and(|(_, inst)| inst),
+                source,
+                promo: Some(mark),
+            }),
+            (None, None) => None,
+        }
     }
 
     /// The text that's searched: the plain words.
@@ -83,6 +124,130 @@ impl Found {
 
 /// Said by lyrics sites in place of the full words: the rest is only an excerpt.
 const EXCERPT_NOTICES: [&str; 1] = ["we are not licensed to display the full lyrics"];
+
+/// A watermark is a few short lines at most; real lyrics are many.
+const MAX_PROMO_LINES: usize = 4;
+/// A line of the watermark that isn't a link may carry a short label
+/// ("Downloaded from", "PMEDIA"); more real words than this means lyrics.
+const PROMO_LABEL_WORDS: usize = 3;
+
+/// A release group's watermark instead of the song's words: PMEDIA and others
+/// stamp a Telegram or web link (for example `www.t.me/pmedia_music`) into the
+/// lyrics tag or a `.lrc` file. Returns the text when the whole thing is only
+/// such a watermark (every line is a link or a short label and at least one
+/// link is present), so it can be shown as a problem while the lyrics count as
+/// none and are looked up afresh. Real lyrics, even with a trailing credit
+/// line, are not a watermark (their lines have words and no link).
+pub fn promo_watermark(text: &str) -> Option<String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.is_empty() || lines.len() > MAX_PROMO_LINES {
+        return None;
+    }
+    let mut has_link = false;
+    for line in &lines {
+        if line.split_whitespace().any(is_link_token) {
+            has_link = true;
+        } else if line.split_whitespace().count() > PROMO_LABEL_WORDS {
+            return None;
+        }
+    }
+    has_link.then(|| lines.join(" "))
+}
+
+/// A token that is a web link, a Telegram link or an `@handle`.
+fn is_link_token(token: &str) -> bool {
+    let t = token
+        .to_ascii_lowercase()
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '(' | ')' | '[' | ']' | '<' | '>' | '"' | '\'' | ',' | '|' | '•' | '*' | '.'
+            )
+        })
+        .to_owned();
+    if t.len() < 2 {
+        return false;
+    }
+    if t.contains("t.me") || t.contains("://") || t.contains("telegram") || t.starts_with("www.") {
+        return true;
+    }
+    if t.starts_with('@') && t[1..].chars().any(|c| c.is_ascii_alphanumeric()) {
+        return true;
+    }
+    // A bare domain like "site.me/x": a name, a dot, a known ending.
+    let host = t.split('/').next().unwrap_or(&t);
+    host.rsplit_once('.').is_some_and(|(name, tld)| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+            && matches!(
+                tld,
+                "me" | "com" | "net" | "org" | "ru" | "io" | "co" | "tv" | "info" | "biz" | "cc"
+            )
+    })
+}
+
+/// Placeholder words some taggers leave in the lyrics field when a song has
+/// none; matched only when they are the whole of the text, so a `(Instrumental)`
+/// line inside real lyrics stays.
+const PLACEHOLDERS: [&str; 7] = [
+    "instrumental",
+    "no lyrics",
+    "no lyric",
+    "no lyrics available",
+    "lyrics not available",
+    "lyrics unavailable",
+    "lyrics not found",
+];
+
+/// A line of a scraper's or ad network's code (what lyrics sites embed next to
+/// the words): none of these ever appear in a song's own words.
+fn is_script_line(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    [
+        "<script",
+        "adunit_id",
+        "div_id",
+        "googletag",
+        "musixmatch",
+        "lyricfind",
+        "pagead",
+        "document.getelement",
+        "function()",
+    ]
+    .iter()
+    .any(|s| l.contains(s))
+}
+
+/// When the whole text is only a stand-in for absent lyrics: the placeholder as
+/// written, and whether it marks the song an instrumental.
+fn placeholder(text: &str) -> Option<(String, bool)> {
+    let t = text.trim();
+    if t.is_empty() || t.lines().nth(1).is_some() {
+        return None;
+    }
+    let key = t
+        .trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '.' | '!' | '*' | ' '))
+        .to_ascii_lowercase();
+    PLACEHOLDERS
+        .contains(&key.as_str())
+        .then(|| (t.to_owned(), key == "instrumental"))
+}
+
+/// Text put on one line and cut to `max` characters, with an ellipsis when cut.
+fn shorten(text: &str, max: usize) -> String {
+    let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() <= max {
+        return t;
+    }
+    let cut: String = t.chars().take(max).collect();
+    format!("{}...", cut.trim_end())
+}
 
 /// Plain lyrics as tagging tools copied them off web pages: scripts, HTML tags,
 /// wiki templates and entities taken out, `<br>` kept as a line break. An
@@ -302,13 +467,19 @@ pub fn sidecar(song: &Path) -> Option<PathBuf> {
 }
 
 /// Lyrics on disk: the `.lrc` beside the song first, then its tags (timed
-/// ones before plain). Reads files only.
+/// ones before plain). Reads files only. Real lyrics win over a watermark
+/// wherever both turn up, so the watermark is only returned when it's all
+/// there is.
 pub fn local(song: &Path) -> Option<Found> {
+    let mut promo: Option<Found> = None;
     if let Some(found) = sidecar(song)
         .and_then(|p| std::fs::read(p).ok())
         .and_then(|bytes| Found::from_text(&String::from_utf8_lossy(&bytes), Source::Lrc))
     {
-        return Some(found);
+        if found.promo.is_none() {
+            return Some(found);
+        }
+        promo = Some(found);
     }
     let file = std::panic::catch_unwind(|| lofty::read_from_path(song))
         .ok()?
@@ -323,7 +494,43 @@ pub fn local(song: &Path) -> Option<Found> {
     }
     // Timed text wins over plain when a file has both.
     texts.sort_by_key(|t| !is_timed(t));
-    texts.iter().find_map(|t| Found::from_text(t, Source::File))
+    for text in &texts {
+        if let Some(found) = Found::from_text(text, Source::File) {
+            if found.promo.is_none() {
+                return Some(found);
+            }
+            promo.get_or_insert(found);
+        }
+    }
+    promo
+}
+
+/// What a file's lyrics field holds once any junk is taken out, for cleaning
+/// the file: the words to keep (None when it was only junk) and a short note of
+/// the junk (None when the text was only the song's words).
+pub struct Cleaned {
+    pub kept: Option<String>,
+    pub junk: Option<String>,
+    /// True when the junk was an "Instrumental" placeholder, so the song can be
+    /// marked an instrumental once the placeholder is taken out.
+    pub instrumental: bool,
+}
+
+/// Separates the song's words from any junk around them in a lyrics tag or
+/// `.lrc` body (a scraper's web page code, a watermark, a placeholder).
+pub fn clean_junk(text: &str) -> Cleaned {
+    match Found::from_text(text, Source::File) {
+        None => Cleaned {
+            kept: None,
+            junk: None,
+            instrumental: false,
+        },
+        Some(f) => Cleaned {
+            kept: f.synced.or(f.plain),
+            junk: f.promo,
+            instrumental: f.instrumental,
+        },
+    }
 }
 
 /// What an export file holds: the timed LRC when there is one, otherwise
@@ -428,6 +635,7 @@ impl Lrclib {
                 plain: None,
                 instrumental: true,
                 source: Source::Lrclib,
+                promo: None,
             }));
         }
         let synced = song.synced.filter(|s| is_timed(s));
@@ -443,6 +651,7 @@ impl Lrclib {
             plain,
             instrumental: false,
             source: Source::Lrclib,
+            promo: None,
         }))
     }
 }
@@ -557,6 +766,97 @@ mod tests {
         let excerpt = "Hide you[...]\n\nUnfortunately, we are not licensed to display the full lyrics for this song at the moment. Until then, how about a ?[<span style=\"font-size:80%;\">]";
         assert_eq!(clean(excerpt), None);
         assert_eq!(Found::from_text(excerpt, Source::File), None);
+    }
+
+    #[test]
+    fn a_release_group_watermark_counts_as_no_lyrics() {
+        // The real PMEDIA case: one bare link line.
+        assert_eq!(
+            promo_watermark("www.t.me/pmedia_music").as_deref(),
+            Some("www.t.me/pmedia_music")
+        );
+        // A short label line beside the link is still a watermark.
+        assert_eq!(
+            promo_watermark("Downloaded from\nwww.t.me/pmedia_music").as_deref(),
+            Some("Downloaded from www.t.me/pmedia_music")
+        );
+        assert!(promo_watermark("https://t.me/somepack\n@somepack").is_some());
+        assert!(promo_watermark("Join us: site.me/x").is_some());
+        // Real lyrics are not a watermark, even with a trailing credit line.
+        assert_eq!(
+            promo_watermark("Is this the real life\nIs this just fantasy\nCaught in a landslide"),
+            None
+        );
+        assert_eq!(
+            promo_watermark("I walk this road alone tonight\nwww.lyrics.com"),
+            None
+        );
+        // No link at all: not a watermark.
+        assert_eq!(promo_watermark("Hey\nHo\nLet's go"), None);
+        // Read as a promo marker with no words.
+        let found = Found::from_text("www.t.me/pmedia_music", Source::File).unwrap();
+        assert_eq!(
+            (found.synced, found.plain, found.promo.as_deref()),
+            (None, None, Some("www.t.me/pmedia_music"))
+        );
+    }
+
+    #[test]
+    fn junk_in_the_lyrics_field_is_taken_out_and_flagged() {
+        // An ad/scraper script pasted in front of the real words: the words are
+        // kept, and the file is flagged so the junk can be cleaned out.
+        let text =
+            "<script>(function() {var opts = {artist: \"Band\",adunit_id: 393};})();</script>\n\
+                    and the melody feels like it's trapped inside\nall I need is a bit of light";
+        let found = Found::from_text(text, Source::File).unwrap();
+        assert_eq!(
+            found.plain.as_deref(),
+            Some("and the melody feels like it's trapped inside\nall I need is a bit of light")
+        );
+        assert!(found
+            .promo
+            .as_deref()
+            .is_some_and(|p| p.contains("web page code")));
+        assert!(!found.instrumental);
+
+        // A script with nothing after it: no words, flagged.
+        let only =
+            Found::from_text("<script>var opts={adunit_id:1};</script>", Source::File).unwrap();
+        assert_eq!((only.synced, only.plain), (None, None));
+        assert!(only.promo.is_some());
+
+        // A bare lyrics-site address as the whole tag: no words, flagged.
+        let site = Found::from_text("hiphopa.net", Source::File).unwrap();
+        assert_eq!((site.synced.is_none(), site.plain.is_none()), (true, true));
+        assert_eq!(site.promo.as_deref(), Some("hiphopa.net"));
+
+        // An "Instrumental" placeholder: no words, flagged, marked instrumental.
+        for p in ["Instrumental", "(Instrumental)", "instrumental"] {
+            let f = Found::from_text(p, Source::File).unwrap();
+            assert_eq!((f.synced, f.plain), (None, None));
+            assert!(f.instrumental, "{p}");
+            assert!(f.promo.is_some(), "{p}");
+        }
+        // "No lyrics" placeholder: no words, flagged, not instrumental.
+        let none = Found::from_text("No lyrics available", Source::File).unwrap();
+        assert!(none.plain.is_none() && !none.instrumental && none.promo.is_some());
+
+        // A "(Instrumental)" line inside real lyrics stays and isn't junk.
+        let within = Found::from_text(
+            "(Instrumental)\nTequila\n(Instrumental)\nTequila!",
+            Source::File,
+        )
+        .unwrap();
+        assert_eq!(
+            within.plain.as_deref(),
+            Some("(Instrumental)\nTequila\n(Instrumental)\nTequila!")
+        );
+        assert!(within.promo.is_none());
+
+        // Ordinary lyrics are untouched and unflagged.
+        let clean =
+            Found::from_text("Is this the real life\nIs this just fantasy", Source::File).unwrap();
+        assert!(clean.promo.is_none() && clean.plain.is_some());
     }
 
     #[test]

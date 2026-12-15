@@ -70,6 +70,11 @@ pub enum ProblemKind {
     Vanished,
     /// Lyrics an AI made by listening (guesses worth checking).
     AiLyrics,
+    /// The lyrics field held something other than the song's words: a scraper's
+    /// web page code, a release group's watermark (a Telegram or web link), or
+    /// an "Instrumental" placeholder. Real words that came with it are kept; the
+    /// file is flagged so the junk can be taken out of it.
+    JunkLyrics,
     /// A variable bit rate MP3 with no length header (found by the thorough
     /// check), so players other than DJINN show the wrong length.
     NoLengthHeader,
@@ -80,7 +85,7 @@ pub enum ProblemKind {
 }
 
 impl ProblemKind {
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 32] = [
         Self::MissingFolder,
         Self::Unreadable,
         Self::BadName,
@@ -110,6 +115,7 @@ impl ProblemKind {
         Self::NoLoudness,
         Self::Vanished,
         Self::AiLyrics,
+        Self::JunkLyrics,
         Self::NoLengthHeader,
         Self::MessyGenres,
     ];
@@ -154,6 +160,7 @@ impl ProblemKind {
             Self::NoLoudness => "no_loudness",
             Self::Vanished => "vanished",
             Self::AiLyrics => "ai_lyrics",
+            Self::JunkLyrics => "junk_lyrics",
             Self::NoLengthHeader => "no_length_header",
             Self::MessyGenres => "messy_genres",
         }
@@ -461,7 +468,8 @@ macro_rules! no_lyrics_from {
     () => {
         "FROM tracks t LEFT JOIN lyrics l ON l.track_id = t.id
          WHERE t.removed_at IS NULL
-           AND (l.track_id IS NULL OR (l.source = 'none' AND l.instrumental = 0))"
+           AND (l.track_id IS NULL
+                OR (l.source = 'none' AND l.instrumental = 0 AND l.promo IS NULL))"
     };
 }
 macro_rules! no_loudness_from {
@@ -484,6 +492,21 @@ macro_rules! ai_lyrics_detail {
          || ' (' || coalesce(l.ai_model, 'AI')
          || CASE WHEN l.ai_match IS NOT NULL THEN ', match ' || l.ai_match || '%' ELSE '' END
          || ')' || CASE WHEN l.import_name IS NOT NULL THEN ', from ' || l.import_name ELSE '' END"
+    };
+}
+/// Songs whose lyrics field held junk, not the song's words: a scraper's web
+/// page code, a release group's watermark or an "Instrumental" placeholder,
+/// kept in `promo`. Any real words that came with it are saved and shown as
+/// usual; this lists the file so the junk can be taken out of it.
+macro_rules! junk_lyrics_from {
+    () => {
+        "FROM lyrics l JOIN tracks t ON t.id = l.track_id
+         WHERE t.removed_at IS NULL AND l.promo IS NOT NULL"
+    };
+}
+macro_rules! junk_lyrics_detail {
+    () => {
+        "'Not the song''s words: ' || l.promo"
     };
 }
 macro_rules! vanished_from {
@@ -779,6 +802,7 @@ impl Store {
             K::NoLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", no_lyrics_from!())),
             K::NoLoudness => sqlx::query_scalar(concat!("SELECT COUNT(*) ", no_loudness_from!())),
             K::AiLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", ai_lyrics_from!())),
+            K::JunkLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", junk_lyrics_from!())),
             K::Vanished => sqlx::query_scalar(concat!("SELECT COUNT(*) ", vanished_from!()))
                 .bind(vanished_since()),
             K::ArtistVariants => {
@@ -1019,6 +1043,11 @@ impl Store {
             K::AiLyrics => sqlx::query_as(concat!(
                 song_columns!(ai_lyrics_detail!(), "l.imported_at"),
                 ai_lyrics_from!(),
+                " ORDER BY t.path LIMIT ? OFFSET ?"
+            )),
+            K::JunkLyrics => sqlx::query_as(concat!(
+                song_columns!(junk_lyrics_detail!(), "l.updated_at"),
+                junk_lyrics_from!(),
                 " ORDER BY t.path LIMIT ? OFFSET ?"
             )),
             K::Vanished => sqlx::query_as(concat!(

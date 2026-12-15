@@ -16,6 +16,10 @@ pub struct EqualizerConfig {
     pub enabled: bool,
     pub bands_db: [f32; BAND_HZ.len()],
     pub output_gain_db: f32,
+    /// Lower the output by the largest band boost so the equalizer can never
+    /// add level to a track (it can only cut), which keeps a boost from
+    /// driving a loud song into the limiter. On by default.
+    pub auto_headroom: bool,
 }
 
 impl Default for EqualizerConfig {
@@ -24,7 +28,25 @@ impl Default for EqualizerConfig {
             enabled: false,
             bands_db: [0.0; BAND_HZ.len()],
             output_gain_db: 0.0,
+            auto_headroom: true,
         }
+    }
+}
+
+impl EqualizerConfig {
+    /// dB to subtract from the output so the biggest boosted band ends at
+    /// unity: the equalizer never amplifies, only shapes and attenuates. Zero
+    /// when auto headroom is off or no band is boosted.
+    fn headroom_db(&self) -> f32 {
+        if !self.auto_headroom {
+            return 0.0;
+        }
+        -self
+            .bands_db
+            .iter()
+            .copied()
+            .filter(|gain| gain.is_finite())
+            .fold(0.0_f32, f32::max)
     }
 }
 
@@ -102,10 +124,13 @@ impl Bank {
         } else {
             0.0
         };
+        // The auto-headroom cut is applied after the clamp so a full boost is
+        // never lost to it; it only ever lowers the level.
+        let gain = f64::from(gain) + f64::from(config.headroom_db());
         Self {
             filters,
             active,
-            output_gain: 10.0_f64.powf(f64::from(gain) / 20.0),
+            output_gain: 10.0_f64.powf(gain / 20.0),
         }
     }
 
@@ -244,6 +269,7 @@ mod tests {
             enabled: true,
             bands_db: [0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
             output_gain_db: 0.0,
+            auto_headroom: false,
         };
         let bass = rms_after_filter(64.0, config);
         let mid = rms_after_filter(1_000.0, config);
@@ -261,11 +287,46 @@ mod tests {
             enabled: true,
             bands_db: [0.0; BAND_HZ.len()],
             output_gain_db: 6.0,
+            auto_headroom: false,
         };
         let boosted = rms_after_filter(1_000.0, config);
         let flat = rms_after_filter(1_000.0, EqualizerConfig::default());
         assert!(boosted > flat * 1.8);
         assert!(soft_limit(100.0) <= 1.0);
         assert!(soft_limit(-100.0) >= -1.0);
+    }
+
+    #[test]
+    fn auto_headroom_keeps_a_boost_from_adding_level() {
+        let bands = [0.0, 9.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let flat = rms_after_filter(64.0, EqualizerConfig::default());
+        let with = rms_after_filter(
+            64.0,
+            EqualizerConfig {
+                enabled: true,
+                bands_db: bands,
+                output_gain_db: 0.0,
+                auto_headroom: true,
+            },
+        );
+        let without = rms_after_filter(
+            64.0,
+            EqualizerConfig {
+                enabled: true,
+                bands_db: bands,
+                output_gain_db: 0.0,
+                auto_headroom: false,
+            },
+        );
+        // With auto headroom the +9 dB band ends near unity instead of lifting
+        // the level, so it stays close to flat and well below the raw boost.
+        assert!(
+            with <= flat * 1.15,
+            "auto headroom should not add level: {with} vs {flat}"
+        );
+        assert!(
+            with < without * 0.6,
+            "auto headroom should cut the boost: {with} vs {without}"
+        );
     }
 }

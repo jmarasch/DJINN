@@ -97,6 +97,8 @@ pub struct ScanState {
     pub lookup_running: AtomicBool,
     /// Asking the genre sources about albums.
     pub genres: crate::genre_sources::Job,
+    /// Taking junk out of songs' lyrics tags and `.lrc` files.
+    pub lyrics_clean: crate::problems_api::CleanJob,
     /// "Recheck all" was asked for during a lookup; run it next.
     pub lookup_force_next: AtomicBool,
     /// How the last lookup went, and when it finished (Unix ms).

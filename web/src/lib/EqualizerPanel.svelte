@@ -30,7 +30,12 @@
     { id: 'bright', label: 'eq.bright', gains: [0, 0, 0, 0, 0, 0, 1, 2, 2, 3, 3, 2] },
   ]
 
-  let settings = $state<EqualizerSettings>({ enabled: false, bands_db: Array(12).fill(0), output_gain_db: 0 })
+  let settings = $state<EqualizerSettings>({
+    enabled: false,
+    bands_db: Array(12).fill(0),
+    output_gain_db: 0,
+    auto_headroom: true,
+  })
   let loaded = $state(false)
   let saving = $state(false)
   let timer: ReturnType<typeof setTimeout>
@@ -57,6 +62,7 @@
         enabled: settings.enabled,
         bands_db: [...settings.bands_db],
         output_gain_db: settings.output_gain_db,
+        auto_headroom: settings.auto_headroom,
       }
       pending++
       saving = true
@@ -119,6 +125,13 @@
       <span>{t('eq.output_level')} <span class="gain">{formatted(settings.output_gain_db)}</span></span>
       <input type="range" min="-12" max="6" step="0.5" bind:value={settings.output_gain_db} oninput={() => save(250)} />
     </label>
+    <label class="auto-headroom">
+      <input type="checkbox" bind:checked={settings.auto_headroom} onchange={() => save()} />
+      <span>
+        {t('eq.auto_headroom')}
+        <span class="small muted">{t('eq.auto_headroom_hint')}</span>
+      </span>
+    </label>
     <p class="small muted status" aria-live="polite">{saving ? t('eq.saving') : settings.enabled ? t('eq.applies') : t('eq.turn_on')}</p>
   {/if}
 </section>
@@ -130,6 +143,21 @@
     justify-content: space-between;
     align-items: center;
     gap: 12px;
+  }
+
+  .auto-headroom {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .auto-headroom input {
+    margin-top: 3px;
+  }
+
+  .auto-headroom .small {
+    display: block;
   }
 
   h2 { margin: 0; }

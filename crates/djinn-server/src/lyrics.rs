@@ -163,6 +163,38 @@ fn to_new(found: &Found) -> NewLyrics<'_> {
     }
 }
 
+/// Stores what reading a song's file found. Nothing but junk (a watermark, web
+/// page code, an "Instrumental" placeholder) counts as no lyrics, kept as a
+/// problem and looked up afresh; real words are saved, and when junk came with
+/// them the file is still flagged so it can be cleaned. Shared by the read job
+/// and the lyrics cleanup, which re-stores from the cleaned file.
+pub(crate) async fn store_found(
+    store: &djinn_store::Store,
+    id: i64,
+    mtime: i64,
+    found: Option<&Found>,
+) -> anyhow::Result<()> {
+    let has_words = found.is_some_and(|f| f.plain.is_some() || f.synced.is_some());
+    let junk = found.and_then(|f| f.promo.as_deref());
+    if !has_words {
+        if let Some(mark) = junk {
+            let instrumental = found.is_some_and(|f| f.instrumental);
+            store
+                .note_junk_lyrics(id, mtime, mark, instrumental)
+                .await?;
+            return Ok(());
+        }
+    }
+    let new = found.map(to_new).unwrap_or(NewLyrics::NONE);
+    store.save_read_lyrics(id, mtime, &new).await?;
+    if has_words {
+        if let Some(mark) = junk {
+            store.note_lyrics_junk(id, mark).await?;
+        }
+    }
+    Ok(())
+}
+
 async fn read_files(state: &AppState) -> anyhow::Result<()> {
     loop {
         let batch = state.store.lyrics_to_read(READ_BATCH).await?;
@@ -188,11 +220,7 @@ async fn read_files(state: &AppState) -> anyhow::Result<()> {
         })
         .await?;
         for (song, result) in batch.iter().zip(results) {
-            let new = result.as_ref().map(to_new).unwrap_or(NewLyrics::NONE);
-            state
-                .store
-                .save_read_lyrics(song.id, song.mtime, &new)
-                .await?;
+            store_found(&state.store, song.id, song.mtime, result.as_ref()).await?;
         }
         tell(state, false).await;
     }

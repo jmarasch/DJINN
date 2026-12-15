@@ -21,9 +21,17 @@ timed ones.
 4. **Lyrics you import** from a zip (below).
 5. **Lyrics an AI made** by listening (below). These rank last.
 
-DJINN keeps lyrics in its own database and never writes them into your music
-files. Lyrics are read after DJINN starts and after each library check, in
-the background; the Library tab's progress shows it.
+DJINN keeps lyrics in its own database and does not change your music files
+when it reads them. Lyrics are read after DJINN starts and after each library
+check, in the background; the Library tab's progress shows it.
+
+If the lyrics tag or `.lrc` holds something that isn't the song's words (a
+lyrics site's web page code, a release group's link, or an "Instrumental"
+placeholder), DJINN ignores it rather than showing it, keeping any real words
+that came with it. Those files are listed under Library problems as
+**Junk in the lyrics**, where **Clean Lyrics in Files** can take the junk out
+of the files themselves. See
+[Junk in the lyrics](library-problems.md#junk-in-the-lyrics).
 
 ## The Lyrics card
 

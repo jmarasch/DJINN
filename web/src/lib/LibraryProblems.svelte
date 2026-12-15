@@ -8,8 +8,9 @@
   import { app, toast } from './state.svelte'
   import { locale, t } from './i18n.svelte'
   import { parseReports, reportShort } from './reports'
+  import { unlocked } from './protected.svelte'
   import QuarantineWindow from './QuarantineWindow.svelte'
-  import type { Mp3Check, ProblemCount, ProblemItem, ProblemKind, ProblemSummary } from './types'
+  import type { LyricsClean, Mp3Check, ProblemCount, ProblemItem, ProblemKind, ProblemSummary } from './types'
 
   /** A problem kind's name and what to do about it (`prob.<kind>`, `prob.<kind>_hint`). */
   const about = (kind: ProblemKind) => ({ label: t(`prob.${kind}`), hint: t(`prob.${kind}_hint`) })
@@ -176,6 +177,34 @@
     }
   }
 
+  let cleaning = $state<LyricsClean | null>(null)
+
+  async function pollClean() {
+    try {
+      cleaning = await api.lyricsCleanStatus()
+    } catch {
+      /* status is best effort */
+    }
+  }
+
+  async function cleanLyrics() {
+    try {
+      await unlocked(() => api.cleanLyrics())
+      toast(t('prob.cleaning'))
+      await pollClean()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('common.start_failed'), true)
+    }
+  }
+
+  $effect(() => {
+    void pollClean()
+    const timer = setInterval(() => {
+      if (cleaning?.running) void pollClean().then(load)
+    }, 3000)
+    return () => clearInterval(timer)
+  })
+
   const folder = (path: string) => path.replace(/[\\/][^\\/]*$/, '')
   const name = (path: string) => path.replace(/^.*[\\/]/, '')
 </script>
@@ -197,6 +226,16 @@
           {/if}
           {#if k.kind === 'no_length_header'}
             <button class="small-button" onclick={mp3Again}>{t('prob.read_again')}</button>
+          {/if}
+          {#if k.kind === 'junk_lyrics'}
+            <button class="small-button" onclick={cleanLyrics} disabled={cleaning?.running}>
+              {t('prob.clean_lyrics')}
+            </button>
+            {#if cleaning?.running}
+              <span class="small muted">{t('prob.cleaning_n', { done: n(cleaning.done), total: n(cleaning.total) })}</span>
+            {:else if cleaning?.finished_at && cleaning.cleaned > 0}
+              <span class="small muted">{t('prob.cleaned_n', { cleaned: n(cleaning.cleaned) })}</span>
+            {/if}
           {/if}
           <button class="small-button" onclick={() => setHidden(k.kind, true)}>{t('prob.hide')}</button>
         </div>

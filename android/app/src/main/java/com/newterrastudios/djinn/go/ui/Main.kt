@@ -58,6 +58,7 @@ import com.newterrastudios.djinn.go.data.GoApi
 import com.newterrastudios.djinn.go.data.MilkStore
 import com.newterrastudios.djinn.go.data.OfflineStore
 import com.newterrastudios.djinn.go.data.Prefs
+import com.newterrastudios.djinn.go.player.artUrl
 import com.newterrastudios.djinn.go.player.CastState
 import com.newterrastudios.djinn.go.data.Track
 import com.newterrastudios.djinn.go.player.PlayerState
@@ -408,7 +409,7 @@ private fun MiniPlayer(nav: Nav) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Art(item.mediaMetadata.artworkUri?.toString(), 44.dp)
+            Art(item.artUrl, 44.dp)
             Column(Modifier.weight(1f)) {
                 Text(item.mediaMetadata.title?.toString() ?: "", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
