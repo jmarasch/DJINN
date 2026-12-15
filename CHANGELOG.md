@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026.12.14 (December 14, 2026)
+
+### Lyrics
+
+- **See a song's lyrics anywhere.** A Lyrics item in the song menu (party app, DJINN GO and the Android app) opens the words on demand, not only while the song is playing.
+- **Edit a song's lyrics in the Library Editor.** Click a song's Lyrics cell to type or paste the words, or paste `[mm:ss]` lines to keep them timed. The edit is saved in DJINN and a library re-scan or online lookup never overwrites it; clearing the box lets the song's own lyrics be read again. A **Write to File** button also writes the words into the song file (folders set to Read and Write), undoable from the editor's history.
+- **Junk in the lyrics is caught and can be cleaned.** DJINN flags a scraper's web page code, a release group's watermark and "Instrumental" or "No lyrics" placeholders in the lyrics field, lists them under Library Problems, and **Clean Lyrics in Files** strips the junk while keeping any real words (an all-junk tag or `.lrc` is emptied, a wordless song is marked instrumental).
+
+### Equalizer
+
+- **Auto headroom: presets no longer overdrive loud songs.** The equalizer lowers its own output by its biggest band boost (on by default), so it can shape and attenuate the sound but never add level, and no song clips because of the equalizer. A toggle turns it off for the full boost. In the party, casts, nodes, web GO and Android.
+- **The web equalizer no longer silences playback in Firefox.** Turning it on used to cut all sound until a page reload; it now works in Firefox as in other browsers.
+
+### DJINN GO
+
+- **The player cover loads reliably again** instead of sometimes showing the grey placeholder until you moved to another screen and back.
+
 ## 2026.12.13 (December 13, 2026)
 
 ### Admin
