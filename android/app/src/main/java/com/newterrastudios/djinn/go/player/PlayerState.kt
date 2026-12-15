@@ -37,12 +37,23 @@ private const val WILD_SEED = -1L
 
 private const val ARTIST_ID = "com.newterrastudios.djinn.go.artist_id"
 private const val ALBUM_ID = "com.newterrastudios.djinn.go.album_id"
+private const val ART_URL = "com.newterrastudios.djinn.go.art_url"
 
 /** The song's artist on the server in use, if it can be opened there. */
 val MediaItem.artistId: Long? get() = libraryId(ARTIST_ID)
 
 /** The song's album on the server in use, if it can be opened there. */
 val MediaItem.albumId: Long? get() = libraryId(ALBUM_ID)
+
+/**
+ * The web address of the song's picture, for the app's own screens. The
+ * artwork URI is a content:// address for Android Auto, whose car screens load
+ * no other; but that provider fetches on first use and isn't meant for on-screen
+ * loads, so the app's screens read the plain web URL here and fall back to the
+ * artwork URI (kept songs from another server have neither).
+ */
+val MediaItem.artUrl: String? get() =
+    mediaMetadata.extras?.getString(ART_URL) ?: mediaMetadata.artworkUri?.toString()
 
 private fun MediaItem.libraryId(key: String): Long? =
     mediaMetadata.extras?.takeIf { it.containsKey(key) }?.getLong(key)
@@ -61,6 +72,8 @@ fun Track.toMediaItem(api: GoApi): MediaItem = MediaItem.Builder()
                 Bundle().apply {
                     artistId?.let { putLong(ARTIST_ID, it) }
                     albumId?.let { putLong(ALBUM_ID, it) }
+                    // The web picture address, for the app's own screens.
+                    api.artUrl(artHash, 512)?.let { putString(ART_URL, it) }
                 },
             )
             // A library list is refused without these.

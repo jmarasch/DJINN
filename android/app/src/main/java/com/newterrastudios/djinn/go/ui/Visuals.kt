@@ -69,6 +69,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.common.util.UnstableApi
 import com.newterrastudios.djinn.go.player.COLORS_CUSTOM
 import com.newterrastudios.djinn.go.player.COLORS_ROTATE
+import com.newterrastudios.djinn.go.player.artUrl
 import com.newterrastudios.djinn.go.player.binBands
 import com.newterrastudios.djinn.go.player.hueToRgb
 import com.newterrastudios.djinn.go.player.rotatedHue
@@ -384,7 +385,7 @@ fun FullScreen(nav: Nav, cover: Boolean) {
             if (controls) controls = false else touched++
         }
         if (cover) {
-            val art = player.current?.mediaMetadata?.artworkUri?.toString()
+            val art = player.current?.artUrl
             Icon(
                 Icons.Default.Album,
                 contentDescription = null,

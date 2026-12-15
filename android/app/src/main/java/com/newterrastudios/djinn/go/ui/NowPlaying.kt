@@ -18,6 +18,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import com.newterrastudios.djinn.go.player.albumId
+import com.newterrastudios.djinn.go.player.artUrl
 import com.newterrastudios.djinn.go.player.artistId
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -246,7 +247,7 @@ fun NowPlayingScreen(nav: Nav) {
                     // The cover in a neon frame.
                     Box(Modifier.neon(RoundedCornerShape(18.dp), strong = true)) {
                         Art(
-                            item.mediaMetadata.artworkUri?.toString(),
+                            item.artUrl,
                             280.dp,
                             shape = RoundedCornerShape(17.dp),
                             modifier = Modifier.padding(1.dp).clickable { nav.push(Screen.Cover) },
@@ -454,7 +455,7 @@ fun NowPlayingScreen(nav: Nav) {
                     Row2(
                         title = title,
                         subtitle = entry.item.mediaMetadata.artist?.toString(),
-                        art = { Art(entry.item.mediaMetadata.artworkUri?.toString(), 44.dp) },
+                        art = { Art(entry.item.artUrl, 44.dp) },
                         onClick = { player.jumpTo(entry.index) },
                         end = {
                             IconButton(onClick = { player.remove(entry.index) }) {
