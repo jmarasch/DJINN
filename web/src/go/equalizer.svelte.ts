@@ -86,7 +86,11 @@ function build() {
     limiter.ratio.value = 20
     limiter.attack.value = 0.003
     limiter.release.value = 0.25
-    filters.reduce<AudioNode>((from, to) => (from.connect(to), to), filters[0])
+    // Chain each filter into the next. No initial value, so the fold starts
+    // from the first filter: passing filters[0] here would connect it to
+    // itself, a feedback cycle that Firefox mutes (no sound) and Chromium just
+    // lets colour the low end.
+    filters.reduce((from, to) => (from.connect(to), to))
     filters[filters.length - 1].connect(level).connect(limiter).connect(ctx.destination)
     for (const element of elements) ctx.createMediaElementSource(element).connect(filters[0])
     context = ctx
