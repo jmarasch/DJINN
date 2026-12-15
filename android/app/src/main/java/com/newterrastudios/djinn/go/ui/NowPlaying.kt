@@ -529,6 +529,7 @@ fun SongMenu(track: Track, nav: Nav) {
     var kept by remember { mutableStateOf<OfflineSong?>(null) }
     var choosingPlaylist by remember { mutableStateOf<List<GoPlaylist>?>(null) }
     var reporting by remember { mutableStateOf(false) }
+    var viewingLyrics by remember { mutableStateOf(false) }
     LaunchedEffect(track.id) { kept = nav.offline.local(track.id) }
     fun then(action: () -> Unit) {
         nav.menuFor = null
@@ -561,6 +562,9 @@ fun SongMenu(track: Track, nav: Nav) {
         MenuRow(t("menu.play_next"), Icons.Default.SkipNext) { then { nav.player.playNext(track) } }
         MenuRow(t("menu.add_to_end"), Icons.AutoMirrored.Filled.QueueMusic) { then { nav.player.addToEnd(track) } }
         MenuRow(t("menu.start_radio"), Icons.Default.Radio) { then { nav.radioFor = track } }
+        if (track.lyrics > 0) {
+            MenuRow(t("menu.view_lyrics"), Icons.Default.Lyrics) { viewingLyrics = true }
+        }
         MenuRow(t("menu.add_to_playlist"), Icons.AutoMirrored.Filled.PlaylistAdd) {
             scope.launch {
                 choosingPlaylist = try {
@@ -636,6 +640,29 @@ fun SongMenu(track: Track, nav: Nav) {
             }
         }
         MenuRow(t("menu.report"), Icons.Default.Flag) { reporting = true }
+    }
+    if (viewingLyrics) {
+        var lyrics by remember(track.id) { mutableStateOf<Lyrics?>(null) }
+        var lyricsLoading by remember(track.id) { mutableStateOf(true) }
+        LaunchedEffect(track.id) {
+            lyricsLoading = true
+            lyrics = try {
+                nav.api.lyrics(track.id)
+            } catch (_: Exception) {
+                null
+            }
+            lyricsLoading = false
+        }
+        ModalBottomSheet(onDismissRequest = { viewingLyrics = false }) {
+            Text(
+                track.title,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            LyricsBlock(lyrics = lyrics, loading = lyricsLoading, position = { 0L })
+        }
     }
     if (reporting) {
         ReportDialog(

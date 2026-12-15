@@ -438,6 +438,10 @@ export const api = {
   /** The AI listener makes lyrics for songs that have none. */
   editorLyricsGenerate: (ids: number[], staged: boolean) =>
     post<EditorLyricsOutcomes>('/editor/lyrics/generate', { ids, staged }),
+  /** Lyrics typed or pasted by hand for a library song (empty text clears them). */
+  editLyrics: (id: number, text: string) => post<Lyrics | null>('/editor/lyrics/edit', { id, text }),
+  /** Writes a song's current lyrics into the song file (editable folders only). */
+  lyricsToFile: (id: number) => post<{ batch: number }>('/editor/lyrics/to-file', { id }),
   /** Songs looked up by their sound (AcoustID, then MusicBrainz). */
   editorIdentify: (ids: number[], staged: boolean) => post<EditorHeard[]>('/editor/identify', { ids, staged }),
   /** Albums brought into the editor to work on before they go into the library. */

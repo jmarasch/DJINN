@@ -146,13 +146,14 @@ impl Store {
     }
 
     /// Songs never read for lyrics, or whose file changed since; songs with
-    /// lyrics from LRCLIB keep them.
+    /// lyrics from LRCLIB or ones edited by hand keep them.
     pub async fn lyrics_to_read(&self, limit: i64) -> Result<Vec<LyricsToRead>> {
         Ok(sqlx::query_as(
             "SELECT t.id, t.path, t.mtime FROM tracks t
              LEFT JOIN lyrics l ON l.track_id = t.id
              WHERE t.removed_at IS NULL
-               AND (l.track_id IS NULL OR (l.source != 'lrclib' AND l.file_mtime IS NOT t.mtime))
+               AND (l.track_id IS NULL
+                    OR (l.source NOT IN ('lrclib', 'edited') AND l.file_mtime IS NOT t.mtime))
              ORDER BY t.id LIMIT ?",
         )
         .bind(limit)
@@ -225,7 +226,8 @@ impl Store {
                ai_model = CASE WHEN lyrics.source = 'bulk' AND excluded.source = 'none'
                                THEN lyrics.ai_model ELSE NULL END,
                promo = NULL,
-               file_mtime = excluded.file_mtime, updated_at = excluded.updated_at",
+               file_mtime = excluded.file_mtime, updated_at = excluded.updated_at
+             WHERE lyrics.source != 'edited'",
         )
         .bind(found.synced)
         .bind(found.plain)
@@ -233,6 +235,43 @@ impl Store {
         .bind(found.source)
         .bind(file_mtime)
         .bind(now_ms())
+        .bind(track_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Lyrics typed or pasted in the Library Editor. Kept as source 'edited',
+    /// which a library re-scan, an LRCLIB lookup, the AI listener and imports
+    /// never overwrite; clearing both (no words) leaves the song with no
+    /// lyrics, so the file is read and looked up for them afresh.
+    pub async fn save_edited_lyrics(
+        &self,
+        track_id: i64,
+        synced: Option<&str>,
+        plain: Option<&str>,
+    ) -> Result<()> {
+        let now = now_ms();
+        let source = if synced.is_some() || plain.is_some() {
+            "edited"
+        } else {
+            "none"
+        };
+        sqlx::query(
+            "INSERT INTO lyrics (track_id, synced, plain, instrumental, source, promo,
+                                 ai, ai_model, ai_match, import_name, imported_at,
+                                 file_mtime, online_checked_at, updated_at)
+             SELECT id, ?, ?, 0, ?, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL, ? FROM tracks WHERE id = ?
+             ON CONFLICT (track_id) DO UPDATE SET
+               synced = excluded.synced, plain = excluded.plain, instrumental = 0,
+               source = excluded.source, promo = NULL, ai = 0, ai_model = NULL, ai_match = NULL,
+               import_name = NULL, imported_at = NULL,
+               file_mtime = NULL, online_checked_at = NULL, updated_at = excluded.updated_at",
+        )
+        .bind(synced)
+        .bind(plain)
+        .bind(source)
+        .bind(now)
         .bind(track_id)
         .execute(&self.pool)
         .await?;
@@ -350,12 +389,12 @@ impl Store {
     }
 
     /// Reads every file again and asks LRCLIB again about songs without
-    /// lyrics. Lyrics found online are kept.
+    /// lyrics. Lyrics found online and ones edited by hand are kept.
     pub async fn recheck_lyrics(&self) -> Result<()> {
         sqlx::query(
             "UPDATE lyrics SET file_mtime = NULL,
                     online_checked_at = CASE WHEN source = 'none' THEN NULL ELSE online_checked_at END
-             WHERE source != 'lrclib'",
+             WHERE source NOT IN ('lrclib', 'edited')",
         )
         .execute(&self.pool)
         .await?;
@@ -572,7 +611,8 @@ impl Store {
                count(CASE WHEN l.instrumental THEN 1 END) AS instrumental,
                (SELECT count(*) FROM tracks t LEFT JOIN lyrics x ON x.track_id = t.id
                 WHERE t.removed_at IS NULL
-                  AND (x.track_id IS NULL OR (x.source != 'lrclib' AND x.file_mtime IS NOT t.mtime))) AS unread,
+                  AND (x.track_id IS NULL
+                       OR (x.source NOT IN ('lrclib', 'edited') AND x.file_mtime IS NOT t.mtime))) AS unread,
                count(CASE WHEN l.source = 'none'
                            AND (l.online_checked_at IS NULL OR l.online_checked_at < ?) THEN 1 END)
                  AS not_looked_up,
@@ -1328,6 +1368,78 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn edited_lyrics_win_and_survive_rescans_and_lookups() {
+        let (store, ids) = store_with(&["One"]).await;
+        // A file was read first with its own words.
+        let file = NewLyrics {
+            synced: None,
+            plain: Some("from a tag"),
+            instrumental: false,
+            source: "file",
+        };
+        store.save_read_lyrics(ids[0], 7, &file).await.unwrap();
+        // A hand edit, timed, takes over.
+        store
+            .save_edited_lyrics(
+                ids[0],
+                Some("[00:01.00]typed by hand"),
+                Some("typed by hand"),
+            )
+            .await
+            .unwrap();
+        let got = store.lyrics(ids[0]).await.unwrap().unwrap();
+        assert_eq!(
+            (got.source.as_str(), got.plain.as_deref()),
+            ("edited", Some("typed by hand"))
+        );
+        assert!(got.synced.is_some());
+        // A re-scan of the file never reads over it.
+        assert!(store.lyrics_to_read(10).await.unwrap().is_empty());
+        store.save_read_lyrics(ids[0], 8, &file).await.unwrap();
+        assert_eq!(
+            store.lyrics(ids[0]).await.unwrap().unwrap().source,
+            "edited"
+        );
+        // Neither does a recheck or an LRCLIB answer.
+        store.recheck_lyrics().await.unwrap();
+        assert!(store.lyrics_to_read(10).await.unwrap().is_empty());
+        assert!(store.lyrics_to_look_up(10).await.unwrap().is_empty());
+        let online = NewLyrics {
+            synced: None,
+            plain: Some("from lrclib"),
+            instrumental: false,
+            source: "lrclib",
+        };
+        store
+            .save_looked_up_lyrics(ids[0], Some(&online))
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .lyrics(ids[0])
+                .await
+                .unwrap()
+                .unwrap()
+                .plain
+                .as_deref(),
+            Some("typed by hand")
+        );
+        // Clearing an edit leaves the song wordless and open to a fresh read.
+        store.save_edited_lyrics(ids[0], None, None).await.unwrap();
+        assert_eq!(store.lyrics(ids[0]).await.unwrap(), None);
+        assert_eq!(
+            store
+                .lyrics_to_read(10)
+                .await
+                .unwrap()
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>(),
+            vec![ids[0]]
+        );
     }
 
     #[tokio::test]

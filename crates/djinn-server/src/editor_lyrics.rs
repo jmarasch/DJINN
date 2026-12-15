@@ -22,11 +22,12 @@ use axum::{Json, Router};
 use djinn_library::compare;
 use djinn_library::identify::{Hint, Identifier};
 use djinn_library::lyrics::{self as found, Found};
-use djinn_store::NewLyrics;
+use djinn_store::{NewFileEdit, NewLyrics};
 use serde::{Deserialize, Serialize};
 
+use crate::auth::Device;
 use crate::error::{ApiError, ApiResult};
-use crate::protected::Elevated;
+use crate::protected::{audit, Elevated};
 use crate::settings;
 use crate::state::AppState;
 
@@ -40,7 +41,171 @@ pub fn router() -> Router<AppState> {
         .route("/editor/lyrics/find", post(find))
         .route("/editor/lyrics/timed", post(timed))
         .route("/editor/lyrics/generate", post(generate))
+        .route("/editor/lyrics/edit", post(edit))
+        .route("/editor/lyrics/to-file", post(to_file))
         .route("/editor/identify", post(identify))
+}
+
+/// Lyrics typed or pasted by hand for a library song.
+#[derive(Deserialize)]
+struct Edit {
+    id: i64,
+    /// The words, plain or with `[mm:ss]` timings. Empty clears them, so the
+    /// song's file is read and looked up for lyrics afresh.
+    text: String,
+}
+
+/// Saves hand-typed lyrics in DJINN's database (source 'edited'), which a
+/// library re-scan, an LRCLIB lookup, the AI listener and imports never
+/// overwrite. The music file is untouched; "write to file" does that. Returns
+/// the song's lyrics as pages now show them.
+async fn edit(
+    Elevated(admin): Elevated,
+    device: Device,
+    State(state): State<AppState>,
+    Json(ask): Json<Edit>,
+) -> ApiResult<Json<Option<crate::lyrics::LyricsView>>> {
+    let text = ask.text.trim();
+    if text.is_empty() {
+        state.store.save_edited_lyrics(ask.id, None, None).await?;
+    } else if found::is_timed(text) {
+        let plain = found::plain_of(text);
+        state
+            .store
+            .save_edited_lyrics(
+                ask.id,
+                Some(text),
+                (!plain.is_empty()).then_some(plain.as_str()),
+            )
+            .await?;
+    } else {
+        state
+            .store
+            .save_edited_lyrics(ask.id, None, Some(text))
+            .await?;
+    }
+    audit(
+        &state,
+        &admin,
+        device.ip.as_deref(),
+        "lyrics_edited",
+        &format!("song {}", ask.id),
+    )
+    .await;
+    Ok(Json(crate::lyrics::lyrics_for(&state, ask.id).await?))
+}
+
+#[derive(Deserialize)]
+struct ToFile {
+    id: i64,
+}
+
+/// What writing lyrics into a file changed, for undo.
+struct FileWrite {
+    tag_before: Option<String>,
+    saved_sidecar: Option<String>,
+    size: i64,
+    mtime: i64,
+}
+
+/// Writes `text` (None clears) into the song file: the embedded tag, and a
+/// `.lrc` beside it when one is already there, so the file agrees with what
+/// DJINN shows. The old tag and `.lrc` are kept for undo.
+fn write_lyrics_file(file: &Path, text: Option<&str>, backup: &Path) -> Result<FileWrite, String> {
+    use djinn_library::write;
+    let tag_before = write::read_lyrics_raw(file)?;
+    let mut saved_sidecar = None;
+    if let Some(sp) = found::sidecar(file) {
+        if let Some(parent) = backup.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(&sp, backup).map_err(|e| e.to_string())?;
+        saved_sidecar = Some(backup.to_string_lossy().into_owned());
+        match text {
+            Some(t) => std::fs::write(&sp, format!("{t}\n")).map_err(|e| e.to_string())?,
+            None => std::fs::remove_file(&sp).map_err(|e| e.to_string())?,
+        }
+    }
+    write::replace_lyrics(file, text)?;
+    let (size, mtime) = crate::editor_api::stat(file).map_err(|e| e.to_string())?;
+    Ok(FileWrite {
+        tag_before,
+        saved_sidecar,
+        size,
+        mtime,
+    })
+}
+
+/// Writes a song's current lyrics (a hand edit, or whatever DJINN has) into
+/// the song file itself. Only for editable folders, audited, and undone from
+/// the editor's history.
+async fn to_file(
+    Elevated(admin): Elevated,
+    device: Device,
+    State(state): State<AppState>,
+    Json(ask): Json<ToFile>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let song = state
+        .store
+        .editor_songs_by_id(&[ask.id])
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(ApiError::not_found)?;
+    let path = PathBuf::from(&song.path);
+    crate::editable::require(&state, &path).await?;
+    let stored = state.store.lyrics(ask.id).await?;
+    let text = stored
+        .as_ref()
+        .and_then(|l| found::export_text(l.synced.as_deref(), l.plain.as_deref()));
+    let batch = state.store.next_file_batch().await?;
+    let backup = crate::editor_api::undo_dir(&state)
+        .join(batch.to_string())
+        .join(format!("{}.lrc", ask.id));
+    let write_path = path.clone();
+    let text_owned = text.clone();
+    let written = tokio::task::spawn_blocking(move || {
+        write_lyrics_file(&write_path, text_owned.as_deref(), &backup)
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+    .map_err(ApiError::bad_request)?;
+    let before = serde_json::json!({
+        "tag": written.tag_before,
+        "sidecar": written.saved_sidecar,
+    })
+    .to_string();
+    state
+        .store
+        .record_file_edit(&NewFileEdit {
+            batch,
+            track_id: Some(ask.id),
+            path: &song.path,
+            kind: "lyrics",
+            before: &before,
+            after: "{}",
+            size: written.size,
+            mtime: written.mtime,
+            made_by: Some(admin.id),
+        })
+        .await?;
+    let roots = crate::folders::library_roots(&state).await?;
+    djinn_library::reread(
+        &state.store,
+        &roots,
+        &state.art_dir,
+        std::slice::from_ref(&song.path),
+    )
+    .await?;
+    audit(
+        &state,
+        &admin,
+        device.ip.as_deref(),
+        "lyrics_to_file",
+        &song.title,
+    )
+    .await;
+    Ok(Json(serde_json::json!({ "batch": batch })))
 }
 
 #[derive(Deserialize)]

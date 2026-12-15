@@ -3,6 +3,7 @@
   import AddToPlaylist from './AddToPlaylist.svelte'
   import { api } from './api'
   import GenreChips from './GenreChips.svelte'
+  import LyricsSheet from './LyricsSheet.svelte'
   import ReportSong from './ReportSong.svelte'
   import Icon from './Icon.svelte'
   import Sheet from './Sheet.svelte'
@@ -15,6 +16,7 @@
   let menu = $state(false)
   let playlist = $state(false)
   let reporting = $state(false)
+  let viewing = $state(false)
   let tags = $state<TrackTags | null>(null)
   let editing = $state<TrackEdit | null>(null)
   // The "Sounds like" genre just taken off, for Undo while the menu is open.
@@ -127,6 +129,15 @@
         {/if}
       </div>
     {/if}
+    {#if track.lyrics}
+      <button
+        class="item"
+        onclick={() => {
+          menu = false
+          viewing = true
+        }}><Icon name="lyrics" /> {t('menu.view_lyrics')}</button
+      >
+    {/if}
     <button class="item" onclick={similar}><Icon name="similar" /> {t('menu.more_like_this')}</button>
     {#if hasPlaylists()}
       <button
@@ -155,6 +166,9 @@
 {/if}
 {#if reporting}
   <ReportSong song={track} onclose={() => (reporting = false)} />
+{/if}
+{#if viewing}
+  <LyricsSheet song={track} onclose={() => (viewing = false)} />
 {/if}
 {#if editing}
   {@const song = editing.track}
