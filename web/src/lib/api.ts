@@ -146,6 +146,7 @@ import type {
   TrackTags,
   User,
   Mp3Check,
+  LyricsClean,
   GenreGroups,
   WebTree,
   GenreGroupChoice,
@@ -836,6 +837,10 @@ export const api = {
   /** Moves or copies every song of these problems into a library folder, keeping their places. */
   quarantine: (kinds: ProblemKind[], to: string, copy: boolean, preview: boolean) =>
     post<QuarantinePlan>('/library/problems/quarantine', { kinds, to, copy, preview }),
+  /** Takes junk out of the flagged songs' lyrics tags and .lrc files (all when ids is empty). */
+  cleanLyrics: (ids: number[] = []) =>
+    post<{ started: boolean }>('/library/problems/clean-lyrics', { ids }),
+  lyricsCleanStatus: () => get<LyricsClean>('/library/problems/clean-lyrics'),
   libraryProblemList: (kind: ProblemKind, offset = 0) =>
     get<ProblemItem[]>(`/library/problems/${kind}?offset=${offset}&limit=100`),
   setDuplicatesAcrossAlbums: (acrossAlbums: boolean) =>

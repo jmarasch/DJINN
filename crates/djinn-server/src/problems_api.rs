@@ -8,11 +8,15 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use djinn_store::{ProblemItem, ProblemKind, Store, REPORT_REASONS};
+use djinn_store::{NewFileEdit, ProblemItem, ProblemKind, Store, REPORT_REASONS};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
-use crate::auth::{AdminUser, CurrentUser};
+use crate::auth::{AdminUser, CurrentUser, Device};
 use crate::error::{ApiError, ApiResult};
+use crate::protected::{audit, Elevated};
 use crate::state::AppState;
 
 /// Setting key: kinds the admin hid, comma separated.
@@ -28,6 +32,10 @@ pub fn router() -> Router<AppState> {
         .route("/library/problems.csv", get(csv))
         .route("/library/problems/hidden", put(set_hidden))
         .route("/library/problems/measure", post(measure))
+        .route(
+            "/library/problems/clean-lyrics",
+            post(clean_lyrics).get(clean_status),
+        )
         .route("/library/problems/{kind}", get(list))
         .route("/library/reports/{track_id}", delete(clear_reports))
         .route("/tracks/{id}/report", post(report))
@@ -297,6 +305,257 @@ async fn measure(
     }
     crate::audio_api::start_analysis(&state).await;
     Ok(Json(serde_json::json!({ "started": true })))
+}
+
+/// The lyrics cleanup job: taking junk (web page code, a watermark, an
+/// "Instrumental" placeholder) out of songs' lyrics tags and `.lrc` files.
+#[derive(Default)]
+pub struct CleanJob {
+    running: AtomicBool,
+    progress: Mutex<CleanProgress>,
+}
+
+/// How the lyrics cleanup is going, for the Library Problems page.
+#[derive(Clone, Default, Serialize)]
+pub struct CleanProgress {
+    pub running: bool,
+    pub total: usize,
+    pub done: usize,
+    /// Files whose lyrics were cleaned.
+    pub cleaned: usize,
+    pub failed: usize,
+    /// Songs in folders DJINN may not change, left alone.
+    pub view_only: usize,
+    pub finished_at: Option<i64>,
+    /// The editor history batch that undoes the run.
+    pub batch: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct CleanReq {
+    /// Particular songs; empty cleans every flagged song.
+    #[serde(default)]
+    ids: Vec<i64>,
+}
+
+/// How many flagged songs a cleaned file carried, for one song's work.
+struct CleanOutcome {
+    /// The lyrics the tag held before, to undo.
+    tag_before: Option<String>,
+    /// Where the original `.lrc` was saved, to undo (None when none was touched).
+    saved_sidecar: Option<String>,
+    /// The song had only a placeholder, so mark it an instrumental.
+    instrumental: bool,
+    size: i64,
+    mtime: i64,
+    /// What the file says now the junk is gone, to re-store its lyrics.
+    fresh: Option<djinn_library::lyrics::Found>,
+}
+
+fn clean_progress(state: &AppState) -> CleanProgress {
+    state
+        .scan
+        .lyrics_clean
+        .progress
+        .lock()
+        .map(|p| p.clone())
+        .unwrap_or_default()
+}
+
+async fn clean_status(_: AdminUser, State(state): State<AppState>) -> Json<CleanProgress> {
+    Json(clean_progress(&state))
+}
+
+/// Takes the junk out of the flagged songs' files: real words are kept, a tag
+/// or `.lrc` that was only junk is emptied, and an "Instrumental" placeholder
+/// marks the song an instrumental. Writes behind the lock, audited, and undone
+/// from the editor's history.
+async fn clean_lyrics(
+    Elevated(admin): Elevated,
+    device: Device,
+    State(state): State<AppState>,
+    Json(body): Json<CleanReq>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let job = &state.scan.lyrics_clean;
+    if job.running.swap(true, Ordering::AcqRel) {
+        return Err(ApiError::conflict("lyrics are being cleaned already"));
+    }
+    audit(
+        &state,
+        &admin,
+        device.ip.as_deref(),
+        "lyrics_cleaned",
+        &if body.ids.is_empty() {
+            "all flagged songs".to_owned()
+        } else {
+            format!("{} song(s)", body.ids.len())
+        },
+    )
+    .await;
+    if let Ok(mut p) = job.progress.lock() {
+        *p = CleanProgress {
+            running: true,
+            ..CleanProgress::default()
+        };
+    }
+    let worker = state.clone();
+    tokio::spawn(async move {
+        if let Err(e) = clean_all(&worker, body.ids, admin.id).await {
+            tracing::warn!("cleaning lyrics stopped: {e}");
+        }
+        let job = &worker.scan.lyrics_clean;
+        if let Ok(mut p) = job.progress.lock() {
+            p.running = false;
+            p.finished_at = Some(crate::logs::now_ms());
+        }
+        job.running.store(false, Ordering::Release);
+    });
+    Ok(Json(serde_json::json!({ "started": true })))
+}
+
+const CLEAN_AT_ONCE: usize = 50;
+
+async fn clean_all(state: &AppState, ids: Vec<i64>, user_id: i64) -> anyhow::Result<()> {
+    let flagged = state
+        .store
+        .problems(ProblemKind::JunkLyrics, 0, i64::MAX)
+        .await?;
+    let want: Option<std::collections::HashSet<i64>> =
+        (!ids.is_empty()).then(|| ids.into_iter().collect());
+    let songs: Vec<(i64, String)> = flagged
+        .into_iter()
+        .filter_map(|p| Some((p.track_id?, p.path?)))
+        .filter(|(id, _)| want.as_ref().is_none_or(|w| w.contains(id)))
+        .collect();
+    let editable = crate::editable::editable_roots(state).await?;
+    let library_roots = crate::folders::library_roots(state).await?;
+    let batch = state.store.next_file_batch().await?;
+    let undo = crate::editor_api::undo_dir(state).join(batch.to_string());
+    if let Ok(mut p) = state.scan.lyrics_clean.progress.lock() {
+        p.total = songs.len();
+    }
+    for chunk in songs.chunks(CLEAN_AT_ONCE) {
+        let (allowed, view_only): (Vec<_>, Vec<_>) = chunk
+            .iter()
+            .cloned()
+            .partition(|(_, path)| crate::editable::really_inside(Path::new(path), &editable));
+        let undo_dir = undo.clone();
+        let results = tokio::task::spawn_blocking(move || {
+            allowed
+                .into_iter()
+                .map(|(id, path)| {
+                    let backup = undo_dir.join(format!("{id}.lrc"));
+                    let done = clean_one_file(Path::new(&path), &backup);
+                    (id, path, done)
+                })
+                .collect::<Vec<_>>()
+        })
+        .await?;
+        let mut written = Vec::new();
+        let (mut cleaned, mut failed) = (0, 0);
+        for (id, path, done) in results {
+            match done {
+                Ok(Some(out)) => {
+                    let before = serde_json::json!({
+                        "tag": out.tag_before,
+                        "sidecar": out.saved_sidecar,
+                    })
+                    .to_string();
+                    state
+                        .store
+                        .record_file_edit(&NewFileEdit {
+                            batch,
+                            track_id: Some(id),
+                            path: &path,
+                            kind: "lyrics",
+                            before: &before,
+                            after: "{}",
+                            size: out.size,
+                            mtime: out.mtime,
+                            made_by: Some(user_id),
+                        })
+                        .await?;
+                    crate::lyrics::store_found(&state.store, id, out.mtime, out.fresh.as_ref())
+                        .await?;
+                    if out.instrumental {
+                        state.store.mark_instrumental(id).await?;
+                    }
+                    written.push(path);
+                    cleaned += 1;
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    failed += 1;
+                    tracing::debug!("couldn't clean lyrics in {path}: {e}");
+                }
+            }
+        }
+        if !written.is_empty() {
+            djinn_library::reread(&state.store, &library_roots, &state.art_dir, &written).await?;
+        }
+        if let Ok(mut p) = state.scan.lyrics_clean.progress.lock() {
+            p.done += chunk.len();
+            p.cleaned += cleaned;
+            p.failed += failed;
+            p.view_only += view_only.len();
+            if p.cleaned > 0 {
+                p.batch = Some(batch);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Cleans one file: takes junk out of its lyrics tag and `.lrc`, keeping any
+/// real words. `None` when there was nothing to change. The original tag text
+/// and a copy of the original `.lrc` are kept for undo.
+fn clean_one_file(file: &Path, backup: &Path) -> Result<Option<CleanOutcome>, String> {
+    use djinn_library::lyrics as found;
+    use djinn_library::write;
+
+    let tag_before = write::read_lyrics_raw(file)?;
+    let tag = tag_before.as_deref().map(found::clean_junk);
+    let sidecar = found::sidecar(file);
+    let side_text = sidecar
+        .as_ref()
+        .and_then(|p| std::fs::read(p).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
+    let side = side_text.as_deref().map(found::clean_junk);
+
+    let tag_junk = tag.as_ref().is_some_and(|c| c.junk.is_some());
+    let side_junk = side.as_ref().is_some_and(|c| c.junk.is_some());
+    if !tag_junk && !side_junk {
+        return Ok(None);
+    }
+    let instrumental = tag.as_ref().is_some_and(|c| c.instrumental)
+        || side.as_ref().is_some_and(|c| c.instrumental);
+
+    let mut saved_sidecar = None;
+    if side_junk {
+        let sp = sidecar.as_ref().ok_or("the .lrc file vanished")?;
+        if let Some(parent) = backup.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::copy(sp, backup).map_err(|e| e.to_string())?;
+        saved_sidecar = Some(backup.to_string_lossy().into_owned());
+        match side.and_then(|c| c.kept) {
+            Some(words) => std::fs::write(sp, format!("{words}\n")).map_err(|e| e.to_string())?,
+            None => std::fs::remove_file(sp).map_err(|e| e.to_string())?,
+        }
+    }
+    if tag_junk {
+        let kept = tag.and_then(|c| c.kept);
+        write::replace_lyrics(file, kept.as_deref())?;
+    }
+    let (size, mtime) = crate::editor_api::stat(file).map_err(|e| e.to_string())?;
+    Ok(Some(CleanOutcome {
+        tag_before,
+        saved_sidecar,
+        instrumental,
+        size,
+        mtime,
+        fresh: found::local(file),
+    }))
 }
 
 #[cfg(test)]

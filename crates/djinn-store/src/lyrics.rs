@@ -239,35 +239,52 @@ impl Store {
         Ok(())
     }
 
-    /// A song whose only "lyrics" are a release group's watermark (a link, not
-    /// the song's words): stored as no lyrics, so it's looked up afresh, with
-    /// the watermark kept for the Library Problems list. Imported lyrics are
+    /// A song whose "lyrics" are only junk (a release group's watermark, a
+    /// scraper's web page code, or an "Instrumental" placeholder): stored as no
+    /// lyrics, so it's looked up afresh, with the junk kept for the Library
+    /// Problems list. An "Instrumental" placeholder marks the song an
+    /// instrumental (so it isn't nagged as missing lyrics). Imported lyrics are
     /// left in place (the problem list only shows songs still without lyrics).
-    pub async fn note_promo_lyrics(
+    pub async fn note_junk_lyrics(
         &self,
         track_id: i64,
         file_mtime: i64,
-        watermark: &str,
+        junk: &str,
+        instrumental: bool,
     ) -> Result<()> {
         sqlx::query(
             "INSERT INTO lyrics (track_id, synced, plain, instrumental, source, promo, file_mtime, updated_at)
-             SELECT id, NULL, NULL, 0, 'none', ?, ?, ? FROM tracks WHERE id = ?
+             SELECT id, NULL, NULL, ?, 'none', ?, ?, ? FROM tracks WHERE id = ?
              ON CONFLICT (track_id) DO UPDATE SET
                synced = CASE WHEN lyrics.source = 'bulk' THEN lyrics.synced ELSE NULL END,
                plain = CASE WHEN lyrics.source = 'bulk' THEN lyrics.plain ELSE NULL END,
-               instrumental = CASE WHEN lyrics.source = 'bulk' THEN lyrics.instrumental ELSE 0 END,
+               instrumental = CASE WHEN lyrics.source = 'bulk' THEN lyrics.instrumental ELSE excluded.instrumental END,
                source = CASE WHEN lyrics.source = 'bulk' THEN 'bulk' ELSE 'none' END,
                ai = CASE WHEN lyrics.source = 'bulk' THEN lyrics.ai ELSE 0 END,
                ai_model = CASE WHEN lyrics.source = 'bulk' THEN lyrics.ai_model ELSE NULL END,
                promo = excluded.promo,
                file_mtime = excluded.file_mtime, updated_at = excluded.updated_at",
         )
-        .bind(watermark)
+        .bind(instrumental)
+        .bind(junk)
         .bind(file_mtime)
         .bind(now_ms())
         .bind(track_id)
         .execute(&self.pool)
         .await?;
+        Ok(())
+    }
+
+    /// Flags a song whose file holds real words but with junk alongside them
+    /// (web page code pasted in front, say): the words are already saved, this
+    /// only records the junk so the file shows on the Library Problems list and
+    /// can be cleaned. Does nothing when the song ended up with no lyrics.
+    pub async fn note_lyrics_junk(&self, track_id: i64, junk: &str) -> Result<()> {
+        sqlx::query("UPDATE lyrics SET promo = ? WHERE track_id = ? AND source != 'none'")
+            .bind(junk)
+            .bind(track_id)
+            .execute(&self.pool)
+            .await?;
         Ok(())
     }
 
@@ -1254,7 +1271,7 @@ mod tests {
         use crate::ProblemKind;
         let (store, ids) = store_with(&["One", "Two"]).await;
         store
-            .note_promo_lyrics(ids[0], 7, "www.t.me/pmedia_music")
+            .note_junk_lyrics(ids[0], 7, "www.t.me/pmedia_music", false)
             .await
             .unwrap();
         store
@@ -1272,11 +1289,11 @@ mod tests {
             .await
             .unwrap()
             .into_iter()
-            .find(|(k, _)| *k == ProblemKind::PromoLyrics)
+            .find(|(k, _)| *k == ProblemKind::JunkLyrics)
             .map(|(_, n)| n);
         assert_eq!(count, Some(1));
         let rows = store
-            .problems(ProblemKind::PromoLyrics, 0, 10)
+            .problems(ProblemKind::JunkLyrics, 0, 10)
             .await
             .unwrap();
         assert_eq!(rows.len(), 1);
@@ -1307,7 +1324,7 @@ mod tests {
             Some("the real words")
         );
         assert!(store
-            .problems(ProblemKind::PromoLyrics, 0, 10)
+            .problems(ProblemKind::JunkLyrics, 0, 10)
             .await
             .unwrap()
             .is_empty());

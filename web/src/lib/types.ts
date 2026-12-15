@@ -897,7 +897,7 @@ export type ProblemKind =
   | 'no_loudness'
   | 'vanished'
   | 'ai_lyrics'
-  | 'promo_lyrics'
+  | 'junk_lyrics'
   | 'no_length_header'
   | 'messy_genres'
 
@@ -958,6 +958,21 @@ export interface Mp3Check {
   checked: number
   total: number
   missing: number
+}
+
+/** How the lyrics cleanup is going (junk taken out of files). */
+export interface LyricsClean {
+  running: boolean
+  total: number
+  done: number
+  /** Files whose lyrics were cleaned. */
+  cleaned: number
+  failed: number
+  /** Songs in folders DJINN may not change, left alone. */
+  view_only: number
+  finished_at: number | null
+  /** The editor history batch that undoes the run. */
+  batch: number | null
 }
 
 export interface ProblemCount {

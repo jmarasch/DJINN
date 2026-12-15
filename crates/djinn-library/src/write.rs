@@ -324,6 +324,71 @@ pub fn replace_genre(path: &Path, genre: Option<&str>) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The lyrics stored in the file's main tag (the timed form when there is
+/// one), None when it has none: the original to keep before a clean, to undo.
+pub fn read_lyrics_raw(path: &Path) -> Result<Option<String>, String> {
+    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else {
+        return Ok(None);
+    };
+    Ok(tag
+        .get_string(ItemKey::Lyrics)
+        .or_else(|| tag.get_string(ItemKey::UnsyncLyrics))
+        .map(str::to_owned))
+}
+
+/// Replaces the lyrics in the file with `lyrics` in its main tag, taking any
+/// out of the other tags; None takes the lyrics out altogether. For cleaning
+/// junk (web page code, a watermark) out of the lyrics field while keeping the
+/// song's own words. Returns whether anything changed.
+pub fn replace_lyrics(path: &Path, lyrics: Option<&str>) -> Result<bool, String> {
+    let lyrics = lyrics.map(str::trim).filter(|l| !l.is_empty());
+    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let main_type = file.primary_tag_type();
+    let lyrics_in = |tag: &Tag| -> Option<String> {
+        tag.get_string(ItemKey::Lyrics)
+            .or_else(|| tag.get_string(ItemKey::UnsyncLyrics))
+            .map(str::to_owned)
+    };
+    let main_now = file.tag(main_type).and_then(&lyrics_in);
+    let others_have = file
+        .tags()
+        .iter()
+        .any(|t| t.tag_type() != main_type && lyrics_in(t).is_some());
+    let main_right = match lyrics {
+        Some(l) => main_now.as_deref() == Some(l),
+        None => main_now.is_none(),
+    };
+    if main_right && !others_have {
+        return Ok(false);
+    }
+    for tag in file.tags() {
+        if tag.tag_type() == main_type || lyrics_in(tag).is_none() {
+            continue;
+        }
+        let mut other = tag.clone();
+        other.remove_key(ItemKey::Lyrics);
+        other.remove_key(ItemKey::UnsyncLyrics);
+        other
+            .save_to_path(path, WriteOptions::default())
+            .map_err(|e| e.to_string())?;
+    }
+    if !main_right {
+        let mut main = file
+            .tag(main_type)
+            .cloned()
+            .unwrap_or_else(|| Tag::new(main_type));
+        main.remove_key(ItemKey::Lyrics);
+        main.remove_key(ItemKey::UnsyncLyrics);
+        if let Some(l) = lyrics {
+            main.insert_text(ItemKey::UnsyncLyrics, l.to_owned());
+        }
+        main.save_to_path(path, WriteOptions::default())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(true)
+}
+
 /// The front cover embedded in a file, as (bytes, MIME type), if it has one.
 pub fn read_cover(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
     let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
@@ -506,6 +571,32 @@ mod tests {
         assert!(replace_genre(&path, None).unwrap());
         assert_eq!(read(&path, true).unwrap().genre, None);
         assert!(!replace_genre(&path, Some("  ")).unwrap());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn lyrics_are_replaced_and_taken_out() {
+        use lofty::tag::TagType;
+        let path = copy_of("gapless_a.mp3", "lyrics");
+        let mut main = Tag::new(TagType::Id3v2);
+        main.insert_text(ItemKey::UnsyncLyrics, "junk line\nreal words".into());
+        main.save_to_path(&path, WriteOptions::default()).unwrap();
+        assert_eq!(
+            read_lyrics_raw(&path).unwrap().as_deref(),
+            Some("junk line\nreal words")
+        );
+        // Keep only the real words.
+        assert!(replace_lyrics(&path, Some("real words")).unwrap());
+        assert_eq!(
+            read_lyrics_raw(&path).unwrap().as_deref(),
+            Some("real words")
+        );
+        // Already right: nothing written.
+        assert!(!replace_lyrics(&path, Some("real words")).unwrap());
+        // None takes the lyrics out.
+        assert!(replace_lyrics(&path, None).unwrap());
+        assert_eq!(read_lyrics_raw(&path).unwrap(), None);
+        assert!(!replace_lyrics(&path, None).unwrap());
         std::fs::remove_file(&path).ok();
     }
 

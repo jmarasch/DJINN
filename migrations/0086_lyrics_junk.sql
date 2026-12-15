@@ -1,0 +1,13 @@
+-- The lyrics check now catches more than a watermark: a scraper's web page
+-- code (such as a "<script> ... adunit_id ...>" ad widget), a bare lyrics-site
+-- address, and an "Instrumental" (or "no lyrics") placeholder, all stored in
+-- `promo` as the evidence for the Library Problems row. When real words come
+-- with the junk they are kept and the file is still flagged.
+--
+-- Rows already read from a file or .lrc are read again so the broadened check
+-- can reclassify them. The script is usually stripped on read, so the stored
+-- words no longer carry its signature; the only sure way to flag those files is
+-- to read them all once more. The check runs in Rust, so this only forces the
+-- re-read, in the background and in batches; lyrics from LRCLIB and imports are
+-- left alone, and real words are kept.
+UPDATE lyrics SET file_mtime = NULL WHERE source IN ('file', 'lrc');
