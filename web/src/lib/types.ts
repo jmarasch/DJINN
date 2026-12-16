@@ -1757,7 +1757,7 @@ export interface EditorImport {
   artist: string | null
 }
 
-export type CompareWhy = 'correction' | 'identified' | 'other'
+export type CompareWhy = 'correction' | 'tidied' | 'identified' | 'other'
 
 export interface CompareDiff {
   field: string

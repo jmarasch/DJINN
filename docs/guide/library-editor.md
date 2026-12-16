@@ -104,6 +104,15 @@ folders, like an artist spelled two ways.
 - **Columns:** take a column off with its ×, or **Add a column...** for other
   tags in the files (label, composer, ISRC, barcode and many more; Library
   side only). Your column choice is kept in this browser.
+- **Column widths:** drag the line at the right edge of a header, or
+  double-click it to fit the longest text. **Reset column widths** goes back
+  to automatic. Hold the pointer over a cell to read all of it.
+- **More room:** the arrow at the top of the folders, and of the cover and
+  changes panel, folds that panel away; the arrow on the strip brings it back.
+  With changes waiting, the strip on the right shows how many.
+- **Library and Import show each tag as it is in the file**, "- Topic" on an
+  artist from YouTube Music and a missing title included. **Database** shows
+  what DJINN holds. Several values in one tag are shown with "; " between.
 - Songs in read only folders are dimmed.
 - The **Lyrics** column shows **Timed**, **Words** or **None**, and when the
   AI is working on a song.
@@ -323,6 +332,9 @@ Each difference says why:
 
 - **Corrected in DJINN:** you changed it with Edit Tags or Edit Album, or in
   the editor's Database side; the file still says the old value.
+- **Tidied by DJINN:** DJINN tidied the value as it read the file, like taking
+  "- Topic" off an artist or using the file name for a missing title. The file
+  still says it.
 - **Filled in by identification:** the file has nothing there and an applied
   identification filled it in.
 - **Other:** the file changed since DJINN read it, or the two readings differ.

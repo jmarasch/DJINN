@@ -30,13 +30,14 @@ async fn main() {
     let mut samples: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for row in rows.iter().take(limit) {
         songs += 1;
-        let Ok(file) = compare::read(Path::new(&row.path), years) else {
+        let Ok((file, tidied)) = compare::read_both(Path::new(&row.path), years) else {
             unreadable += 1;
             continue;
         };
         for d in compare::differences(
             row,
             &file,
+            &tidied,
             edits.get(&row.path),
             identified.contains(&row.path),
         ) {

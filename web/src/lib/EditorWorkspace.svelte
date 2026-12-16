@@ -16,6 +16,7 @@
   import AlbumLayout from './AlbumLayout.svelte'
   import Art from './Art.svelte'
   import CoverWindow from './CoverWindow.svelte'
+  import Icon from './Icon.svelte'
   import ImportProgress from './ImportProgress.svelte'
   import Mp3FixWindow from './Mp3FixWindow.svelte'
   import GenreNameList from './GenreNameList.svelte'
@@ -140,16 +141,23 @@
   // --- Columns: the grid's own (all but Title can be taken off) and the
   // file's other tags added as columns. Kept per browser.
   const COLUMNS_KEY = 'djinn.editor.columns'
-  type Columns = { hidden: string[]; extra: string[] }
+  const MIN_WIDTH = 40
+  const MAX_WIDTH = 1200
+  const PICK_WIDTH = 36
+  /** `widths` is in pixels, empty until a column is resized. */
+  type Columns = { hidden: string[]; extra: string[]; widths: Record<string, number> }
   type Column = { key: EditorField; label: string; narrow?: boolean; number?: boolean }
 
   function loadColumns(): Columns {
     try {
       const saved = JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? '{}')
       const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
-      return { hidden: strings(saved.hidden), extra: strings(saved.extra) }
+      const widths = Object.fromEntries(
+        Object.entries(saved.widths ?? {}).filter((w): w is [string, number] => typeof w[1] === 'number' && w[1] >= MIN_WIDTH),
+      )
+      return { hidden: strings(saved.hidden), extra: strings(saved.extra), widths }
     } catch {
-      return { hidden: [], extra: [] }
+      return { hidden: [], extra: [], widths: {} }
     }
   }
 
@@ -173,6 +181,88 @@
         }))
       : []),
   ])
+
+  // --- Column widths: the browser lays the grid out until a column is
+  // resized; then every column keeps the width it has.
+  let table = $state<HTMLTableElement | null>(null)
+  const sized = $derived(Object.keys(columns.widths).length > 0)
+  const widthOf = (key: string) => columns.widths[key] ?? (FIELDS.find((f) => f.key === key)?.narrow ? 70 : 180)
+  const tableWidth = $derived(
+    PICK_WIDTH + [...shownColumns.map((c) => c.key as string), 'lyrics', 'file'].reduce((sum, key) => sum + widthOf(key), 0),
+  )
+  let resizing: { key: string; x: number; width: number } | null = null
+
+  function setWidth(key: string, width: number) {
+    const widths = { ...columns.widths }
+    if (!sized) {
+      for (const th of table?.querySelectorAll<HTMLElement>('th[data-col]') ?? []) {
+        widths[th.dataset.col ?? ''] = Math.max(MIN_WIDTH, Math.ceil(th.getBoundingClientRect().width) + 1)
+      }
+    }
+    widths[key] = Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width)))
+    columns = { ...columns, widths }
+  }
+
+  function startResize(e: PointerEvent & { currentTarget: HTMLElement }, key: string) {
+    if (e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    resizing = { key, x: e.clientX, width: e.currentTarget.closest('th')?.offsetWidth ?? widthOf(key) }
+  }
+
+  function moveResize(e: PointerEvent) {
+    if (resizing && e.clientX !== resizing.x) setWidth(resizing.key, resizing.width + e.clientX - resizing.x)
+  }
+
+  function endResize() {
+    resizing = null
+  }
+
+  function resizeKey(e: KeyboardEvent & { currentTarget: HTMLElement }, key: string) {
+    const step = e.key === 'ArrowLeft' ? -10 : e.key === 'ArrowRight' ? 10 : 0
+    if (e.key === 'Enter') fitColumn(e.currentTarget, key)
+    else if (step) setWidth(key, (e.currentTarget.closest('th')?.offsetWidth ?? widthOf(key)) + step)
+    else return
+    e.preventDefault()
+  }
+
+  /** As wide as the column's longest text. */
+  function fitColumn(handle: HTMLElement, key: string) {
+    const th = handle.closest('th')
+    if (!th || !table) return
+    const range = document.createRange()
+    const textWidth = (node: Node) => {
+      range.selectNodeContents(node)
+      return range.getBoundingClientRect().width
+    }
+    const head = th.querySelector('.head')
+    let widest = head ? textWidth(head) : 0
+    for (const row of table.querySelectorAll<HTMLTableRowElement>('tbody tr:not(.group)')) {
+      const cell = row.cells[th.cellIndex]
+      if (cell) widest = Math.max(widest, textWidth(cell))
+    }
+    // The cell's padding on both sides, and room for rounding.
+    setWidth(key, Math.ceil(widest) + 20)
+  }
+
+  // --- The side panels fold away to a strip, kept per browser.
+  const PANELS_KEY = 'djinn.editor.panels'
+  function loadPanels(): { left: boolean; right: boolean } {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PANELS_KEY) ?? '{}')
+      return { left: saved.left === true, right: saved.right === true }
+    } catch {
+      return { left: false, right: false }
+    }
+  }
+  /** Which panels are folded away. */
+  let folded = $state(loadPanels())
+  $effect(() => {
+    try {
+      localStorage.setItem(PANELS_KEY, JSON.stringify(folded))
+    } catch {
+      // Only remembered when the browser keeps it.
+    }
+  })
 
   let addPick = $state('')
   /** Other tags the shown files carry that have no column yet. */
@@ -594,11 +684,11 @@
                 changes.push({ id: row.id, field, value: String(value) })
               }
             }
-            // A file with no title tag shows its name as the title: take the
-            // track number off the front of it (and keep it as the number).
+            // With no title tag, or the file name as the title, take the title
+            // from the name and the track number off the front of it.
             const named = fromFileName(row.rel_path)
             const stem = row.rel_path.replace(/\.[^.]+$/, '')
-            if (tags.title === stem && named.track !== null) {
+            if ((!tags.title || tags.title === stem) && named.track !== null) {
               changes.push({ id: row.id, field: 'title', value: named.title })
               fill('track_no', tags.track_no, named.track)
             }
@@ -992,7 +1082,8 @@
   }
 
   function finishEdit(song: EditorSong, keep: boolean) {
-    if (keep && editing) setPending(song, editing.field, draft)
+    // Only opening and leaving a cell changes nothing, odd spaces included.
+    if (keep && editing && draft !== shown(song, editing.field)) setPending(song, editing.field, draft)
     editing = null
   }
 
@@ -1408,6 +1499,7 @@
     }
     if (showHidden.size || addExtra.length) {
       columns = {
+        ...columns,
         hidden: columns.hidden.filter((h) => !showHidden.has(h)),
         extra: [...columns.extra, ...addExtra],
       }
@@ -1589,6 +1681,20 @@
   </ul>
 {/snippet}
 
+{#snippet resizer(key: string, name: string)}
+  <button
+    class="resize"
+    aria-label={t('ed.resize_col', { name: name })}
+    title={t('ed.resize_title')}
+    onpointerdown={(e) => startResize(e, key)}
+    onpointermove={moveResize}
+    onpointerup={endResize}
+    onpointercancel={endResize}
+    ondblclick={(e) => fitColumn(e.currentTarget, key)}
+    onkeydown={(e) => resizeKey(e, key)}
+  ></button>
+{/snippet}
+
 {#if locked}
   <section class="card">
     <p class="small">{t('ed.locked')} <button class="link" onclick={unlock}>{t('ed.unlock')}</button></p>
@@ -1612,8 +1718,18 @@
       </p>
     </div>
 
-    <div class="panes">
-      <aside class="folders">
+    <div class="panes" class:left-folded={folded.left} class:right-folded={folded.right}>
+      <aside class="folders" class:folded={folded.left}>
+        <div class="fold-bar">
+          <span class="small muted">{importMode ? t('ed.imports') : t('ed.panel_folders')}</span>
+          <button
+            class="fold"
+            aria-expanded={!folded.left}
+            aria-label={folded.left ? t('ed.show_folders') : t('ed.hide_folders')}
+            title={folded.left ? t('ed.show_folders') : t('ed.hide_folders')}
+            onclick={() => (folded.left = !folded.left)}><Icon name={folded.left ? 'chevron-right' : 'chevron-left'} size={18} /></button
+          >
+        </div>
         {#if importMode}
           <div class="imports">
             <input
@@ -1870,6 +1986,9 @@
             {#if sortBy}
               <button class="link small" onclick={() => (sortBy = null)}>{t('ed.folder_order')}</button>
             {/if}
+            {#if sized}
+              <button class="link small" onclick={() => (columns = { ...columns, widths: {} })}>{t('ed.reset_widths')}</button>
+            {/if}
             <span class="grow"></span>
             <select bind:value={addPick} aria-label={t('ed.column_to_add')}>
               <option value="">{t('ed.add_column')}</option>
@@ -1898,14 +2017,18 @@
             </p>
           {/if}
           <div class="scroll">
-            <table>
+            <table bind:this={table} class:sized style:width={sized ? `${tableWidth}px` : undefined}>
               <thead>
                 <tr>
-                  <th class="pick">
+                  <th class="pick" style:width={sized ? `${PICK_WIDTH}px` : undefined}>
                     <input type="checkbox" aria-label={t('ed.pick_all')} checked={allPicked} onchange={(e) => pickAll(e.currentTarget.checked)} />
                   </th>
                   {#each shownColumns as col (col.key)}
-                    <th aria-sort={sortBy?.field === col.key ? (sortBy.desc ? 'descending' : 'ascending') : undefined}>
+                    <th
+                      data-col={col.key}
+                      style:width={sized ? `${widthOf(col.key)}px` : undefined}
+                      aria-sort={sortBy?.field === col.key ? (sortBy.desc ? 'descending' : 'ascending') : undefined}
+                    >
                       <span class="head">
                         <button
                           class="sort"
@@ -1921,18 +2044,20 @@
                           >
                         {/if}
                       </span>
+                      {@render resizer(col.key, col.label)}
                     </th>
                   {/each}
-                  <th>{t('ed.lyrics_col')}</th>
-                  <th aria-sort={sortBy?.field === 'file' ? (sortBy.desc ? 'descending' : 'ascending') : undefined}>
-                    <button
+                  <th data-col="lyrics" style:width={sized ? `${widthOf('lyrics')}px` : undefined}><span class="head">{t('ed.lyrics_col')}</span>{@render resizer('lyrics', t('ed.lyrics_col'))}</th>
+                  <th data-col="file" style:width={sized ? `${widthOf('file')}px` : undefined} aria-sort={sortBy?.field === 'file' ? (sortBy.desc ? 'descending' : 'ascending') : undefined}>
+                    <span class="head"><button
                       class="sort"
                       title={t('ed.sort_file')}
                       onmousedown={(e) => e.preventDefault()}
                       onclick={() => sortOn('file')}
                     >
                       {t('ed.file_col')}{#if sortBy?.field === 'file'}<span class="arrow">{sortBy.desc ? '▼' : '▲'}</span>{/if}
-                    </button>
+                    </button></span>
+                    {@render resizer('file', t('ed.file_col'))}
                   </th>
                 </tr>
               </thead>
@@ -1971,7 +2096,7 @@
                       <td
                         class:narrow={f.narrow}
                         class:pending={isPending(song, f.key)}
-                        title={isPending(song, f.key) ? t('ed.was', { value: original(song, f.key) || t('ed.empty') }) : undefined}
+                        title={isPending(song, f.key) ? t('ed.was', { value: original(song, f.key) || t('ed.empty') }) : shown(song, f.key) || undefined}
                         onclick={() => ((chosen = song), startEdit(song, f.key))}
                       >
                         {#if editing?.id === song.id && editing.field === f.key}
@@ -1985,7 +2110,7 @@
                             list={f.key === 'genre' && genresChecked ? GENRE_LIST_ID : undefined}
                           />
                         {:else}
-                          {shown(song, f.key)}
+                          <span class="value">{shown(song, f.key)}</span>
                         {/if}
                       </td>
                     {/each}
@@ -2108,7 +2233,22 @@
         {/if}
       </section>
 
-      <aside class="side">
+      <aside class="side" class:folded={folded.right}>
+        <div class="fold-bar">
+          <button
+            class="fold"
+            aria-expanded={!folded.right}
+            aria-label={folded.right ? t('ed.show_side') : t('ed.hide_side')}
+            title={folded.right ? t('ed.show_side') : t('ed.hide_side')}
+            onclick={() => (folded.right = !folded.right)}><Icon name={folded.right ? 'chevron-left' : 'chevron-right'} size={18} /></button
+          >
+          <!-- Approving is in this panel: say so while it's folded. -->
+          {#if folded.right && review.length}
+            <button class="waiting" title={t('ed.n_waiting', { n: review.length })} aria-label={t('ed.n_waiting', { n: review.length })} onclick={() => (folded.right = false)}
+              >{n(review.length)}</button
+            >
+          {/if}
+        </div>
         <div class="box art">
           <div class="small muted">{t('ed.album_art')}</div>
           {#if chosen}
@@ -2427,7 +2567,9 @@
 
   .panes {
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr) 240px;
+    --left: 220px;
+    --right: 240px;
+    grid-template-columns: var(--left) minmax(0, 1fr) var(--right);
     gap: 12px;
     min-height: 60vh;
   }
@@ -2435,7 +2577,8 @@
   /* Inside Admin's menu there's less room: the side boxes go under. */
   @container (max-width: 1150px) {
     .panes {
-      grid-template-columns: 200px minmax(0, 1fr);
+      --left: 200px;
+      grid-template-columns: var(--left) minmax(0, 1fr);
     }
 
     .side {
@@ -2472,7 +2615,8 @@
   .fill .panes {
     flex: 1;
     min-height: 0;
-    grid-template-columns: minmax(240px, 22%) minmax(0, 1fr) minmax(300px, 25%);
+    --left: minmax(240px, 22%);
+    --right: minmax(300px, 25%);
   }
 
   .fill .folders {
@@ -2488,7 +2632,7 @@
 
   .fill .scroll {
     flex: 1;
-    min-height: 0;
+    min-height: 10rem;
     max-height: none;
   }
 
@@ -2499,7 +2643,8 @@
 
   @container (max-width: 1150px) {
     .fill .panes {
-      grid-template-columns: minmax(200px, 30%) minmax(0, 1fr);
+      --left: minmax(200px, 30%);
+      grid-template-columns: var(--left) minmax(0, 1fr);
       overflow: auto;
     }
   }
@@ -2508,6 +2653,14 @@
     .fill .panes {
       grid-template-columns: minmax(0, 1fr);
     }
+  }
+
+  .editor .panes.left-folded {
+    --left: 40px;
+  }
+
+  .editor .panes.right-folded {
+    --right: 40px;
   }
 
   /* The page's big touch controls are too tall for a dense grid. */
@@ -2641,6 +2794,89 @@
 
   td.narrow {
     max-width: 7ch;
+  }
+
+  /* Odd spaces in a tag show as they are. */
+  .value {
+    white-space: pre;
+  }
+
+  /* Once a column has been resized, each keeps the width it was given. */
+  table.sized {
+    table-layout: fixed;
+  }
+
+  table.sized th {
+    box-sizing: border-box;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  table.sized td {
+    max-width: none;
+  }
+
+  th button.resize {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 9px;
+    padding: 0;
+    border: 0;
+    border-right: 2px solid var(--line);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  th button.resize:hover,
+  th button.resize:active,
+  th button.resize:focus-visible {
+    border-right-color: var(--target);
+  }
+
+  .fold-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .side > .fold-bar {
+    justify-content: flex-end;
+    grid-column: 1 / -1;
+    order: -2;
+  }
+
+  button.fold {
+    display: inline-flex;
+    padding: 4px;
+    line-height: 0;
+  }
+
+  button.waiting {
+    padding: 2px 6px;
+    border-color: var(--target);
+    color: var(--target);
+    font-weight: 700;
+    font-size: 0.8rem;
+  }
+
+  .folded > :global(:not(.fold-bar)),
+  .folders.folded > .fold-bar > span {
+    display: none;
+  }
+
+  .folded > .fold-bar {
+    flex-direction: column;
+    justify-content: flex-start;
+  }
+
+  .folders.folded {
+    padding: 4px;
   }
 
   td.pick,
@@ -2835,6 +3071,7 @@
 
   .lyrics-cell {
     cursor: default;
+    text-overflow: clip;
   }
 
   .ai-job {

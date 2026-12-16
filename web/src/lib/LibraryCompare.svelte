@@ -13,11 +13,13 @@
 
   const whyLabel: Record<CompareWhy, string> = $derived({
     correction: t('cmp.why_correction'),
+    tidied: t('cmp.why_tidied'),
     identified: t('cmp.why_identified'),
     other: t('cmp.why_other'),
   })
   const whyHelp: Record<CompareWhy, string> = $derived({
     correction: t('cmp.help_correction'),
+    tidied: t('cmp.help_tidied'),
     identified: t('cmp.help_identified'),
     other: t('cmp.help_other'),
   })

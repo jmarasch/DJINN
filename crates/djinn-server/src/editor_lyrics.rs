@@ -250,7 +250,7 @@ async fn songs_of(state: &AppState, ask: &Ask) -> ApiResult<Vec<Song>> {
                 .into_iter()
                 .map(|file| {
                     let path = PathBuf::from(&file.path);
-                    let tags = compare::read(&path, original_years).unwrap_or_default();
+                    let tags = compare::read_tidied(&path, original_years).unwrap_or_default();
                     Song {
                         id: file.id,
                         lyrics: lyrics_level(found::local(&path).as_ref()),
