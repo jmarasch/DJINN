@@ -112,7 +112,7 @@ folders, like an artist spelled two ways.
   artist from YouTube Music and a missing title included. **Database** shows
   what DJINN holds. Several values in one tag are shown with "; " between.
 - Songs in read only folders are dimmed.
-- The **Lyrics** column shows **Timed**, **Words** or **None**, and when the
+- The **Lyrics** column shows **Timed**, **Words**, **None** or **No Words**, and when the
   AI is working on a song.
 
 ### Tools
@@ -292,6 +292,10 @@ Under **Lyrics:**, for the picked songs, in the library or in an import:
   genres left out of AI lyrics, and even when background work is held.
 - **Make Timed:** for songs with words but no timing: LRCLIB's timed lyrics
   when it has them, otherwise the AI listener times the words.
+- **No Words** (library only): says the songs picked or shown without lyrics
+  have nothing to sing (see [Songs with no words](lyrics.md#songs-with-no-words)).
+  When all of them are marked already, it's **Has Words**, which takes the
+  mark off.
 
 The AI listener has to be installed first (**Admin > AI > Lyrics**).
 

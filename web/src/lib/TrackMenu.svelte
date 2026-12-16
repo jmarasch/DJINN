@@ -90,6 +90,17 @@
     }
   }
 
+  async function setNoWords(on: boolean) {
+    menu = false
+    try {
+      await api.setNoWords([track.id], on)
+      track.instrumental = on ? 1 : 0
+      toast(on ? t('lyrics.no_words_marked') : t('lyrics.has_words_done'))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('prob.save_failed'), true)
+    }
+  }
+
   async function radio() {
     menu = false
     try {
@@ -153,6 +164,10 @@
       <button class="item" onclick={editTags}><Icon name="edit" /> {t('menu.edit_tags')}</button>
       {#if track.lyrics}
         <button class="item" onclick={removeLyrics}><Icon name="lyrics-outline" /> {t('menu.remove_lyrics')}</button>
+      {:else}
+        <button class="item" title={t('lyrics.no_words_title')} onclick={() => setNoWords(!track.instrumental)}
+          ><Icon name="lyrics-outline" /> {track.instrumental ? t('lyrics.has_words') : t('lyrics.no_words')}</button
+        >
       {/if}
     {/if}
     <button

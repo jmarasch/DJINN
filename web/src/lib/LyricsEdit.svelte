@@ -22,6 +22,8 @@
   } = $props()
 
   let text = $state('')
+  /** The text as it was opened. */
+  let before = ''
   let loading = $state(true)
   let busy = $state('')
 
@@ -44,7 +46,7 @@
     let live = true
     api
       .trackLyrics(song.id)
-      .then((l) => live && ((text = toText(l)), (loading = false)))
+      .then((l) => live && ((text = before = toText(l)), (loading = false)))
       .catch(() => live && (loading = false))
     return () => {
       live = false
@@ -66,6 +68,8 @@
   }
 
   async function saveAndClose() {
+    // Nothing typed: what the song has (a no-words mark too) stays.
+    if (text === before) return onclose()
     if (await save()) {
       toast(t('ed.lyr_saved'))
       onclose()

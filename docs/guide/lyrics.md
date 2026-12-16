@@ -78,6 +78,16 @@ Timed lyrics are always preferred: if a song has both timed and plain imported l
 
 When it finishes, the panel shows what was saved and skipped, and the full report can be downloaded. **Remove All Imported Lyrics** in **Admin > System > Clear and Reset** takes back everything that came from zips and leaves other lyrics alone.
 
+## Songs with no words
+
+An admin can tell DJINN a song has nothing to sing: **No Words** in the song's
+menu, on its row under **No lyrics** in [Library problems](library-problems.md),
+or in the [Library Editor](library-editor.md#lyrics-and-sound-tools) for many
+songs at once. It's then no longer listed as missing lyrics or looked up, the
+AI leaves it alone, and it shows a crossed-out microphone. The mark is kept in
+DJINN's database and stays through library checks and rechecks. **Has Words**
+in the same places takes it off, and typing lyrics in does too.
+
 ## Bad lyrics
 
 **Reporting:** under a song's lyrics, **Report these lyrics** (on the Playing

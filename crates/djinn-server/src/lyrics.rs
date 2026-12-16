@@ -54,6 +54,7 @@ pub fn router() -> Router<AppState> {
             "/lyrics/{track_id}/block",
             post(block_lyrics).delete(allow_lyrics),
         )
+        .route("/lyrics/no-words", axum::routing::put(set_no_words))
         .route("/lyrics/blocks", axum::routing::delete(allow_all_lyrics))
         .route("/lyrics/export", get(export))
         .route("/lyrics-page", get(page))
@@ -630,6 +631,40 @@ async fn block_lyrics(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The most songs marked at once.
+const MAX_NO_WORDS: usize = 5000;
+
+#[derive(Deserialize)]
+struct NoWords {
+    ids: Vec<i64>,
+    /// They have no words; false takes the mark off.
+    no_words: bool,
+}
+
+/// Marks songs as having no words to sing (only in DJINN's database), so
+/// they aren't listed as missing lyrics or looked up, or takes that back.
+/// Says how many changed; songs that have lyrics don't.
+async fn set_no_words(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<NoWords>,
+) -> ApiResult<Json<serde_json::Value>> {
+    if body.ids.is_empty() || body.ids.len() > MAX_NO_WORDS {
+        return Err(ApiError::bad_request(format!(
+            "choose 1 to {MAX_NO_WORDS} songs"
+        )));
+    }
+    let songs = if body.no_words {
+        state.store.mark_no_words(&body.ids).await?
+    } else {
+        let songs = state.store.unmark_no_words(&body.ids).await?;
+        start(&state);
+        songs
+    };
+    tell(&state, true).await;
+    Ok(Json(serde_json::json!({ "songs": songs })))
+}
+
 /// Lets one song's removed lyrics come back (they're read and asked about again).
 async fn allow_lyrics(
     _: AdminUser,
@@ -859,6 +894,23 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         let (status, _) = call(&state, Method::GET, "/api/lyrics/status", None, Some(&sam)).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Only an admin says a song has no words, and lyrics it has stay.
+        let body = format!(r#"{{"ids":[{id}],"no_words":true}}"#);
+        let mark = "/api/lyrics/no-words";
+        let (status, _) = call(&state, Method::PUT, mark, Some(&body), Some(&sam)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let admin = session(&state, "pat", Role::Admin).await;
+        let (status, _) = call(&state, Method::PUT, mark, Some(&body), Some(&admin)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(state
+            .store
+            .lyrics(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .plain
+            .is_some());
 
         state.store.set_setting(LYRICS_PAGE, "0").await.unwrap();
         let (status, _) = call(&state, Method::GET, "/api/lyrics-page", None, None).await;

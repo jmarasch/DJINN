@@ -1704,6 +1704,8 @@ export interface EditorSong {
   staged?: boolean
   /** Its lyrics: 0 none, 1 words, 2 timed. */
   lyrics: number
+  /** 1 when it has no words to sing. */
+  instrumental: number
   /** AI lyrics work asked for or under way, like "listen asked", "sync
    * working" or (an import's) "listen after adding". */
   ai_job: string | null

@@ -290,6 +290,7 @@ fn as_song(
         art_hash,
         duration_ms: compare::length_ms(path),
         lyrics,
+        instrumental: 0,
         ai_job: ai_job(file, working),
     }
 }
@@ -793,6 +794,7 @@ mod tests {
             art_hash: None,
             duration_ms: None,
             lyrics: 0,
+            instrumental: 0,
             ai_job: None,
         };
         let change = |id, field: &str, value: &str| Change {

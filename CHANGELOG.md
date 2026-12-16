@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Lyrics
+
+- **Say a song has no words.** **No Words** takes an instrumental off Library Problems' No lyrics list for good, and stops online lookups and the AI looking for its lyrics. It's on each song in that list, in the song menu, and in the Library Editor for a whole album or folder at once. **Has Words** takes it back.
+
 ### Library Editor
 
 - **The Library and Import sides show tags exactly as the files have them.** Before, DJINN's tidying was already applied, so "- Topic" on an artist was hidden and couldn't be fixed, and a missing title showed the file name. Compare shows these too, as **Tidied by DJINN**. The party and DJINN GO still show the tidy names.

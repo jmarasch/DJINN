@@ -494,6 +494,11 @@
   "lyrics.ai_made_mark": "Songtext von einer KI erstellt",
   "lyrics.ai_timed_mark": "Timing von einer KI erstellt",
   "lyrics.ai_failed_mark": "Ein von einer KI erstellter Songtext wurde als falsch entfernt",
+  "lyrics.no_words": "Ohne Gesang",
+  "lyrics.has_words": "Hat Gesang",
+  "lyrics.no_words_marked": "Als Song ohne Gesang markiert",
+  "lyrics.has_words_done": "Der Liedtext kann wieder gesucht werden",
+  "lyrics.no_words_title": "In diesem Song wird nicht gesungen (ein Instrumental): nicht mehr als fehlenden Liedtext aufführen und nicht mehr danach suchen",
   "lyrics.instrumental_mark": "Instrumental: kein Text zum Singen",
   "lyrics.remove": "Songtext entfernen",
   "menu.remove_lyrics": "Songtext entfernen",
@@ -1616,6 +1621,14 @@
   "ed.make_timed": "Timen",
   "ed.no_lyrics_anywhere": "{n} Songs haben nirgends einen Liedtext.",
   "ed.generate_them": "Mit KI erstellen",
+  "ed.no_words_done": {
+    "one": "{n} Song als ohne Gesang markiert",
+    "other": "{n} Songs als ohne Gesang markiert"
+  },
+  "ed.has_words_done": {
+    "one": "Für {n} Song kann wieder ein Liedtext gesucht werden",
+    "other": "Für {n} Songs können wieder Liedtexte gesucht werden"
+  },
   "ed.not_now": "Nicht jetzt",
   "ed.group_by": "Gruppieren nach",
   "ed.folder_order": "Zurück zur Ordnerreihenfolge",
@@ -3075,7 +3088,7 @@
   "prob.track_gaps": "Alben mit fehlenden oder doppelten Titelnummern",
   "prob.track_gaps_hint": "Titelnummern, die bei 1 beginnen und eine Lücke haben (Songs fehlen im Album), oder eine doppelt vergebene Nummer. Prüfe, ob alle Songs da und richtig nummeriert sind.",
   "prob.no_lyrics": "Kein Liedtext.",
-  "prob.no_lyrics_hint": "Kein Liedtext in einer .lrc-Datei, den Tags, einem Import oder bei LRCLIB gefunden. Schalte LRCLIB-Suchen ein oder importiere ein Zip unter Bibliothek > Liedtexte. Instrumentals sind in Ordnung.",
+  "prob.no_lyrics_hint": "Kein Liedtext in einer .lrc-Datei, den Tags, einem Import oder bei LRCLIB gefunden. Schalte LRCLIB-Suchen ein oder importiere ein Zip unter Bibliothek > Liedtexte. Wähle Ohne Gesang bei einem Instrumental, und es erscheint nicht mehr in dieser Liste. Für ein ganzes Album hat Im Editor beheben denselben Knopf für alle gewählten oder gezeigten Songs.",
   "prob.no_loudness": "Songs ohne Lautheitsdaten",
   "prob.no_loudness_hint": "Keine ReplayGain-Tags und keine Messung, in einer Bibliothek, in der andere Songs sie haben. Schalte ReplayGain unter Audio ein, damit DJINN sie misst.",
   "prob.ai_lyrics": "Von einer KI gemachte Liedtexte",

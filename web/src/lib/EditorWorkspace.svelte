@@ -1198,6 +1198,34 @@
     return t(`ed.ai_${what}_soon`)
   }
 
+  /** Songs the No Words tool works on: those picked or shown without lyrics
+   * (the mark is DJINN's own, so read only folders count too). */
+  const wordless = $derived(toolSongs.filter((s) => !s.lyrics))
+  /** All of them are marked already, so the tool takes the mark off. */
+  const allMarked = $derived(wordless.length > 0 && wordless.every((s) => s.instrumental))
+
+  async function setNoWords(ids: number[], on: boolean) {
+    if (!ids.length) return
+    try {
+      const { songs: changed } = await api.setNoWords(ids, on)
+      noLyrics = []
+      const set = new Set(ids)
+      songs = songs.map((s) => (set.has(s.id) && !s.lyrics ? { ...s, instrumental: on ? 1 : 0 } : s))
+      toast(t(on ? 'ed.no_words_done' : 'ed.has_words_done', { n: changed }))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('ed.lyr_failed'), true)
+    }
+  }
+
+  const lyricsCell = (song: EditorSong) =>
+    song.lyrics === 2
+      ? t('ed.lyr_timed_cell')
+      : song.lyrics === 1
+        ? t('ed.lyr_words_cell')
+        : song.instrumental
+          ? t('lyrics.no_words')
+          : t('ed.lyr_none_cell')
+
   async function lyricsTool(kind: 'find' | 'timed' | 'generate', ids: number[] = changeable.map((s) => s.id)) {
     if (!ids.length) return
     const staged = importing !== null
@@ -1239,6 +1267,7 @@
         noLyrics = []
         toast(
           (asked ? t('ed.lyr_ai_make', { n: asked }) : t('ed.lyr_all_have')) +
+            (count('instrumental') ? t('ed.lyr_instrumental', { n: count('instrumental') }) : '') +
             (count('had') && asked ? t('ed.lyr_have_some', { n: count('had') }) : '') +
             (asked && !done.ai_on ? `.${aiNote()}` : ''),
         )
@@ -1995,6 +2024,20 @@
                 >
                   {t('ed.make_timed')}
                 </button>
+                {#if importing === null}
+                  <button
+                    class="small-button"
+                    disabled={!!lyricsBusy || !wordless.length}
+                    onclick={() =>
+                      setNoWords(
+                        wordless.map((s) => s.id),
+                        !allMarked,
+                      )}
+                    title={t('lyrics.no_words_title')}
+                  >
+                    {allMarked ? t('lyrics.has_words') : t('lyrics.no_words')}
+                  </button>
+                {/if}
                 {#if lyricsBusy}<span class="small muted">{lyricsBusy}</span>{/if}
               </div>
               {#if noLyrics.length}
@@ -2003,6 +2046,9 @@
                   <button class="small-button" disabled={!!lyricsBusy} onclick={() => lyricsTool('generate', noLyrics)}>
                     {t('ed.generate_them')}
                   </button>
+                  {#if importing === null}
+                    <button class="small-button" onclick={() => setNoWords(noLyrics, true)}>{t('lyrics.no_words')}</button>
+                  {/if}
                   <button class="link small" onclick={() => (noLyrics = [])}>{t('ed.not_now')}</button>
                 </div>
               {/if}
@@ -2153,10 +2199,10 @@
                           onclick={() => (editingLyrics = { id: song.id, title: song.title })}
                           title={t('ed.lyr_edit_title', { title: song.title })}
                         >
-                          {song.lyrics === 2 ? t('ed.lyr_timed_cell') : song.lyrics === 1 ? t('ed.lyr_words_cell') : t('ed.lyr_none_cell')}
+                          {lyricsCell(song)}
                         </button>
                       {:else}
-                        {song.lyrics === 2 ? t('ed.lyr_timed_cell') : song.lyrics === 1 ? t('ed.lyr_words_cell') : t('ed.lyr_none_cell')}
+                        {lyricsCell(song)}
                       {/if}
                       {#if song.ai_job}<span class="ai-job">{aiLabel(song.ai_job)}</span>{/if}
                     </td>

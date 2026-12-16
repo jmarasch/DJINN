@@ -494,6 +494,11 @@
   "lyrics.ai_made_mark": "Lyrics made by an AI",
   "lyrics.ai_timed_mark": "Timing made by an AI",
   "lyrics.ai_failed_mark": "Lyrics an AI made were removed as wrong",
+  "lyrics.no_words": "No Words",
+  "lyrics.has_words": "Has Words",
+  "lyrics.no_words_marked": "Marked as having no words",
+  "lyrics.has_words_done": "It can be looked up for lyrics again",
+  "lyrics.no_words_title": "This song has nothing to sing (an instrumental): stop listing it as missing lyrics and stop looking for them",
   "lyrics.instrumental_mark": "Instrumental: no words to sing",
   "lyrics.remove": "Remove lyrics",
   "menu.remove_lyrics": "Remove Lyrics",
@@ -1616,6 +1621,14 @@
   "ed.make_timed": "Make Timed",
   "ed.no_lyrics_anywhere": "{n} songs have no lyrics anywhere.",
   "ed.generate_them": "Generate Them with AI",
+  "ed.no_words_done": {
+    "one": "{n} song marked as having no words",
+    "other": "{n} songs marked as having no words"
+  },
+  "ed.has_words_done": {
+    "one": "{n} song can be looked up for lyrics again",
+    "other": "{n} songs can be looked up for lyrics again"
+  },
   "ed.not_now": "Not now",
   "ed.group_by": "Group by",
   "ed.folder_order": "Back to folder order",
@@ -3075,7 +3088,7 @@
   "prob.track_gaps": "Albums with missing or repeated track numbers",
   "prob.track_gaps_hint": "Track numbers that start at 1 with a hole in them (songs missing from the album), or one number used twice. Check that all songs are there and numbered right.",
   "prob.no_lyrics": "No lyrics.",
-  "prob.no_lyrics_hint": "No lyrics were found in a .lrc file, the tags, an import or LRCLIB. Turn on LRCLIB lookups or import a zip in Library > Lyrics. Instrumentals are fine.",
+  "prob.no_lyrics_hint": "No lyrics were found in a .lrc file, the tags, an import or LRCLIB. Turn on LRCLIB lookups or import a zip in Library > Lyrics. Select No Words on a song with nothing to sing and it's left out of this list for good. For a whole album, Fix in the Editor has No Words for every song picked or shown.",
   "prob.no_loudness": "Songs with no loudness data",
   "prob.no_loudness_hint": "No ReplayGain tags and no measurement, in a library where other songs have them. Turn on ReplayGain in Audio so DJINN measures them.",
   "prob.ai_lyrics": "Lyrics an AI made",

@@ -494,6 +494,11 @@
   "lyrics.ai_made_mark": "Letra hecha por una IA",
   "lyrics.ai_timed_mark": "Sincronización hecha por una IA",
   "lyrics.ai_failed_mark": "Se quitó una letra hecha por una IA por estar mal",
+  "lyrics.no_words": "Sin letra que cantar",
+  "lyrics.has_words": "Tiene letra",
+  "lyrics.no_words_marked": "Marcada como sin letra que cantar",
+  "lyrics.has_words_done": "Se puede volver a buscar su letra",
+  "lyrics.no_words_title": "Esta canción no tiene nada que cantar (es instrumental): deja de contarla como falta de letra y de buscarla",
   "lyrics.instrumental_mark": "Instrumental: sin letra que cantar",
   "lyrics.remove": "Quitar la letra",
   "menu.remove_lyrics": "Quitar la letra",
@@ -1616,6 +1621,14 @@
   "ed.make_timed": "Sincronizar",
   "ed.no_lyrics_anywhere": "{n} canciones no tienen letra en ningún sitio.",
   "ed.generate_them": "Generarlas con IA",
+  "ed.no_words_done": {
+    "one": "{n} canción marcada como sin letra que cantar",
+    "other": "{n} canciones marcadas como sin letra que cantar"
+  },
+  "ed.has_words_done": {
+    "one": "Se puede volver a buscar la letra de {n} canción",
+    "other": "Se puede volver a buscar la letra de {n} canciones"
+  },
   "ed.not_now": "Ahora no",
   "ed.group_by": "Agrupar por",
   "ed.folder_order": "Volver al orden de carpeta",
@@ -3075,7 +3088,7 @@
   "prob.track_gaps": "Álbumes con números de pista que faltan o se repiten",
   "prob.track_gaps_hint": "Números de pista que empiezan en 1 con un hueco (canciones que faltan en el álbum), o un número usado dos veces. Comprueba que están todas las canciones y bien numeradas.",
   "prob.no_lyrics": "Sin letra.",
-  "prob.no_lyrics_hint": "No se encontró letra en un archivo .lrc, las etiquetas, una importación ni LRCLIB. Activa las búsquedas en LRCLIB o importa un zip en Biblioteca > Letras. Las instrumentales están bien.",
+  "prob.no_lyrics_hint": "No se encontró letra en un archivo .lrc, las etiquetas, una importación ni LRCLIB. Activa las búsquedas en LRCLIB o importa un zip en Biblioteca > Letras. Elige Sin letra que cantar en una canción instrumental y no volverá a salir en esta lista. Para un álbum entero, Arreglar en el editor tiene el mismo botón para todas las canciones elegidas o mostradas.",
   "prob.no_loudness": "Canciones sin datos de volumen",
   "prob.no_loudness_hint": "Sin etiquetas ReplayGain ni medición, en una biblioteca donde otras canciones sí los tienen. Activa ReplayGain en Audio para que DJINN las mida.",
   "prob.ai_lyrics": "Letras hechas por una IA",

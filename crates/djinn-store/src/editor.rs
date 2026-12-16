@@ -42,6 +42,8 @@ pub struct EditorSong {
     pub duration_ms: Option<i64>,
     /// Its lyrics: 0 none, 1 words, 2 timed.
     pub lyrics: i64,
+    /// 1 when it has no words to sing.
+    pub instrumental: i64,
     /// AI lyrics work asked for or under way: "listen" or "sync", then
     /// " asked" or " working" (an import's: " after adding").
     pub ai_job: Option<String>,
@@ -57,6 +59,7 @@ macro_rules! editor_columns {
                 coalesce((SELECT CASE WHEN l.synced IS NOT NULL THEN 2
                                       WHEN l.plain IS NOT NULL THEN 1 ELSE 0 END
                           FROM lyrics l WHERE l.track_id = t.id), 0) AS lyrics,
+                coalesce((SELECT l.instrumental FROM lyrics l WHERE l.track_id = t.id), 0) AS instrumental,
                 coalesce((SELECT j.kind || ' working' FROM ai_jobs j
                           WHERE j.track_id = t.id AND j.status IN ('working', 'prepared')),
                          (SELECT q.kind || ' asked' FROM ai_asked q WHERE q.track_id = t.id)) AS ai_job"
