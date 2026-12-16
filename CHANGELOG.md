@@ -6,7 +6,9 @@
 
 - **The Library and Import sides show tags exactly as the files have them.** Before, DJINN's tidying was already applied, so "- Topic" on an artist was hidden and couldn't be fixed, and a missing title showed the file name. Compare shows these too, as **Tidied by DJINN**. The party and DJINN GO still show the tidy names.
 - **Resize columns:** drag a header's edge, or double-click it to fit the text. Widths are kept in the browser, and holding the pointer over a cell shows all of it.
-- **Fold away the folders and the cover and changes panel** to give the songs more room.
+- **Fold away the folders and the cover panel** to give the songs more room.
+- **Applying changes takes less:** one **Apply** button under the grid, with the list of changes to approve gone (changed cells are still highlighted). The list of changes made, with Undo, opens from **History...**.
+- **Don't ask me again** on the question before writing to files, and before approving several imports at once.
 - **Fixed: some tag changes to .m4a files failed with "internal error"**, taking "- Topic" off an artist among them (any change that made the tags exactly 8 bytes shorter). One file that can't be written no longer stops the rest of an approval.
 - **Undo also puts back odd values and a missing title** instead of the tidied ones.
 

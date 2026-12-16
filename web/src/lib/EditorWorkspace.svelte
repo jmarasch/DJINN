@@ -5,18 +5,20 @@
 <script lang="ts">
   // The library editor's workspace: the folders as they are on disk (left),
   // the songs of the chosen folder in a grid (middle), and the album's
-  // cover, the changes waiting for approval and the history (right). The
+  // cover (right). The
   // toggle at the top says what is being edited: the library (the tags in
   // the files, only in folders allowed) or the database (DJINN's own copy,
-  // the files left alone). Nothing changes until Approve: edited cells are
-  // marked, and the list of changes shows what will happen.
+  // the files left alone). Nothing changes until Apply, under the grid:
+  // edited cells are marked. The history of changes is a window of its own.
   import { locale, t } from './i18n.svelte'
   import { onMount } from 'svelte'
   import { ApiError, api } from './api'
   import AlbumLayout from './AlbumLayout.svelte'
   import Art from './Art.svelte'
+  import AskWindow from './AskWindow.svelte'
   import CoverWindow from './CoverWindow.svelte'
   import Icon from './Icon.svelte'
+  import FloatingWindow from './FloatingWindow.svelte'
   import ImportProgress from './ImportProgress.svelte'
   import Mp3FixWindow from './Mp3FixWindow.svelte'
   import GenreNameList from './GenreNameList.svelte'
@@ -263,6 +265,47 @@
       // Only remembered when the browser keeps it.
     }
   })
+
+  // --- Questions with a "Don't ask me again" box, kept per browser.
+  type Question = 'apply' | 'imports'
+  const QUIET_KEY = 'djinn.editor.dontAsk'
+  function loadQuiet(): string[] {
+    try {
+      const saved = JSON.parse(localStorage.getItem(QUIET_KEY) ?? '[]')
+      return Array.isArray(saved) ? saved.filter((q) => typeof q === 'string') : []
+    } catch {
+      return []
+    }
+  }
+  /** Questions not to ask any more. */
+  let quiet = $state(loadQuiet())
+  let asking = $state<{ title: string; text: string; yes: string; answer: (go: boolean, dontAsk: boolean) => void } | null>(null)
+  let historyOpen = $state(false)
+
+  function setQuiet(list: string[]) {
+    quiet = list
+    try {
+      localStorage.setItem(QUIET_KEY, JSON.stringify(list))
+    } catch {
+      // Only remembered when the browser keeps it.
+    }
+  }
+
+  function ask(question: Question, title: string, text: string, yes: string): Promise<boolean> {
+    if (quiet.includes(question)) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      asking = {
+        title,
+        text,
+        yes,
+        answer: (go, dontAsk) => {
+          asking = null
+          if (go && dontAsk) setQuiet([...quiet, question])
+          resolve(go)
+        },
+      }
+    })
+  }
 
   let addPick = $state('')
   /** Other tags the shown files carry that have no column yet. */
@@ -968,7 +1011,9 @@
     const batches = pickedImportBatches
     if (!batches.length || !addFolder || busy) return
     const unmatched = batches.filter((b) => autoState[b] !== 'matched').length
-    if (!confirm(t('ed.approve_picked_q', { n: batches.length }) + (unmatched ? t('ed.approve_unmatched', { n: unmatched }) : ''))) return
+    const question = t('ed.approve_picked_q', { n: batches.length }) + (unmatched ? t('ed.approve_unmatched', { n: unmatched }) : '')
+    const button = t('ed.approve_picked', { n: batches.length })
+    if (!(await ask('imports', button, question, button))) return
     const current = importing
     if (current !== null && batches.includes(current)) waitingFor[current] = pending
     busy = true
@@ -1345,28 +1390,6 @@
     return out
   }
 
-  const review = $derived(
-    Object.entries(pending).flatMap(([id, fields]) => {
-      const song = songs.find((s) => s.id === Number(id))
-      return Object.entries(fields).map(([field, value]) => ({
-        id: Number(id),
-        song: song?.title ?? t('ed.song_n', { n: id }),
-        field: field as EditorField,
-        from: song ? original(song, field as EditorField) : '',
-        to: value ?? '',
-      }))
-    }),
-  )
-
-  function undoOne(id: number, field: EditorField) {
-    const fields = { ...(pending[id] ?? {}) }
-    delete fields[field]
-    const next = { ...pending }
-    if (Object.keys(fields).length) next[id] = fields
-    else delete next[id]
-    pending = next
-  }
-
   /** DJINN's own genres (the Database side) go in under the genre list's
    * names; a word the list doesn't know only when the admin says so. False
    * when they said no. The files' own tags are left as typed. */
@@ -1401,7 +1424,7 @@
     if (
       target === 'library' &&
       importing === null &&
-      !confirm(t('ed.write_q', { changes: changes.length, songs: songCount }))
+      !(await ask('apply', t('ed.apply_title'), t('ed.write_q', { changes: changes.length, songs: songCount }), t('ed.apply')))
     )
       return
     busy = true
@@ -1716,6 +1739,10 @@
           {t('ed.database_note')}
         {/if}
       </p>
+      {#if target === 'library' && !importMode}
+        <span class="grow"></span>
+        <button class="small-button" onclick={() => (historyOpen = true)}>{t('ed.history_button')}</button>
+      {/if}
     </div>
 
     <div class="panes" class:left-folded={folded.left} class:right-folded={folded.right}>
@@ -2199,9 +2226,22 @@
                     {t('ed.fix_mp3')}
                   </button>
                 </div>
-                <div class="tool">
-                  <label class="check small"><input type="checkbox" bind:checked={removeEmpty} /> {t('ed.remove_empty')}</label>
-                  <label class="check small"><input type="checkbox" bind:checked={folderArt} /> {t('ed.folder_art')}</label>
+              {/if}
+              <!-- An import's changes go in with Approve Import. -->
+              {#if importing === null}
+                <div class="tool apply">
+                  {#if target === 'library'}
+                    <label class="check small"><input type="checkbox" bind:checked={removeEmpty} /> {t('ed.remove_empty')}</label>
+                    <label class="check small"><input type="checkbox" bind:checked={folderArt} /> {t('ed.folder_art')}</label>
+                  {/if}
+                  <span class="grow"></span>
+                  {#if blocked}<span class="small bad">{t('ed.blocked', { n: blocked })}</span>{/if}
+                  {#if changeCount}
+                    <button class="small-button" disabled={busy} onclick={() => (pending = {})}>{t('ed.throw_away')}</button>
+                  {/if}
+                  <button class="primary" disabled={busy || !changeCount || blocked > 0} onclick={approve}>
+                    {changeCount ? t('ed.apply') : t('ed.no_changes')}
+                  </button>
                 </div>
               {/if}
             </div>
@@ -2242,12 +2282,6 @@
             title={folded.right ? t('ed.show_side') : t('ed.hide_side')}
             onclick={() => (folded.right = !folded.right)}><Icon name={folded.right ? 'chevron-left' : 'chevron-right'} size={18} /></button
           >
-          <!-- Approving is in this panel: say so while it's folded. -->
-          {#if folded.right && review.length}
-            <button class="waiting" title={t('ed.n_waiting', { n: review.length })} aria-label={t('ed.n_waiting', { n: review.length })} onclick={() => (folded.right = false)}
-              >{n(review.length)}</button
-            >
-          {/if}
         </div>
         <div class="box art">
           <div class="small muted">{t('ed.album_art')}</div>
@@ -2362,64 +2396,6 @@
             </button>
           </div>
         {/if}
-        {#if !importMode}
-        <div class="box review">
-          <div><strong>{t('ed.preview_approve')}</strong></div>
-          {#if review.length}
-            <p class="small muted">
-              {t('ed.changes_to', { changes: n(review.length), songs: n(Object.keys(pending).length) })}
-              {importing !== null
-                ? t('ed.into_waiting')
-                : target === 'library'
-                  ? t('ed.into_files')
-                  : t('ed.into_db')}
-            </p>
-            <ul class="changes">
-              {#each review.slice(0, 200) as c (`${c.id}-${c.field}`)}
-                <li class="small">
-                  <span class="muted">{c.song} · {labelOf(c.field)}:</span>
-                  <s>{c.from || t('ed.empty')}</s> → <b>{c.to || t('ed.empty')}</b>
-                  <button class="link" aria-label={t('ed.leave_one')} onclick={() => undoOne(c.id, c.field)}>×</button>
-                </li>
-              {/each}
-              {#if review.length > 200}<li class="small muted">{t('ed.and_more', { n: n(review.length - 200) })}</li>{/if}
-            </ul>
-            {#if blocked}<p class="small bad">{t('ed.blocked', { n: blocked })}</p>{/if}
-            <button class="primary" disabled={busy || !canEdit || blocked > 0} onclick={approve}>
-              {t('ed.approve_n', { n: n(review.length) })}
-            </button>
-            <button class="small-button" disabled={busy} onclick={() => (pending = {})}>{t('ed.throw_away')}</button>
-          {:else}
-            <p class="small muted">{t('ed.no_changes')}</p>
-            <button class="primary" disabled>{t('ed.approve')}</button>
-          {/if}
-        </div>
-        {/if}
-        {#if target === 'library' && importing === null}
-          <div class="box">
-            <div class="small muted">{t('ed.history')}</div>
-            {#if history.length}
-              <ul class="history">
-                {#each history.slice(0, 12) as b (b.batch)}
-                  <li class="small">
-                    {new Date(b.made_at).toLocaleString(locale.code)} · {kindName(b.kinds)} · {t('ed.mv_count', { n: b.files })}{b.made_by
-                      ? ` · ${b.made_by}`
-                      : ''}
-                    {#if b.undone_at}
-                      <span class="muted">{t('ed.undone')}</span>
-                    {:else if b.final_at}
-                      <span class="muted">{t('ed.trash_emptied')}</span>
-                    {:else if !b.kinds.startsWith('undo')}
-                      <button class="link" disabled={busy} onclick={() => undo(b)}>{t('ed.undo')}</button>
-                    {/if}
-                  </li>
-                {/each}
-              </ul>
-            {:else}
-              <p class="small muted">{t('ed.none_yet')}</p>
-            {/if}
-          </div>
-        {/if}
       </aside>
     </div>
     {#if importMode && importing !== null}
@@ -2432,6 +2408,36 @@
     {/if}
     {#if work && !workHidden}
       <ImportProgress title={work.title} line={work.line} done={work.done} of={work.of} onhide={() => (workHidden = true)} />
+    {/if}
+    {#if historyOpen}
+      <FloatingWindow title={t('ed.history')} onclose={() => (historyOpen = false)}>
+        {#if history.length}
+          <ul class="history">
+            {#each history as b (b.batch)}
+              <li class="small">
+                {new Date(b.made_at).toLocaleString(locale.code)} · {kindName(b.kinds)} · {t('ed.mv_count', { n: b.files })}{b.made_by
+                  ? ` · ${b.made_by}`
+                  : ''}
+                {#if b.undone_at}
+                  <span class="muted">{t('ed.undone')}</span>
+                {:else if b.final_at}
+                  <span class="muted">{t('ed.trash_emptied')}</span>
+                {:else if !b.kinds.startsWith('undo')}
+                  <button class="link" disabled={busy} onclick={() => undo(b)}>{t('ed.undo')}</button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="small muted">{t('ed.none_yet')}</p>
+        {/if}
+        {#if quiet.length}
+          <p class="small muted">{t('ed.quiet_note')} <button class="link" onclick={() => setQuiet([])}>{t('ed.ask_again')}</button></p>
+        {/if}
+      </FloatingWindow>
+    {/if}
+    {#if asking}
+      <AskWindow title={asking.title} text={asking.text} yes={asking.yes} onanswer={asking.answer} />
     {/if}
     {#if fixingMp3}
       <Mp3FixWindow
@@ -2588,10 +2594,6 @@
       align-items: start;
     }
 
-    /* What's waiting for approval comes first, where it's seen. */
-    .review {
-      order: -1;
-    }
   }
 
   @container (max-width: 640px) {
@@ -2857,14 +2859,6 @@
     line-height: 0;
   }
 
-  button.waiting {
-    padding: 2px 6px;
-    border-color: var(--target);
-    color: var(--target);
-    font-weight: 700;
-    font-size: 0.8rem;
-  }
-
   .folded > :global(:not(.fold-bar)),
   .folders.folded > .fold-bar > span {
     display: none;
@@ -2944,6 +2938,19 @@
     gap: 6px;
   }
 
+  /* In reach when a short pane scrolls. */
+  .tool.apply {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface);
+  }
+
+  .history {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
   .pattern {
     min-width: 16ch;
   }
@@ -2967,8 +2974,7 @@
   }
 
   .renames ul,
-  .changes,
-  .history {
+  .changes {
     list-style: none;
     margin: 6px 0;
     padding: 0;
@@ -3195,11 +3201,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-
-  .review {
-    border-color: var(--target);
-    box-shadow: 0 0 10px var(--glow);
   }
 
 </style>

@@ -3,7 +3,7 @@
 The Library Editor is where you tidy your music: change tags, covers, file
 names and where files are kept, compare an album with Discogs, MusicBrainz,
 Deezer, Apple or Spotify, bring in new albums, and find lyrics. It works like a
-spreadsheet, and nothing is changed until you approve it. Every change to a
+spreadsheet, and nothing is changed until you apply it. Every change to a
 file can be undone.
 
 ## Opening it
@@ -68,7 +68,7 @@ history. Library checks skip it. **Empty the Trash** deletes them for good.
 At the top, choose **What you are editing**:
 
 - **Library** (outlined green): the tags in the music files themselves. Only
-  read and write folders can be changed, and every approval can be undone
+  read and write folders can be changed, and every change can be undone
   from the history.
 - **Database:** DJINN's own copy of the tags. The files are left alone (like
   **Edit Tags** in a song's menu). Clearing a cell goes back to the file's
@@ -83,8 +83,7 @@ The editor has three parts:
 - **Left:** your library folders as they are on disk. Open a folder to see
   the folders inside it; choose one to see its songs.
 - **Middle:** the songs in a grid, one row per song.
-- **Right:** the album's cover with its controls, and **Preview and Approve
-  Changes**.
+- **Right:** the album's cover with its controls.
 
 ![The Library Editor, with an album in the grid](images/editor-library.webp)
 
@@ -95,7 +94,7 @@ folders, like an artist spelled two ways.
 ### The grid
 
 - **Click a cell to change it.** Changed cells stay highlighted until you
-  approve them, and show what they were.
+  apply them, and show what they were.
 - **Sort** by any column: click its header; again to reverse; a third time
   goes **Back to folder order** (folder, disc, track).
 - **Group by** disc, album or folder. A group's tick box picks all its songs.
@@ -107,9 +106,8 @@ folders, like an artist spelled two ways.
 - **Column widths:** drag the line at the right edge of a header, or
   double-click it to fit the longest text. **Reset column widths** goes back
   to automatic. Hold the pointer over a cell to read all of it.
-- **More room:** the arrow at the top of the folders, and of the cover and
-  changes panel, folds that panel away; the arrow on the strip brings it back.
-  With changes waiting, the strip on the right shows how many.
+- **More room:** the arrow at the top of the folders, and of the cover
+  panel, folds that panel away; the arrow on the strip brings it back.
 - **Library and Import show each tag as it is in the file**, "- Topic" on an
   artist from YouTube Music and a missing title included. **Database** shows
   what DJINN holds. Several values in one tag are shown with "; " between.
@@ -126,7 +124,7 @@ Above the grid:
   and Spotify, side by side.
 - **Identify by Sound:** each song's fingerprint goes to AcoustID, then
   MusicBrainz: title, artist, album, year and genre come in as changes to
-  approve. Needs the AcoustID key and MusicBrainz contact (**Admin > Library >
+  apply. Needs the AcoustID key and MusicBrainz contact (**Admin > Library >
   Online Info**).
 - **Numbers from MusicBrainz:** track and disc numbers for the chosen song's
   album, from its track list on MusicBrainz, matched by title.
@@ -166,19 +164,25 @@ Deezer, Apple and Spotify at once (in the order of
 start unticked), and **Use This Cover**. Covers are put on straight
 away (and can be undone from the history).
 
-### Preview and approve
+### Apply
 
-Nothing is written until you approve. **Preview and Approve Changes** lists
-every change, song by song, with what it was and what it becomes, and where it
-goes: into the files, or into DJINN's database. **Leave this one** drops a
-single change. **Approve Changes** writes them all; **Throw Them Away**
-discards them.
+Nothing is written until you select **Apply**, at the bottom right under the
+grid. It writes every highlighted change: into the files on the Library side,
+or into DJINN's database on the Database side. With nothing to write it says
+**No Changes**. **Throw Changes Away** discards them all; to drop a single
+one, type the old value back (hold the pointer over the cell to see it).
+
+Writing to files asks first. Tick **Don't ask me again** to skip that
+question in this browser. Approving several picked imports at once has the
+same box, kept separately.
 
 ### History and undo
 
-**Changes made to files** lists every approval that changed files: tags,
+**History...** at the top right of the Library side lists the last 50 changes
+made to files: tags,
 covers, names and places, deleted files, copies, empty folders, `folder.jpg`,
-MP3 lengths and replaced files. **Undo** puts a whole approval back: the
+MP3 lengths and replaced files. If you switched questions off, **Ask again**
+there brings them back. **Undo** puts a whole change back: the
 tags, the cover, the names, a deleted file (until the trash is emptied). An
 undo shows in the history too.
 
@@ -217,7 +221,7 @@ Picard: it lays your songs on an album's real track list.
    actually has is offered: titles, track and disc numbers, album, each song's
    artist, year, genre, cover, and on the Library side other tags like label,
    barcode and ISRC.
-5. **Use This Layout.** The tags go to the grid as changes to approve. The
+5. **Use This Layout.** The tags go to the grid as changes to apply. The
    cover is put on straight away (it can be undone).
 
 YouTube Music has no way for other programs to search it, so it isn't one of
