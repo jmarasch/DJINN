@@ -1756,6 +1756,11 @@
             title={folded.left ? t('ed.show_folders') : t('ed.hide_folders')}
             onclick={() => (folded.left = !folded.left)}><Icon name={folded.left ? 'chevron-right' : 'chevron-left'} size={18} /></button
           >
+          {#if folded.left}
+            <button class="fold-label" title={t('ed.show_folders')} onclick={() => (folded.left = false)}>
+              <span>{importMode ? t('ed.imports') : t('ed.panel_folders')}</span>
+            </button>
+          {/if}
         </div>
         {#if importMode}
           <div class="imports">
@@ -2282,6 +2287,9 @@
             title={folded.right ? t('ed.show_side') : t('ed.hide_side')}
             onclick={() => (folded.right = !folded.right)}><Icon name={folded.right ? 'chevron-left' : 'chevron-right'} size={18} /></button
           >
+          {#if folded.right}
+            <button class="fold-label" title={t('ed.show_side')} onclick={() => (folded.right = false)}><span>{t('ed.panel_art')}</span></button>
+          {/if}
         </div>
         <div class="box art">
           <div class="small muted">{t('ed.album_art')}</div>
@@ -2864,13 +2872,76 @@
     display: none;
   }
 
+  /* A folded panel is a strip with its name along it, glowing in the
+     color of what's being edited; the whole strip opens it. */
+  .folders.folded,
+  .side.folded {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 4px;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--target) 55%, transparent);
+    border-radius: 8px;
+    box-shadow:
+      0 0 10px color-mix(in srgb, var(--target) 30%, transparent),
+      inset 0 0 10px color-mix(in srgb, var(--target) 12%, transparent);
+  }
+
   .folded > .fold-bar {
+    flex: 1;
     flex-direction: column;
     justify-content: flex-start;
   }
 
-  .folders.folded {
-    padding: 4px;
+  button.fold-label {
+    flex: 1;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--target);
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    white-space: nowrap;
+    text-shadow:
+      0 0 6px color-mix(in srgb, var(--target) 80%, transparent),
+      0 0 18px color-mix(in srgb, var(--target) 55%, transparent);
+  }
+
+  .fold-label span {
+    writing-mode: vertical-rl;
+  }
+
+  .folders .fold-label span {
+    transform: rotate(180deg);
+  }
+
+  /* Where the panel sits above or below the grid, the strip lies flat. */
+  @container (max-width: 1150px) {
+    .side.folded > .fold-bar {
+      flex-direction: row;
+    }
+
+    .side .fold-label span {
+      writing-mode: horizontal-tb;
+    }
+  }
+
+  @container (max-width: 640px) {
+    .folders.folded > .fold-bar {
+      flex-direction: row;
+    }
+
+    .folders .fold-label span {
+      writing-mode: horizontal-tb;
+      transform: none;
+    }
   }
 
   td.pick,

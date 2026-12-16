@@ -107,7 +107,7 @@ folders, like an artist spelled two ways.
   double-click it to fit the longest text. **Reset column widths** goes back
   to automatic. Hold the pointer over a cell to read all of it.
 - **More room:** the arrow at the top of the folders, and of the cover
-  panel, folds that panel away; the arrow on the strip brings it back.
+  panel, folds that panel away; click the strip it leaves to bring it back.
 - **Library and Import show each tag as it is in the file**, "- Topic" on an
   artist from YouTube Music and a missing title included. **Database** shows
   what DJINN holds. Several values in one tag are shown with "; " between.
