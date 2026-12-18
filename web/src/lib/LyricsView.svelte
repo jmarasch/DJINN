@@ -235,6 +235,13 @@
     min-height: 0;
   }
 
+  /* One empty line after the last, so the fade at the bottom never hides it. */
+  .lyrics::after {
+    content: '';
+    display: block;
+    height: calc(1.05rem * 1.35 + 10px);
+  }
+
   .fill .lyrics {
     flex: 1;
     min-height: 0;
