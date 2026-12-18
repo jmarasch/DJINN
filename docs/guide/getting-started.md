@@ -147,7 +147,9 @@ the Playing and Queue tabs when your house has more than one room.
 ![The party app on a phone, with the menu open](images/phone-menu.webp)
 
 On a computer or tablet (900 pixels wide or more), the same tabs and menu
-items form a menu down the left side.
+items form a menu down the left side. The button at its top shrinks it to
+icons and opens it again; each browser remembers the choice, once for Admin
+(which starts as icons, beside its own menu) and once for the other pages.
 
 ### Admin
 

@@ -18,7 +18,9 @@ request queue, what the auto mix plays next, and the QR code for joining
   computer, or the **TV display** button on the Playing tab.
 - On a Chromecast or Google TV, use **Show on TV** in
   [casting](casting-and-tv.md).
-- **Full Screen** hides the browser around it.
+- **Full Screen** hides the browser around it. The buttons on the TV page,
+  the lyrics page and the visualizer sit in the bottom right corner, and fade
+  away while the mouse rests.
 - The page is silent unless you turn on **Admin > Party and Queue > Sound on
   the TV page**; then **Play Sound Here** on the page plays the party through
   the TV's browser. Anyone who can open the page can listen. Casting has its
@@ -31,8 +33,8 @@ request queue, what the auto mix plays next, and the QR code for joining
 
 ## The lyrics page
 
-Full-screen lyrics at `/lyrics`, lit line by line as they're sung, for a
-karaoke-ish screen at the party. On by default; turn it off under **Admin >
+Full-screen lyrics at `/lyrics` (or **Lyrics display** on the Playing tab), lit
+line by line as they're sung, for a karaoke-ish screen at the party. On by default; turn it off under **Admin >
 Library > Online Info > Lyrics > Lyrics page**. Songs without timed lyrics
 show "No timed lyrics for this song." If the words run ahead of or behind the
 music on a particular screen, **Earlier** and **Later** shift them for that

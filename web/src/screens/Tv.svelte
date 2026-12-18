@@ -365,7 +365,7 @@
     </aside>
   {/if}
 
-  <div class="corner" class:hidden={casting}>
+  <div class="corner screen-tools" class:hidden={casting}>
     <!-- A node's screen plays through the node's own speakers and has no
          regular display to go to; only Full screen is any use there. -->
     {#if !onNodeScreen}
@@ -397,8 +397,8 @@
     display: grid;
     grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
     gap: 3vw;
-    /* Keep the controls above the content instead of covering Up next. */
-    padding: clamp(96px, 9vh, 140px) 3vw 4vh;
+    /* The buttons sit in the bottom right corner, under Up next. */
+    padding: 5vh 3vw max(64px, 8vh);
     overflow: hidden;
     color: #fff;
     background: #0d0b14 url('/images/tv-backdrop.webp') center / cover no-repeat;
@@ -691,32 +691,6 @@
     color: rgb(255 255 255 / 0.8);
   }
 
-  .corner {
-    position: absolute;
-    z-index: 2;
-    right: 1.5vw;
-    top: 1.5vh;
-    display: flex;
-    gap: 0.5em;
-    transition: opacity 0.3s;
-  }
-
-  .corner button,
-  .corner .regular-display {
-    display: inline-block;
-    padding: 0.4em 0.9em;
-    border: 0;
-    border-radius: 2em;
-    background: rgb(255 255 255 / 0.15);
-    color: #fff;
-    font-size: 0.7em;
-    text-decoration: none;
-  }
-
-  .corner button.on {
-    background: #c9b3ff;
-    color: #1a1030;
-  }
 
   .idle-cursor .corner,
   .corner.hidden {

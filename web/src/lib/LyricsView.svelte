@@ -11,6 +11,8 @@
     big = false,
     empty = t('lyrics.none'),
     song,
+    framed = false,
+    fill = false,
   }: {
     /** Undefined while loading, null when there are none. */
     lyrics: Lyrics | null | undefined
@@ -21,6 +23,10 @@
     empty?: string
     /** The song, to offer reporting its lyrics. */
     song?: { id: number; title: string }
+    /** In a card of its own, with the report link under the card. */
+    framed?: boolean
+    /** Framed, and as tall as the space it's given (the parent sets the height). */
+    fill?: boolean
   } = $props()
   let reporting = $state(false)
 
@@ -67,30 +73,38 @@
   })
 </script>
 
-{#if lyrics?.ai === 'made'}
-  <p class="ai-note small">{t('lyrics.ai_made_note')}</p>
-{:else if lyrics?.ai === 'synced'}
-  <p class="ai-note small">
-    {lyrics.ai_match != null ? t('lyrics.ai_synced_match', { match: lyrics.ai_match }) : t('lyrics.ai_synced_note')}
-  </p>
-{/if}
-<div class="lyrics" class:big bind:this={box}>
-  {#if lyrics === undefined}
-    <p class="note">{t('lyrics.loading')}</p>
-  {:else if lyrics === null}
-    <p class="note">{empty}</p>
-  {:else if lyrics.instrumental}
-    <p class="note">{t('lyrics.instrumental')}</p>
-  {:else if lines}
-    <div class="pad" aria-hidden="true"></div>
-    {#each lines as line, i (i)}
-      <p data-line={i} class:now={i === at} class:past={i < at}>{line.text || '♪'}</p>
-    {/each}
-    <div class="pad" aria-hidden="true"></div>
-  {:else if lyrics.plain}
-    <p class="plain">{lyrics.plain}</p>
+{#snippet words()}
+  {#if lyrics?.ai === 'made'}
+    <p class="ai-note small">{t('lyrics.ai_made_note')}</p>
+  {:else if lyrics?.ai === 'synced'}
+    <p class="ai-note small">
+      {lyrics.ai_match != null ? t('lyrics.ai_synced_match', { match: lyrics.ai_match }) : t('lyrics.ai_synced_note')}
+    </p>
   {/if}
-</div>
+  <div class="lyrics" class:big bind:this={box}>
+    {#if lyrics === undefined}
+      <p class="note">{t('lyrics.loading')}</p>
+    {:else if lyrics === null}
+      <p class="note">{empty}</p>
+    {:else if lyrics.instrumental}
+      <p class="note">{t('lyrics.instrumental')}</p>
+    {:else if lines}
+      <div class="pad" aria-hidden="true"></div>
+      {#each lines as line, i (i)}
+        <p data-line={i} class:now={i === at} class:past={i < at}>{line.text || '♪'}</p>
+      {/each}
+      <div class="pad" aria-hidden="true"></div>
+    {:else if lyrics.plain}
+      <p class="plain">{lyrics.plain}</p>
+    {/if}
+  </div>
+{/snippet}
+
+{#if framed || fill}
+  <div class="frame" class:fill>{@render words()}</div>
+{:else}
+  {@render words()}
+{/if}
 {#if song && lyrics && !lyrics.instrumental && (lines || lyrics.plain)}
   <button class="report-link" onclick={() => (reporting = true)}>{t('lyrics.report')}</button>
 {/if}
@@ -125,7 +139,29 @@
     padding: 4px 2px;
     text-align: center;
     scrollbar-width: thin;
-    mask-image: linear-gradient(transparent, #000 15%, #000 85%, transparent);
+    /* A short fade at the edges, so the line at the top stays readable. */
+    mask-image: linear-gradient(transparent, #000 5%, #000 92%, transparent);
+  }
+
+  .frame {
+    padding: 12px;
+    border: 1px solid var(--edge);
+    border-radius: 14px;
+    background: var(--card-bg);
+    box-shadow: var(--glow);
+  }
+
+  .frame.fill {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .fill .lyrics {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
   }
 
   .lyrics p {

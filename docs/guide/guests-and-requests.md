@@ -32,13 +32,15 @@ it puts the phone in that room. See [Rooms](rooms.md).
 ## The Playing tab
 
 The Playing tab shows the song that's on, its cover, who asked for it
-("Requested by..."), and what's coming up. Under that:
+("Requested by..."), and what's coming up. Above the cover are your room (in a
+house with more than one) and how many people have the app open there.
 
 - **Requests:** songs people asked for, in the order they'll play.
 - **Coming up:** what the auto mix plans to play after the requests.
-- **Lyrics:** when the song has lyrics, they show under the cover, and timed
-  lyrics light up line by line as they're sung. On a phone, tap them to fill
-  the screen.
+- **Lyrics:** when the song has lyrics, they show beside the cover, under the
+  song's name, and reach down to the bottom of the window. Timed lyrics light
+  up line by line as they're sung. On a phone, **Lyrics** under the cover
+  opens them full screen. **Report these lyrics** sits under them.
 - **Mood:** the mood dial, when the host has it on. Slide it from **Chill** to
   **Hype** to nudge what the auto mix picks next. Everyone's setting counts,
   and the dial shows what the party as a whole wants and how many people are
@@ -47,14 +49,15 @@ The Playing tab shows the song that's on, its cover, who asked for it
   room or with headphones. It runs a few seconds behind the speakers; use your
   phone's volume. Only shows when the host allows it (**Play here** under
   [Party and Queue](party-and-queue.md)).
-- **TV display** and **Visualizer:** open the full-screen now-playing page or
-  a visualizer in step with the room's speakers. See
+- **TV display**, **Visualizer** and **Lyrics display** (at the top): open the
+  full-screen now-playing page, a visualizer in step with the room's
+  speakers, or the lyrics page, for your room. See
   [Screens and visualizers](screens-and-visualizers.md).
 
 ![The Playing tab on a phone](images/phone-playing.webp)
 
-Admins also get the controls: start over, play and pause, skip, **Skip and
-play less like this**, volume, and **End Party**. See
+Admins also get the controls, under the cover: start over, play and pause,
+skip, **Skip and play less like this**, volume, and **End Party**. See
 [Running the party](#running-the-party-admins).
 
 ## Asking for a song
