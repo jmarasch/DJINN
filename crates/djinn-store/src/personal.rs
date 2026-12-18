@@ -307,11 +307,16 @@ impl Store {
         self.tracks_by_ids(&ids).await
     }
 
-    /// Each song's version, for those still in the library.
+    /// Each song's version, for those still in the library. Ogg files
+    /// carry `-o`: they're sent with their header fixed for Android's player
+    /// (`djinn_library::ogg`), so copies kept before that are fetched again.
     pub async fn track_versions(&self, ids: &[i64]) -> Result<Vec<TrackVersion>> {
         let list = crate::library::json_ids(ids);
         let rows = sqlx::query_as(
-            "SELECT id, size || '-' || mtime AS version, size FROM tracks
+            "SELECT id, size || '-' || mtime
+                 || CASE WHEN lower(path) LIKE '%.ogg' OR lower(path) LIKE '%.oga'
+                         OR lower(path) LIKE '%.opus' THEN '-o' ELSE '' END AS version,
+                 size FROM tracks
              WHERE removed_at IS NULL AND id IN (SELECT value FROM json_each(?))",
         )
         .bind(list)

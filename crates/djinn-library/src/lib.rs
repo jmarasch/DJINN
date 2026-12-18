@@ -13,6 +13,7 @@ pub mod identify;
 pub mod lyrics;
 pub mod lyrics_import;
 pub mod mpeg;
+pub mod ogg;
 pub mod online;
 pub mod playlist_file;
 pub mod playlist_match;
