@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 2026.12.17 (December 17, 2026)
+
+### Playing screen
+
+- **A new layout in three columns.** The room and the people listening sit above the cover, the controls under it, the lyrics in the middle reaching down to the bottom of the window, and requests on the right. On a wide screen only the lyrics scroll: the requests card grows with the list and fades out what doesn't fit.
+- **The lyrics card's edge says where the words came from:** green for the song's own files, cyan for found online, orange for imported, yellow for timed by an AI and pink for written by an AI, named again under the card. **Report these lyrics** sits under the card, and the first and last lines are no longer hidden under the fades.
+- **A Lyrics display button is back**, beside TV display and Visualizer. The three now sit in the bottom right corner, and the TV, Visualizer and Lyrics pages have their buttons in that same corner at the same size.
+- **Collapse the side menu to icons** with the button at its top, in Admin too. Each browser remembers it.
+
+### DJINN GO
+
+- **Fixed: some Ogg songs wouldn't play in the Android app.** Songs whose tags end on an empty Ogg page (valid, but Android's player refused it) are now sent with that page fixed. The file itself is never changed.
+
 ### Lyrics
 
 - **Say a song has no words.** **No Words** takes an instrumental off Library Problems' No lyrics list for good, and stops online lookups and the AI looking for its lyrics. It's on each song in that list, in the song menu, and in the Library Editor for a whole album or folder at once. **Has Words** takes it back.
