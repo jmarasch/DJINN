@@ -642,14 +642,12 @@ async fn undo(
                         field: f.field.clone(),
                         value: writer::value_of(&before, &f.field),
                     })
-                    // A title can't be taken out; one the file never had stays.
-                    .filter(|f| f.field != "title" || f.value.is_some())
                     .collect();
                 let path = edit.path.clone();
                 tokio::task::spawn_blocking(move || {
                     let file = Path::new(&path);
                     let now = compare::read(file, original_years)?;
-                    writer::write_tags(file, &restore)?;
+                    writer::restore_tags(file, &restore)?;
                     Ok((
                         path,
                         serde_json::to_string(&now).unwrap_or_default(),
@@ -1884,7 +1882,7 @@ mod tests {
             .unwrap()
             .is_none());
         let file = djinn_library::write::read(&quar_file, true).unwrap();
-        assert_ne!(file.title, "In File");
+        assert_eq!(file.title, "", "it never had one");
         assert_eq!(file.track_no, None);
         assert_eq!(
             post_json(&state, &format!("/api/editor/undo/{batch}"), "", &admin)

@@ -104,6 +104,22 @@
     query.addEventListener('change', update)
     return () => query.removeEventListener('change', update)
   })
+  // The side menu shrinks to icons and opens again with its button. Each
+  // browser remembers the choice, once for Admin (icons until opened, since
+  // Admin has a menu of its own) and once for the other pages.
+  const RAIL_ADMIN = 'djinn.nav.rail.admin'
+  const RAIL_PAGES = 'djinn.nav.rail'
+  let railAdmin = $state(localStorage.getItem(RAIL_ADMIN) !== '0')
+  let railPages = $state(localStorage.getItem(RAIL_PAGES) === '1')
+  function toggleRail() {
+    if (tab === 'admin') {
+      railAdmin = !railAdmin
+      localStorage.setItem(RAIL_ADMIN, railAdmin ? '1' : '0')
+    } else {
+      railPages = !railPages
+      localStorage.setItem(RAIL_PAGES, railPages ? '1' : '0')
+    }
+  }
   const themeLabel = $derived(
     { auto: t('nav.theme_auto'), light: t('nav.theme_light'), dark: t('nav.theme_dark') }[theme.mode],
   )
@@ -122,6 +138,7 @@
             ? 'admin'
             : 'now',
   )
+  const rail = $derived(tab === 'admin' ? railAdmin : railPages)
   /** Not on the Playing screen or in Admin, where there's nowhere to go back to. */
   const showBack = $derived(navigation.canGoBack && tab !== 'admin' && route.path !== '/')
 </script>
@@ -202,14 +219,25 @@
     </div>
   {/if}
 
-  <nav class="side" class:rail={tab === 'admin'} aria-label={t('goa.main_nav')}>
-    <a class="brand side-brand" href="#/" aria-label="DJINN">
-      <Logo size={48} />
-      <span class="brand-text">
-        <strong>DJINN</strong>
-        <small>{t('brand.tagline')}</small>
-      </span>
-    </a>
+  <nav class="side" class:rail aria-label={t('goa.main_nav')}>
+    <div class="side-head">
+      <a class="brand side-brand" href="#/" aria-label="DJINN">
+        <Logo size={48} />
+        <span class="brand-text">
+          <strong>DJINN</strong>
+          <small>{t('brand.tagline')}</small>
+        </span>
+      </a>
+      <button
+        class="collapse"
+        onclick={toggleRail}
+        aria-expanded={!rail}
+        aria-label={rail ? t('nav.expand') : t('nav.collapse')}
+        title={rail ? t('nav.expand') : t('nav.collapse')}
+      >
+        <Icon name="menu" size={22} />
+      </button>
+    </div>
     <div class="tabs">
       <a href="#/" class:active={tab === 'now'}><Icon name="playing" /><span>{t('nav.playing')}</span></a>
       <a href="#/discover" class:active={tab === 'discover'}><Icon name="similar" /><span>{t('nav.discover')}</span></a>
@@ -235,7 +263,23 @@
       <button class="theme-toggle" onclick={cycleTheme} aria-label={t('nav.theme', { name: themeLabel })} title={t('nav.theme', { name: themeLabel })}>
         <Icon name="theme" /><span>{themeLabel}</span>
       </button>
-      {#if tab !== 'admin'}<div class="side-room"><RoomPicker up /></div>{/if}
+      {#if tab !== 'admin'}
+        {#if rail}
+          {#if app.rooms.length > 1}
+            <!-- The room list needs the menu's width: open the menu to change rooms. -->
+            <button
+              class="rail-room"
+              onclick={toggleRail}
+              title={t('rooms.your_room')}
+              aria-label={t('rooms.your_room')}
+            >
+              <Icon name="home" />
+            </button>
+          {/if}
+        {:else}
+          <div class="side-room"><RoomPicker up /></div>
+        {/if}
+      {/if}
       <button class="tune-in" onclick={() => (showJoin = true)}>
         <Icon name="qr" size={26} />
         <span>
@@ -471,7 +515,7 @@
     will-change: transform;
   }
 
-  .side-brand,
+  .side-head,
   .side-room,
   .extras {
     display: none;
@@ -570,10 +614,41 @@
       background: color-mix(in srgb, var(--bg) 92%, transparent);
     }
 
+    .side-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      padding: 0 0 16px 6px;
+      border-bottom: 1px solid var(--edge);
+    }
+
     .side-brand {
       display: flex;
-      padding: 0 6px 16px;
-      border-bottom: 1px solid var(--edge);
+      flex: 1;
+      min-width: 0;
+    }
+
+    .collapse,
+    .rail-room {
+      flex: none;
+      width: 40px;
+      min-height: 40px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: 12px;
+      background: transparent;
+      color: var(--muted);
+    }
+
+    .collapse:hover,
+    .rail-room:hover {
+      border-color: var(--edge);
+      color: var(--text);
+    }
+
+    .rail-room {
+      align-self: center;
+      color: var(--accent);
     }
 
     .side-brand small {
@@ -700,7 +775,7 @@
       display: none !important;
     }
 
-    /* On Admin pages the menu shrinks to icons, leaving room for Admin's own. */
+    /* Shrunk to icons (Admin starts this way, leaving room for its own menu). */
     :global(:root:has(nav.rail)) {
       --side-width: 76px;
     }
@@ -728,9 +803,20 @@
       white-space: nowrap;
     }
 
-    nav.rail .side-brand {
-      justify-content: center;
+    nav.rail .side-head {
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
       padding: 0 0 14px;
+    }
+
+    nav.rail .collapse {
+      order: -1;
+    }
+
+    nav.rail .side-brand {
+      flex: none;
+      justify-content: center;
     }
 
     nav.rail .tabs a,

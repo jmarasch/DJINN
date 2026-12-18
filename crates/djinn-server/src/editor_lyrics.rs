@@ -226,6 +226,8 @@ struct Song {
     duration_ms: Option<i64>,
     /// 0 none, 1 words, 2 timed.
     lyrics: i64,
+    /// Known to have no words to sing.
+    no_words: bool,
 }
 
 fn lyrics_level(found: Option<&Found>) -> i64 {
@@ -250,10 +252,11 @@ async fn songs_of(state: &AppState, ask: &Ask) -> ApiResult<Vec<Song>> {
                 .into_iter()
                 .map(|file| {
                     let path = PathBuf::from(&file.path);
-                    let tags = compare::read(&path, original_years).unwrap_or_default();
+                    let tags = compare::read_tidied(&path, original_years).unwrap_or_default();
                     Song {
                         id: file.id,
                         lyrics: lyrics_level(found::local(&path).as_ref()),
+                        no_words: false,
                         duration_ms: compare::length_ms(&path),
                         artist: tags.artist.or(tags.album_artist).unwrap_or_default(),
                         title: tags.title,
@@ -279,6 +282,7 @@ async fn songs_of(state: &AppState, ask: &Ask) -> ApiResult<Vec<Song>> {
             album: s.album,
             duration_ms: s.duration_ms,
             lyrics: s.lyrics,
+            no_words: s.instrumental == 1 && s.lyrics == 0,
         })
         .collect())
 }
@@ -361,6 +365,10 @@ async fn find(
     for song in songs {
         if song.lyrics > 0 {
             out.push(outcome(song.id, "had"));
+            continue;
+        }
+        if song.no_words {
+            out.push(outcome(song.id, "instrumental"));
             continue;
         }
         let found = match lrclib_get(&lrclib, &song).await {
@@ -474,6 +482,8 @@ async fn generate(
     for song in songs {
         if song.lyrics > 0 {
             out.push(outcome(song.id, "had"));
+        } else if song.no_words {
+            out.push(outcome(song.id, "instrumental"));
         } else {
             for_ai.push(song.id);
             out.push(outcome(song.id, "asked"));

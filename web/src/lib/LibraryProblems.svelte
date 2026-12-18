@@ -19,6 +19,10 @@
   let open = $state<ProblemKind | null>(null)
   let items = $state<ProblemItem[]>([])
   let loading = $state(false)
+  /** Songs just marked as having no words: off the list on the server, shown
+   * here with an Undo until it's opened again. */
+  let noWords = $state<Record<number, boolean>>({})
+  const onList = $derived(items.filter((i) => i.track_id === null || !noWords[i.track_id]).length)
   /** The Quarantine window is open. */
   let quarantining = $state(false)
 
@@ -58,6 +62,7 @@
     }
     open = kind
     items = []
+    noWords = {}
     await more()
   }
 
@@ -66,7 +71,7 @@
     loading = true
     try {
       const kind = open
-      const page = await api.libraryProblemList(kind, items.length)
+      const page = await api.libraryProblemList(kind, onList)
       if (open === kind) items = [...items, ...page]
     } catch (e) {
       toast(e instanceof Error ? e.message : t('prob.list_failed'), true)
@@ -115,6 +120,18 @@
       await load()
     } catch (e) {
       toast(e instanceof Error ? e.message : t('prob.clear_failed'), true)
+    }
+  }
+
+  async function setNoWords(item: ProblemItem, on: boolean) {
+    const id = item.track_id
+    if (id === null) return
+    try {
+      await api.setNoWords([id], on)
+      noWords = { ...noWords, [id]: on }
+      await load()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('prob.save_failed'), true)
     }
   }
 
@@ -291,6 +308,16 @@
                 {:else if k.kind === 'duplicates'}
                   <div class="small muted">{t('prob.copy_of', { file: name(item.detail) })}</div>
                 {:else if item.detail}<div class="small muted">{item.detail}</div>{/if}
+                {#if k.kind === 'no_lyrics'}
+                  {#if noWords[item.track_id]}
+                    <span class="small muted">{t('lyrics.no_words_marked')}</span>
+                    <button class="small-button done" onclick={() => setNoWords(item, false)}>{t('ed.undo')}</button>
+                  {:else}
+                    <button class="small-button done" title={t('lyrics.no_words_title')} onclick={() => setNoWords(item, true)}
+                      >{t('lyrics.no_words')}</button
+                    >
+                  {/if}
+                {/if}
                 {#if k.kind === 'low_bitrate' && item.title}
                   <button
                     class="small-button done"
@@ -320,7 +347,7 @@
             </li>
           {/each}
         </ul>
-        {#if items.length < openCount}
+        {#if onList < openCount}
           <div class="actions">
             <button class="small-button" disabled={loading} onclick={more}>{t('common.show_more')}</button>
           </div>
@@ -487,7 +514,8 @@
   }
 
   .items .done {
-    margin-top: 6px;
+    margin: 6px 4px 0 0;
+    padding: 0 12px;
     background: var(--surface-2);
   }
 

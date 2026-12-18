@@ -302,7 +302,8 @@ impl Store {
                ai = CASE WHEN lyrics.source = 'bulk' THEN lyrics.ai ELSE 0 END,
                ai_model = CASE WHEN lyrics.source = 'bulk' THEN lyrics.ai_model ELSE NULL END,
                promo = excluded.promo,
-               file_mtime = excluded.file_mtime, updated_at = excluded.updated_at",
+               file_mtime = excluded.file_mtime, updated_at = excluded.updated_at
+             WHERE lyrics.source != 'edited'",
         )
         .bind(instrumental)
         .bind(junk)
@@ -600,6 +601,53 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// An admin's word that these songs have no words to sing. Kept like
+    /// lyrics typed by hand (source 'edited'), so library checks, LRCLIB, the
+    /// AI and imports leave it be. Songs with lyrics are left alone. How many
+    /// were marked.
+    pub async fn mark_no_words(&self, ids: &[i64]) -> Result<u64> {
+        let ids = crate::library::json_ids(ids);
+        let mut tx = self.write().await?;
+        let done = sqlx::query(
+            "INSERT INTO lyrics (track_id, instrumental, source, updated_at)
+             SELECT id, 1, 'edited', ?1 FROM tracks WHERE id IN (SELECT value FROM json_each(?2))
+             ON CONFLICT (track_id) DO UPDATE SET
+               instrumental = 1, source = 'edited', updated_at = excluded.updated_at
+             WHERE lyrics.source = 'none'",
+        )
+        .bind(now_ms())
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+        // Nothing for the AI to listen for.
+        sqlx::query(
+            "DELETE FROM ai_asked WHERE track_id IN
+               (SELECT track_id FROM lyrics WHERE instrumental = 1 AND source = 'edited'
+                  AND track_id IN (SELECT value FROM json_each(?)))",
+        )
+        .bind(&ids)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(done.rows_affected())
+    }
+
+    /// Takes the no-words mark off again, whoever set it: the songs are read
+    /// and looked up afresh. How many there were.
+    pub async fn unmark_no_words(&self, ids: &[i64]) -> Result<u64> {
+        let done = sqlx::query(
+            "UPDATE lyrics SET instrumental = 0, source = 'none', file_mtime = NULL,
+                    online_checked_at = NULL, updated_at = ?
+             WHERE instrumental = 1 AND synced IS NULL AND plain IS NULL
+               AND track_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(now_ms())
+        .bind(crate::library::json_ids(ids))
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected())
     }
 
     pub async fn lyrics_counts(&self) -> Result<LyricsCounts> {
@@ -1440,6 +1488,60 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![ids[0]]
         );
+    }
+
+    #[tokio::test]
+    async fn a_song_marked_as_having_no_words_stays_so_until_unmarked() {
+        let (store, ids) = store_with(&["One", "Two", "Three"]).await;
+        let words = NewLyrics {
+            synced: None,
+            plain: Some("la la"),
+            instrumental: false,
+            source: "file",
+        };
+        // One was never read, Two was read and has none, Three has lyrics.
+        store
+            .save_read_lyrics(ids[1], 7, &NewLyrics::NONE)
+            .await
+            .unwrap();
+        store.save_read_lyrics(ids[2], 7, &words).await.unwrap();
+        let missing = || async {
+            store
+                .problem_counts()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|(k, _)| *k == crate::ProblemKind::NoLyrics)
+                .map(|(_, n)| n)
+                .unwrap()
+        };
+        assert_eq!(missing().await, 2);
+        store.ai_ask(&ids[..1], "listen").await.unwrap();
+        assert_eq!(store.mark_no_words(&ids).await.unwrap(), 2);
+        assert_eq!(missing().await, 0);
+        let has_words = store.lyrics(ids[2]).await.unwrap().unwrap();
+        assert_eq!(has_words.plain.as_deref(), Some("la la"));
+
+        // Nothing undoes it: a recheck, the file, junk in it, LRCLIB.
+        store.recheck_lyrics().await.unwrap();
+        for id in &ids[..2] {
+            store.save_read_lyrics(*id, 9, &words).await.unwrap();
+            store
+                .note_junk_lyrics(*id, 9, "www.example.com", false)
+                .await
+                .unwrap();
+            store
+                .save_looked_up_lyrics(*id, Some(&words))
+                .await
+                .unwrap();
+            let now = store.lyrics(*id).await.unwrap().unwrap();
+            assert!(now.instrumental && now.plain.is_none(), "{now:?}");
+        }
+        assert!(store.lyrics_to_look_up(10).await.unwrap().is_empty());
+
+        assert_eq!(store.unmark_no_words(&ids).await.unwrap(), 2);
+        assert_eq!(missing().await, 2);
+        assert_eq!(store.lyrics_to_read(10).await.unwrap().len(), 3);
     }
 
     #[tokio::test]

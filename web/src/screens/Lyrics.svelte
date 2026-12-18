@@ -304,7 +304,7 @@
       <img class="qr" src="/api/join/qr.svg?v={encodeURIComponent(joinUrl)}{qrQuery}" alt={t('tv.qr')} />
     {/if}
   {/if}
-  <div class="tools">
+  <div class="tools screen-tools">
     {#if visual && page !== 'visual_lyrics'}
       <button onclick={toggleSide} aria-pressed={sideLyrics} title={t('lp.beside_title')}
         >{sideLyrics ? t('lp.beside_off') : t('lp.beside_on')}</button
@@ -560,37 +560,11 @@
     transition: opacity 0.4s;
   }
 
-  .tools {
-    position: absolute;
-    right: max(16px, env(safe-area-inset-right));
-    bottom: max(16px, env(safe-area-inset-bottom));
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.875rem;
-    color: var(--muted);
-    transition: opacity 0.3s;
-  }
-
   .idle .tools {
     opacity: 0;
     pointer-events: none;
   }
 
-  .tools button,
-  .tools .button {
-    min-height: 36px;
-    padding: 6px 12px;
-    background: var(--surface-2);
-    color: var(--text);
-  }
-
-  .tools .button {
-    display: inline-flex;
-    align-items: center;
-    border-radius: 8px;
-    text-decoration: none;
-  }
 
   @media (max-width: 640px) {
     .page {

@@ -234,7 +234,7 @@
         <NeverPlayNow {song} resume={asking.resume} onclose={() => (asking = null)} />
       {/if}
       {#if lyricsOpen && !narrow}
-        <div class="lyrics-card"><LyricsView {lyrics} position={livePosition} {song} /></div>
+        <div class="lyrics-card"><LyricsView {lyrics} position={livePosition} {song} framed /></div>
       {/if}
     </section>
 
@@ -453,11 +453,6 @@
 
   .lyrics-card {
     margin-top: 8px;
-    padding: 12px;
-    border: 1px solid var(--edge);
-    border-radius: 14px;
-    background: var(--card-bg);
-    box-shadow: var(--glow);
   }
 
   /* Lyrics full screen on narrow screens. */

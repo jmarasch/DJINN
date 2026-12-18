@@ -955,7 +955,8 @@ async fn claim_imports(
                 continue;
             }
             let duration_ms = djinn_library::compare::length_ms(&path);
-            let tags = djinn_library::compare::read(&path, original_years).unwrap_or_default();
+            let tags =
+                djinn_library::compare::read_tidied(&path, original_years).unwrap_or_default();
             let plain = if kind == "sync" {
                 local.and_then(|l| l.plain)
             } else {

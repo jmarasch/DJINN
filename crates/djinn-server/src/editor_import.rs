@@ -75,11 +75,11 @@ async fn list(_: Elevated, State(state): State<AppState>) -> ApiResult<Json<Vec<
             .into_iter()
             .next();
         let tags = match first {
-            Some(file) => {
-                tokio::task::spawn_blocking(move || compare::read(Path::new(&file.path), true).ok())
-                    .await
-                    .map_err(anyhow::Error::from)?
-            }
+            Some(file) => tokio::task::spawn_blocking(move || {
+                compare::read_tidied(Path::new(&file.path), true).ok()
+            })
+            .await
+            .map_err(anyhow::Error::from)?,
             None => None,
         };
         out.push(Summary {
@@ -290,6 +290,7 @@ fn as_song(
         art_hash,
         duration_ms: compare::length_ms(path),
         lyrics,
+        instrumental: 0,
         ai_job: ai_job(file, working),
     }
 }
@@ -328,7 +329,8 @@ async fn read_files(state: &AppState, files: Vec<ImportFile>) -> ApiResult<Vec<R
             .iter()
             .map(|file| {
                 let path = Path::new(&file.path);
-                let tags = compare::read(path, original_years).ok();
+                // The song as DJINN will know it, beside the tags as written.
+                let (raw, tags) = compare::read_both(path, original_years).ok().unzip();
                 let art_hash = writer::read_cover(path)
                     .ok()
                     .flatten()
@@ -344,7 +346,7 @@ async fn read_files(state: &AppState, files: Vec<ImportFile>) -> ApiResult<Vec<R
                         art_hash,
                         working.contains(&file.id),
                     ),
-                    file: tags,
+                    file: raw,
                     editable: true,
                     rel_path: file.name.clone(),
                     staged: true,
@@ -415,7 +417,7 @@ pub(crate) async fn titles_and_lengths(
             .iter()
             .map(|file| {
                 let path = Path::new(&file.path);
-                let title = compare::read(path, original_years)
+                let title = compare::read_tidied(path, original_years)
                     .map(|t| t.title)
                     .unwrap_or_else(|_| file.name.clone());
                 (file.id, title, compare::length_ms(path))
@@ -792,6 +794,7 @@ mod tests {
             art_hash: None,
             duration_ms: None,
             lyrics: 0,
+            instrumental: 0,
             ai_job: None,
         };
         let change = |id, field: &str, value: &str| Change {

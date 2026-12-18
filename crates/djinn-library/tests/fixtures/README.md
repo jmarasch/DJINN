@@ -1,5 +1,12 @@
 # Library fixtures
 
+`tagged.m4a`: a short AAC tone with a title and an artist, for writing MP4 tags:
+
+```sh
+ffmpeg -f lavfi -i "sine=440:duration=0.3" -c:a aac -b:a 32k \
+  -metadata title=Song -metadata artist=Band tagged.m4a
+```
+
 `tagged.flac`: a short tone with Vorbis comments (title, artist, album
 artist, album, track 3/10, disc 1/1, date 1997-09-22, genre) and an
 embedded 16x16 front cover. Made from `../../djinn-engine/tests/fixtures/gapless_b.flac`:

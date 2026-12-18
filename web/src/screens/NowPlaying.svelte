@@ -25,8 +25,38 @@
 
   const current = $derived(app.nowPlaying.current)
   const next = $derived(app.nowPlaying.up_next)
+  // Wide screens give requests a column of their own: the card grows with
+  // the list down to the bottom of the window and fades out what doesn't fit,
+  // so only the lyrics ever scroll.
+  let wide = $state(matchMedia('(min-width: 1280px)').matches)
+  $effect(() => {
+    const query = matchMedia('(min-width: 1280px)')
+    const update = () => (wide = query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  })
+  let side = $state<HTMLElement>()
+  let clipped = $state(false)
+  $effect(() => {
+    const el = side
+    if (!el) return
+    const check = () => (clipped = el.scrollHeight > el.clientHeight + 1)
+    const watch = new ResizeObserver(check)
+    watch.observe(el)
+    for (const child of el.children) watch.observe(child)
+    const changes = new MutationObserver(() => {
+      for (const child of el.children) watch.observe(child)
+      check()
+    })
+    changes.observe(el, { childList: true, subtree: true })
+    check()
+    return () => {
+      watch.disconnect()
+      changes.disconnect()
+    }
+  })
   /** Auto mix songs after the requests, in the room the requests leave. */
-  const SHOWN = 6
+  const SHOWN = $derived(wide ? 40 : 6)
   const autoNext = $derived(
     [
       ...(next && next.source !== 'request' && next.track.id !== current?.track.id ? [next] : []),
@@ -189,22 +219,17 @@
   {:else}
     <span></span>
   {/if}
-  <div class="display-actions">
-    {#if people > 0}
-      <span class="room-pill people" title={t('playing.people_here', { n: people })}>
-        <Icon name="person" size={14} />
-        {people}
-        <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
-      </span>
-    {/if}
-    {#if app.rooms.length > 1}
-      <span class="room-pill"><Icon name="home" size={14} /> {app.rooms.find((r) => r.id === app.room)?.name ?? ''}</span>
-    {/if}
+  <div class="display-actions screen-tools">
     <a class="button" href={app.room > 1 ? `/tv?room=${app.room}` : '/tv'} title={t('np3.tv_title')}>{t('np3.tv')}</a>
     <a
       class="button"
       href={app.room > 1 ? `/visualizer?room=${app.room}` : '/visualizer'}
       title={t('np3.viz_title')}>{t('np3.viz')}</a
+    >
+    <a
+      class="button"
+      href={app.room > 1 ? `/lyrics?room=${app.room}` : '/lyrics'}
+      title={t('np3.lyrics_title')}>{t('np3.lyrics')}</a
     >
   </div>
 </div>
@@ -217,28 +242,40 @@
   </svg>
 {/snippet}
 
-<div class="stage">
-<section class="now">
-  {#if current}
-    <div class="left">
+<div class="stage" class:with-lyrics={!!current && hasLyrics && !narrow}>
+  <!-- The room and who's here, then the cover. -->
+  <div class="art">
+    {#if app.rooms.length > 1 || people > 0}
+      <div class="pills">
+        {#if app.rooms.length > 1}
+          <span class="room-pill"><Icon name="home" size={14} /> {app.rooms.find((r) => r.id === app.room)?.name ?? ''}</span>
+        {/if}
+        {#if people > 0}
+          <span class="room-pill people" title={t('playing.people_here', { n: people })}>
+            <Icon name="person" size={14} />
+            {people}
+            <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
+          </span>
+        {/if}
+      </div>
+    {/if}
+    {#if current}
       <div class="cover">
         <span class="disc" aria-hidden="true"></span>
         {@render wave('left')}
         <Art hash={current.track.art_hash} size={420} round={16} />
         {@render wave('right')}
       </div>
-      {#if hasLyrics}
-        {#if narrow}
-          <button class="lyrics-button" onclick={() => (lyricsFull = true)}>
-            <Icon name="book" size={22} /> {t('playing.lyrics')}
-          </button>
-        {:else}
-          <div class="lyrics-card"><LyricsView {lyrics} position={currentPosition} song={current.track} /></div>
-        {/if}
+      {#if hasLyrics && narrow}
+        <button class="lyrics-button" onclick={() => (lyricsFull = true)}>
+          <Icon name="book" size={22} /> {t('playing.lyrics')}
+        </button>
       {/if}
-    </div>
-  {/if}
-  <div class="song-info">
+    {/if}
+  </div>
+
+  <!-- The song, then its lyrics down to the bottom of the window. -->
+  <section class="song-info">
   {#if current}
     <span class="label">{app.player.state === 'paused' ? t('playing.paused') : t('playing.now_playing')}</span>
     <h1 class="title">{current.track.title}</h1>
@@ -291,8 +328,15 @@
     </div>
   {/if}
 
-  <MoodDial />
+  {#if current && hasLyrics && !narrow}
+    <div class="lyrics-slot">
+      <div class="lyrics-fill"><LyricsView {lyrics} position={currentPosition} song={current.track} fill /></div>
+    </div>
+  {/if}
+  </section>
 
+  <!-- Tune in, the mood dial and the host's controls, under the cover. -->
+  <div class="controls-column">
   {#if playHere.url}
     <div class="play-here">
       <button
@@ -321,6 +365,8 @@
       </button>
     </div>
   {/if}
+
+  <MoodDial />
 
   {#if isAdmin()}
     <div class="admin-controls">
@@ -390,9 +436,8 @@
     </div>
   {/if}
   </div>
-</section>
 
-  <aside class="side neon">
+  <aside class="side neon" class:clipped bind:this={side}>
     <h2>{t('playing.requests')}</h2>
     {#if app.queue.length}
       <ol class="queue-list">
@@ -454,12 +499,62 @@
     min-height: calc(100dvh - 120px);
   }
 
+  /* Cover and controls on the left, the song and its lyrics in the middle,
+     requests below (or on the right on wide screens). The outer columns
+     keep their size; the middle one takes what's left. */
   .stage {
     display: grid;
-    grid-template-columns: minmax(0, 1.9fr) minmax(280px, 1fr);
-    gap: clamp(24px, 3vw, 48px);
-    min-height: calc(100dvh - 180px);
+    grid-template-columns: minmax(200px, 260px) minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    grid-template-areas:
+      'art info'
+      'ctl info'
+      'side side';
+    /* Room for the record peeking out from behind the cover. */
+    column-gap: clamp(44px, 4vw, 60px);
+    row-gap: 4px;
     margin-top: 24px;
+  }
+
+  .art {
+    grid-area: art;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-width: 0;
+  }
+
+  .song-info {
+    grid-area: info;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .controls-column {
+    grid-area: ctl;
+    min-width: 0;
+  }
+
+  .pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* The lyrics take whatever height the column has left. */
+  .lyrics-slot {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 320px;
+    margin-top: 18px;
+  }
+
+  .lyrics-fill {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   .play-here {
@@ -550,10 +645,34 @@
     min-height: 40px;
   }
 
-  .display-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  /* From 900 px the display buttons sit in the bottom right corner, like
+     the buttons on the screens they open (the global .screen-tools look).
+     Phones have the tab bar there, so they keep them at the top. */
+  .playing-page {
+    padding-bottom: 56px;
+  }
+
+  @media (max-width: 899px) {
+    .playing-page {
+      padding-bottom: 0;
+    }
+
+    .display-actions {
+      position: static;
+      max-width: none;
+      gap: 8px;
+    }
+
+    .display-actions .button {
+      min-height: 34px;
+      padding: 7px 10px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--surface);
+      backdrop-filter: none;
+      color: var(--muted);
+      font-size: 0.8125rem;
+    }
   }
 
   .room-pill {
@@ -610,15 +729,6 @@
     .bars i {
       animation: none;
     }
-  }
-
-  .left {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    width: min(28vw, 330px);
-    margin-right: min(4vw, 44px);
   }
 
   .lyrics-button {
@@ -680,16 +790,6 @@
     padding-top: 8px;
   }
 
-  .lyrics-card {
-    max-height: 360px;
-    overflow: hidden;
-    padding: 12px;
-    border: 1px solid var(--edge);
-    border-radius: 14px;
-    background: var(--card-bg);
-    box-shadow: var(--glow);
-  }
-
   /* The host's buttons and volume, in a neon card. */
   .admin-controls {
     margin-top: 14px;
@@ -714,15 +814,6 @@
 
   .dislike:hover:not(:disabled) {
     color: var(--bad);
-  }
-
-  .display-actions .button {
-    min-height: 34px;
-    padding: 7px 10px;
-    border-radius: 999px;
-    background: var(--surface);
-    color: var(--muted);
-    font-size: 0.8125rem;
   }
 
   .source {
@@ -793,19 +884,6 @@
     text-align: center;
   }
 
-  .now {
-    display: flex;
-    align-items: flex-start;
-    gap: clamp(20px, 2.5vw, 36px);
-    min-width: 0;
-    padding-top: 32px;
-  }
-
-  .song-info {
-    flex: 1;
-    min-width: 0;
-  }
-
   .cover {
     position: relative;
     width: 100%;
@@ -841,6 +919,7 @@
   }
 
   .badge {
+    align-self: flex-start;
     display: inline-flex;
     align-items: center;
     gap: 8px;
@@ -897,12 +976,25 @@
     margin: 8px 0 0;
   }
 
+  /* One row in the left column, whatever its width. */
   .controls {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 14px;
+    justify-content: space-between;
+    gap: 6px;
     margin-top: 14px;
+  }
+
+  @media (max-width: 1279px) {
+    .controls button.round {
+      width: 48px;
+      height: 48px;
+    }
+
+    .controls button.round.big {
+      width: 64px;
+      height: 64px;
+    }
   }
 
   .audio {
@@ -930,6 +1022,7 @@
   }
 
   .side {
+    grid-area: side;
     display: flex;
     flex-direction: column;
     align-self: start;
@@ -1021,8 +1114,15 @@
     text-decoration: underline;
   }
 
-  /* Wide screens: the pills sit over the right column so the cover starts at the top. */
+  /* Wide screens: three columns, the playlist name over the right one,
+     and the page reaches the bottom of the window so the lyrics can too. */
   @media (min-width: 1280px) {
+    .playing-page {
+      display: flex;
+      flex-direction: column;
+      min-height: calc(100dvh - 40px - env(safe-area-inset-bottom));
+    }
+
     .top {
       position: absolute;
       top: 0;
@@ -1033,24 +1133,27 @@
     }
 
     .stage {
+      flex: 1;
+      grid-template-columns: 330px minmax(0, 1fr) 340px;
+      grid-template-rows: auto 1fr;
+      grid-template-areas:
+        'art info side'
+        'ctl info side';
       margin-top: 0;
     }
 
-    .now {
-      padding-top: 0;
+    .side {
+      max-height: calc(100dvh - 120px - env(safe-area-inset-bottom));
+      margin-top: 52px;
+      overflow: hidden;
     }
 
-    .side {
-      margin-top: 52px;
+    .side.clipped {
+      mask-image: linear-gradient(#000 calc(100% - 90px), transparent);
     }
   }
 
   @media (max-width: 1279px) {
-    .stage {
-      grid-template-columns: 1fr;
-      min-height: 0;
-    }
-
     .side {
       padding-top: 12px;
     }
@@ -1061,10 +1164,23 @@
       margin-top: 16px;
     }
 
-    .now {
-      flex-direction: column;
+    .stage {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto;
+      grid-template-areas:
+        'art'
+        'info'
+        'ctl'
+        'side';
+    }
+
+    .art {
       align-items: center;
       padding-top: 10px;
+    }
+
+    .pills {
+      justify-content: center;
     }
 
 
@@ -1073,12 +1189,17 @@
       text-align: center;
     }
 
+    .badge {
+      align-self: center;
+    }
+
     .play-here {
       text-align: center;
     }
 
     .controls {
       justify-content: center;
+      gap: 14px;
     }
 
     .label {
@@ -1100,18 +1221,25 @@
       background: linear-gradient(90deg, var(--accent), transparent);
     }
 
-    /* The record behind the cover reaches past it, so leave room before the lyrics. */
-    .left {
+    /* The record behind the cover reaches past it, so leave room around it. */
+    .cover,
+    .lyrics-button {
       width: min(54vw, 280px);
-      margin-right: 0;
-      gap: 40px;
+    }
+
+    .cover {
+      margin: 6% 0;
+    }
+
+    .lyrics-button {
+      margin-top: 16px;
     }
 
     .wave {
       width: 40px;
     }
 
-    .lyrics-card {
+    .lyrics-button {
       position: relative;
       z-index: 2;
     }

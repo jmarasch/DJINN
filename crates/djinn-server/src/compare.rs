@@ -162,32 +162,35 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
         }
         let rows_owned = chunk.to_vec();
         let per = rows_owned.len().div_ceil(READERS).max(1);
-        let read: Vec<Result<compare::FileTags, String>> = tokio::task::spawn_blocking(move || {
-            std::thread::scope(|s| {
-                let handles: Vec<_> = rows_owned
-                    .chunks(per)
-                    .map(|part| {
-                        s.spawn(move || {
-                            part.iter()
-                                .map(|r| compare::read(&PathBuf::from(&r.path), original_years))
-                                .collect::<Vec<_>>()
+        let read: Vec<Result<(compare::FileTags, compare::FileTags), String>> =
+            tokio::task::spawn_blocking(move || {
+                std::thread::scope(|s| {
+                    let handles: Vec<_> = rows_owned
+                        .chunks(per)
+                        .map(|part| {
+                            s.spawn(move || {
+                                part.iter()
+                                    .map(|r| {
+                                        compare::read_both(&PathBuf::from(&r.path), original_years)
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
                         })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .flat_map(|h| h.join().unwrap_or_default())
-                    .collect()
+                        .collect();
+                    handles
+                        .into_iter()
+                        .flat_map(|h| h.join().unwrap_or_default())
+                        .collect()
+                })
             })
-        })
-        .await?;
+            .await?;
         let mut unreadable = 0;
         let mut found: Vec<SongDiff> = Vec::new();
         for (row, file) in chunk.iter().zip(read) {
             let folder = folder_of(&roots, &row.path)
                 .map(|r| r.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            let Ok(file) = file else {
+            let Ok((file, tidied)) = file else {
                 unreadable += 1;
                 if let Some(f) = per_folder.get_mut(&folder) {
                     f.unreadable += 1;
@@ -197,6 +200,7 @@ async fn run(state: &AppState) -> anyhow::Result<()> {
             let diffs = compare::differences(
                 row,
                 &file,
+                &tidied,
                 edits.get(&row.path),
                 identified.contains(&row.path),
             );

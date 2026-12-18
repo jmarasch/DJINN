@@ -511,6 +511,8 @@ export const api = {
   setAudit: (enabled: boolean) => put<void>('/protected/audit', { enabled }),
   purgeAudit: () => del<{ removed: number }>('/protected/audit'),
   blockLyrics: (trackId: number, reason?: string) => post<void>(`/lyrics/${trackId}/block`, { reason }),
+  /** Marks songs as having no words to sing (or not); how many changed. */
+  setNoWords: (ids: number[], no_words: boolean) => put<{ songs: number }>('/lyrics/no-words', { ids, no_words }),
   allowAllLyrics: () => del<void>('/lyrics/blocks'),
   lyricsImport: () => get<LyricsImportStatus>('/lyrics/import'),
   dismissLyricsImport: () => post<void>('/lyrics/import/dismiss'),

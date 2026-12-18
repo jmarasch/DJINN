@@ -205,7 +205,7 @@ fn fix_mpeg_length(track: &mut ScannedTrack, path: &Path) {
 }
 
 /// The year a date tag starts with: "2005", "2005-04-27".
-fn year_of(date: &str) -> Option<i64> {
+pub(crate) fn year_of(date: &str) -> Option<i64> {
     let date = date.trim();
     let digits = date.get(..4)?;
     let rest_ok = !date[4..].starts_with(|c: char| c.is_ascii_digit());

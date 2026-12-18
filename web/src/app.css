@@ -468,3 +468,64 @@ label {
 .admin.basic [data-advanced] {
   display: none !important;
 }
+
+/* The buttons on the TV, Visualizer and Lyrics pages: one bar, the same
+   size on each, in the bottom right corner. */
+.screen-tools {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 32px);
+  color: rgb(255 255 255 / 0.7);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.2;
+  transition: opacity 0.3s;
+}
+
+.screen-tools > button,
+.screen-tools > a,
+.screen-tools > .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid rgb(255 255 255 / 0.12);
+  border-radius: 999px;
+  background: rgb(20 16 32 / 0.72);
+  backdrop-filter: blur(8px);
+  box-shadow: none;
+  color: #fff;
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.screen-tools > button:hover,
+.screen-tools > a:hover {
+  border-color: rgb(201 179 255 / 0.6);
+}
+
+.screen-tools > button.on,
+.screen-tools > button[aria-pressed='true'] {
+  background: #c9b3ff;
+  color: #1a1030;
+}
+
+.screen-tools > span {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: rgb(20 16 32 / 0.72);
+  color: rgb(255 255 255 / 0.75);
+}

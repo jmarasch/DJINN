@@ -10,7 +10,7 @@ use lofty::config::WriteOptions;
 use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::prelude::*;
 use lofty::tag::items::Timestamp;
-use lofty::tag::Tag;
+use lofty::tag::{ItemValue, Tag, TagItem, TagType};
 use serde::{Deserialize, Serialize};
 
 pub use crate::compare::{read, FileTags};
@@ -68,6 +68,35 @@ pub fn other_tag_key(name: &str) -> Option<ItemKey> {
         .copied()
         .filter(|k| !NOT_OTHER.contains(k))
         .find(|k| format!("{k:?}") == name)
+}
+
+/// Saves `tag` into the file. lofty panics when an MP4's tags get exactly 8
+/// bytes shorter (it wants to fill the gap with an atom that has no room for
+/// contents), which is just what taking " - Topic" off an artist does. It
+/// panics before it writes, so the tags are then saved a little longer first
+/// and right after that as they should be. Any other panic is that one
+/// file's error, so the rest of a batch goes on.
+fn save(tag: &Tag, path: &Path) -> Result<(), String> {
+    let attempt = |tag: &Tag| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            tag.save_to_path(path, WriteOptions::default())
+                .map_err(|e| e.to_string())
+        }))
+    };
+    let broke = || "the tags couldn't be written into this file".to_owned();
+    if let Ok(done) = attempt(tag) {
+        return done;
+    }
+    if tag.tag_type() != TagType::Mp4Ilst {
+        return Err(broke());
+    }
+    let mut longer = tag.clone();
+    longer.push(TagItem::new(
+        ItemKey::Comment,
+        ItemValue::Text(" ".repeat(32)),
+    ));
+    attempt(&longer).map_err(|_| broke())??;
+    attempt(tag).map_err(|_| broke())?
 }
 
 /// A tag's text values in `tag`, several of one tag joined by "; ".
@@ -191,6 +220,12 @@ pub fn write_tags(path: &Path, changes: &[FieldValue]) -> Result<(), String> {
     for change in changes {
         check(change)?;
     }
+    restore_tags(path, changes)
+}
+
+/// [`write_tags`] without checking the values, to put back what a file said
+/// before, odd or not.
+pub fn restore_tags(path: &Path, changes: &[FieldValue]) -> Result<(), String> {
     let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
     let mut tag = file
         .primary_tag()
@@ -270,8 +305,7 @@ pub fn write_tags(path: &Path, changes: &[FieldValue]) -> Result<(), String> {
             }
         }
     }
-    tag.save_to_path(path, WriteOptions::default())
-        .map_err(|e| e.to_string())
+    save(&tag, path)
 }
 
 /// Makes `genre` the file's only genre: set in its main tag (None removes
@@ -305,9 +339,7 @@ pub fn replace_genre(path: &Path, genre: Option<&str>) -> Result<bool, String> {
         }
         let mut other = tag.clone();
         other.remove_genre();
-        other
-            .save_to_path(path, WriteOptions::default())
-            .map_err(|e| e.to_string())?;
+        save(&other, path)?;
     }
     if !main_right {
         let mut main = file
@@ -318,8 +350,7 @@ pub fn replace_genre(path: &Path, genre: Option<&str>) -> Result<bool, String> {
         if let Some(g) = genre {
             main.set_genre(g.to_owned());
         }
-        main.save_to_path(path, WriteOptions::default())
-            .map_err(|e| e.to_string())?;
+        save(&main, path)?;
     }
     Ok(true)
 }
@@ -369,9 +400,7 @@ pub fn replace_lyrics(path: &Path, lyrics: Option<&str>) -> Result<bool, String>
         let mut other = tag.clone();
         other.remove_key(ItemKey::Lyrics);
         other.remove_key(ItemKey::UnsyncLyrics);
-        other
-            .save_to_path(path, WriteOptions::default())
-            .map_err(|e| e.to_string())?;
+        save(&other, path)?;
     }
     if !main_right {
         let mut main = file
@@ -383,8 +412,7 @@ pub fn replace_lyrics(path: &Path, lyrics: Option<&str>) -> Result<bool, String>
         if let Some(l) = lyrics {
             main.insert_text(ItemKey::UnsyncLyrics, l.to_owned());
         }
-        main.save_to_path(path, WriteOptions::default())
-            .map_err(|e| e.to_string())?;
+        save(&main, path)?;
     }
     Ok(true)
 }
@@ -434,8 +462,7 @@ pub fn write_cover(path: &Path, image: Option<&[u8]>) -> Result<(), String> {
                 .build(),
         );
     }
-    tag.save_to_path(path, WriteOptions::default())
-        .map_err(|e| e.to_string())
+    save(&tag, path)
 }
 
 /// A picture as JPEG (for `folder.jpg`): a JPEG as it is, anything else
@@ -671,6 +698,31 @@ mod tests {
             assert!(write_cover(&path, Some(b"not a picture")).is_err());
             // The audio still plays the same length.
             assert!(!read(&path, true).unwrap().title.is_empty());
+            std::fs::remove_file(&path).ok();
+        }
+    }
+
+    /// Tags that get 8 bytes shorter once crashed lofty in MP4 files.
+    #[test]
+    fn mp4_tags_can_get_shorter_by_any_length() {
+        for cut in 1..=20 {
+            let path =
+                std::env::temp_dir().join(format!("djinn-mp4-{}-{cut}.m4a", std::process::id()));
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tagged.m4a");
+            std::fs::copy(fixture, &path).unwrap();
+            let long = format!("Band{}", "x".repeat(cut));
+            write_tags(
+                &path,
+                &[set("artist", Some(&long)), set("x:Comment", Some("A note"))],
+            )
+            .unwrap();
+            let length = crate::compare::length_ms(&path);
+            write_tags(&path, &[set("artist", Some("Band"))]).unwrap();
+            let after = read(&path, true).unwrap();
+            assert_eq!(after.artist.as_deref(), Some("Band"), "{cut} shorter");
+            assert_eq!(value_of(&after, "x:Comment").as_deref(), Some("A note"));
+            assert_eq!(after.title, "Song");
+            assert_eq!(crate::compare::length_ms(&path), length);
             std::fs::remove_file(&path).ok();
         }
     }

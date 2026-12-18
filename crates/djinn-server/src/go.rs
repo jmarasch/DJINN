@@ -1064,6 +1064,20 @@ pub async fn send_song(
         }
     }
     let (parts, body) = response.into_parts();
+    // Ogg files laid out in a way Android's player can't read go out fixed
+    // (same size, so ranges still line up); the file stays as it is.
+    let ogg_fix = match parts.status {
+        StatusCode::OK | StatusCode::PARTIAL_CONTENT if djinn_library::ogg::may_be_ogg(path) => {
+            let file = path.to_path_buf();
+            tokio::task::spawn_blocking(move || djinn_library::ogg::header_patch(&file))
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .flatten()
+                .map(|patch| (patch, range_start(&parts.headers)))
+        }
+        _ => None,
+    };
     let audit = TransferAudit {
         user_id: who.user_id,
         session_id: who.session_id,
@@ -1071,12 +1085,23 @@ pub async fn send_song(
         finished: std::cell::Cell::new(false),
     };
     let chunks = futures_util::stream::try_unfold(
-        (Box::pin(body.into_data_stream()), audit),
-        |(mut source, mut audit)| async move {
+        (Box::pin(body.into_data_stream()), audit, ogg_fix),
+        |(mut source, mut audit, mut ogg_fix)| async move {
             match source.next().await {
                 Some(Ok(chunk)) => {
-                    audit.bytes = audit.bytes.saturating_add(chunk.len() as u64);
-                    Ok(Some((chunk, (source, audit))))
+                    let len = chunk.len() as u64;
+                    audit.bytes = audit.bytes.saturating_add(len);
+                    let chunk = match &mut ogg_fix {
+                        Some((patch, at)) => {
+                            let start = *at;
+                            *at = at.saturating_add(len);
+                            let mut bytes = Vec::from(chunk);
+                            patch.apply(start, &mut bytes);
+                            axum::body::Bytes::from(bytes)
+                        }
+                        None => chunk,
+                    };
+                    Ok(Some((chunk, (source, audit, ogg_fix))))
                 }
                 Some(Err(error)) => {
                     tracing::error!(user_id = audit.user_id, session_id = audit.session_id,
@@ -1091,6 +1116,17 @@ pub async fn send_song(
         },
     );
     Response::from_parts(parts, Body::from_stream(chunks))
+}
+
+/// Where in the file a response's body starts: a range's first byte, else 0.
+fn range_start(headers: &axum::http::HeaderMap) -> u64 {
+    headers
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("bytes "))
+        .and_then(|v| v.split('-').next())
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 struct TransferAudit {
@@ -2468,6 +2504,142 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
         assert!(res.headers().contains_key(header::SET_COOKIE));
+    }
+
+    /// An Ogg stream whose tags end on a page with no bytes, which Android's
+    /// player refuses (checksums left out: the fix doesn't read them).
+    fn ogg_with_empty_page() -> Vec<u8> {
+        fn page(flags: u8, granule: i64, lacing: &[u8], body: &[u8]) -> Vec<u8> {
+            let mut p = b"OggS\0".to_vec();
+            p.push(flags);
+            p.extend(granule.to_le_bytes());
+            p.extend([7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            p.push(u8::try_from(lacing.len()).unwrap());
+            p.extend(lacing);
+            p.extend(body);
+            p
+        }
+        let mut d = page(2, 0, &[30], &[1; 30]);
+        d.extend(page(0, -1, &[255; 4], &[3; 1020]));
+        d.extend(page(1, -1, &[255; 4], &[4; 1020]));
+        d.extend(page(1, -1, &[0], &[]));
+        d.extend(page(0, 0, &[40], &[5; 40]));
+        d.extend(page(4, 4096, &[10], &[9; 10]));
+        d
+    }
+
+    #[tokio::test]
+    async fn ogg_songs_go_out_fixed_for_android_whole_and_by_range() {
+        let state = AppState::for_tests().await;
+        state.go.enabled.store(true, Ordering::Relaxed);
+        state.go.allow_remote.store(true, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("djinn-ogg-send-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("song.ogg");
+        let original = ogg_with_empty_page();
+        std::fs::write(&file, &original).unwrap();
+        let patch = djinn_library::ogg::header_patch(&file).unwrap().unwrap();
+        let mut fixed = original.clone();
+        patch.apply(0, &mut fixed);
+        assert_ne!(fixed, original);
+        state
+            .store
+            .save_scanned(&[djinn_store::ScannedTrack {
+                path: file.to_string_lossy().into_owned(),
+                size: original.len() as i64,
+                mtime: 5,
+                title: "Song".to_owned(),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+        let id = state
+            .store
+            .tracks_page(djinn_store::TrackSort::Title, 0, 1)
+            .await
+            .unwrap()
+            .items[0]
+            .id;
+        let role = state
+            .store
+            .create_role(
+                "Listener plus",
+                &djinn_store::Permissions {
+                    go: true,
+                    go_remote: true,
+                    downloads: true,
+                    ..djinn_store::Permissions::default()
+                },
+            )
+            .await
+            .unwrap();
+        account(&state, "oli", role.id).await;
+        let (_, _, cookie) = go(
+            &state,
+            Method::POST,
+            "/api/auth/login",
+            Some(&login("oli")),
+            None,
+        )
+        .await;
+        let cookie = cookie.unwrap();
+        let (status, text, _) = go(
+            &state,
+            Method::GET,
+            &format!("/api/go/play/{id}"),
+            None,
+            Some(&cookie),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let url = field(&text, "url").as_str().unwrap().to_owned();
+        let fetch = |range: Option<String>| {
+            let (state, url) = (state.clone(), url.clone());
+            async move {
+                let mut req = Request::builder()
+                    .uri(&url)
+                    .header("x-forwarded-for", "198.51.100.42")
+                    .header("x-forwarded-proto", "https");
+                if let Some(range) = range {
+                    req = req.header(header::RANGE, range);
+                }
+                let mut req = req.body(Body::empty()).unwrap();
+                req.extensions_mut()
+                    .insert(axum::extract::ConnectInfo(SocketAddr::from((
+                        [127, 0, 0, 1],
+                        50000,
+                    ))));
+                let res = router(state).oneshot(req).await.unwrap();
+                let status = res.status();
+                let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                (status, bytes.to_vec())
+            }
+        };
+        let (status, whole) = fetch(None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(whole, fixed, "the whole file, fixed");
+        // A range starting inside the fixed pages, and one after them.
+        for start in [patch.offset as usize + 100, fixed.len() - 20] {
+            let (status, part) = fetch(Some(format!("bytes={start}-"))).await;
+            assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+            assert_eq!(part, fixed[start..], "from byte {start}");
+        }
+        let (_, text, _) = go(
+            &state,
+            Method::GET,
+            &format!("/api/go/offline/{id}"),
+            None,
+            Some(&cookie),
+        )
+        .await;
+        assert_eq!(
+            field(&text, "version"),
+            format!("{}-5-o", original.len()),
+            "kept Ogg copies are fetched again"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[tokio::test]

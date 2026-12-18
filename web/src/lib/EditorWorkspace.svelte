@@ -5,17 +5,20 @@
 <script lang="ts">
   // The library editor's workspace: the folders as they are on disk (left),
   // the songs of the chosen folder in a grid (middle), and the album's
-  // cover, the changes waiting for approval and the history (right). The
+  // cover (right). The
   // toggle at the top says what is being edited: the library (the tags in
   // the files, only in folders allowed) or the database (DJINN's own copy,
-  // the files left alone). Nothing changes until Approve: edited cells are
-  // marked, and the list of changes shows what will happen.
+  // the files left alone). Nothing changes until Apply, under the grid:
+  // edited cells are marked. The history of changes is a window of its own.
   import { locale, t } from './i18n.svelte'
   import { onMount } from 'svelte'
   import { ApiError, api } from './api'
   import AlbumLayout from './AlbumLayout.svelte'
   import Art from './Art.svelte'
+  import AskWindow from './AskWindow.svelte'
   import CoverWindow from './CoverWindow.svelte'
+  import Icon from './Icon.svelte'
+  import FloatingWindow from './FloatingWindow.svelte'
   import ImportProgress from './ImportProgress.svelte'
   import Mp3FixWindow from './Mp3FixWindow.svelte'
   import GenreNameList from './GenreNameList.svelte'
@@ -140,16 +143,23 @@
   // --- Columns: the grid's own (all but Title can be taken off) and the
   // file's other tags added as columns. Kept per browser.
   const COLUMNS_KEY = 'djinn.editor.columns'
-  type Columns = { hidden: string[]; extra: string[] }
+  const MIN_WIDTH = 40
+  const MAX_WIDTH = 1200
+  const PICK_WIDTH = 36
+  /** `widths` is in pixels, empty until a column is resized. */
+  type Columns = { hidden: string[]; extra: string[]; widths: Record<string, number> }
   type Column = { key: EditorField; label: string; narrow?: boolean; number?: boolean }
 
   function loadColumns(): Columns {
     try {
       const saved = JSON.parse(localStorage.getItem(COLUMNS_KEY) ?? '{}')
       const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
-      return { hidden: strings(saved.hidden), extra: strings(saved.extra) }
+      const widths = Object.fromEntries(
+        Object.entries(saved.widths ?? {}).filter((w): w is [string, number] => typeof w[1] === 'number' && w[1] >= MIN_WIDTH),
+      )
+      return { hidden: strings(saved.hidden), extra: strings(saved.extra), widths }
     } catch {
-      return { hidden: [], extra: [] }
+      return { hidden: [], extra: [], widths: {} }
     }
   }
 
@@ -173,6 +183,129 @@
         }))
       : []),
   ])
+
+  // --- Column widths: the browser lays the grid out until a column is
+  // resized; then every column keeps the width it has.
+  let table = $state<HTMLTableElement | null>(null)
+  const sized = $derived(Object.keys(columns.widths).length > 0)
+  const widthOf = (key: string) => columns.widths[key] ?? (FIELDS.find((f) => f.key === key)?.narrow ? 70 : 180)
+  const tableWidth = $derived(
+    PICK_WIDTH + [...shownColumns.map((c) => c.key as string), 'lyrics', 'file'].reduce((sum, key) => sum + widthOf(key), 0),
+  )
+  let resizing: { key: string; x: number; width: number } | null = null
+
+  function setWidth(key: string, width: number) {
+    const widths = { ...columns.widths }
+    if (!sized) {
+      for (const th of table?.querySelectorAll<HTMLElement>('th[data-col]') ?? []) {
+        widths[th.dataset.col ?? ''] = Math.max(MIN_WIDTH, Math.ceil(th.getBoundingClientRect().width) + 1)
+      }
+    }
+    widths[key] = Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, width)))
+    columns = { ...columns, widths }
+  }
+
+  function startResize(e: PointerEvent & { currentTarget: HTMLElement }, key: string) {
+    if (e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    resizing = { key, x: e.clientX, width: e.currentTarget.closest('th')?.offsetWidth ?? widthOf(key) }
+  }
+
+  function moveResize(e: PointerEvent) {
+    if (resizing && e.clientX !== resizing.x) setWidth(resizing.key, resizing.width + e.clientX - resizing.x)
+  }
+
+  function endResize() {
+    resizing = null
+  }
+
+  function resizeKey(e: KeyboardEvent & { currentTarget: HTMLElement }, key: string) {
+    const step = e.key === 'ArrowLeft' ? -10 : e.key === 'ArrowRight' ? 10 : 0
+    if (e.key === 'Enter') fitColumn(e.currentTarget, key)
+    else if (step) setWidth(key, (e.currentTarget.closest('th')?.offsetWidth ?? widthOf(key)) + step)
+    else return
+    e.preventDefault()
+  }
+
+  /** As wide as the column's longest text. */
+  function fitColumn(handle: HTMLElement, key: string) {
+    const th = handle.closest('th')
+    if (!th || !table) return
+    const range = document.createRange()
+    const textWidth = (node: Node) => {
+      range.selectNodeContents(node)
+      return range.getBoundingClientRect().width
+    }
+    const head = th.querySelector('.head')
+    let widest = head ? textWidth(head) : 0
+    for (const row of table.querySelectorAll<HTMLTableRowElement>('tbody tr:not(.group)')) {
+      const cell = row.cells[th.cellIndex]
+      if (cell) widest = Math.max(widest, textWidth(cell))
+    }
+    // The cell's padding on both sides, and room for rounding.
+    setWidth(key, Math.ceil(widest) + 20)
+  }
+
+  // --- The side panels fold away to a strip, kept per browser.
+  const PANELS_KEY = 'djinn.editor.panels'
+  function loadPanels(): { left: boolean; right: boolean } {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PANELS_KEY) ?? '{}')
+      return { left: saved.left === true, right: saved.right === true }
+    } catch {
+      return { left: false, right: false }
+    }
+  }
+  /** Which panels are folded away. */
+  let folded = $state(loadPanels())
+  $effect(() => {
+    try {
+      localStorage.setItem(PANELS_KEY, JSON.stringify(folded))
+    } catch {
+      // Only remembered when the browser keeps it.
+    }
+  })
+
+  // --- Questions with a "Don't ask me again" box, kept per browser.
+  type Question = 'apply' | 'imports'
+  const QUIET_KEY = 'djinn.editor.dontAsk'
+  function loadQuiet(): string[] {
+    try {
+      const saved = JSON.parse(localStorage.getItem(QUIET_KEY) ?? '[]')
+      return Array.isArray(saved) ? saved.filter((q) => typeof q === 'string') : []
+    } catch {
+      return []
+    }
+  }
+  /** Questions not to ask any more. */
+  let quiet = $state(loadQuiet())
+  let asking = $state<{ title: string; text: string; yes: string; answer: (go: boolean, dontAsk: boolean) => void } | null>(null)
+  let historyOpen = $state(false)
+
+  function setQuiet(list: string[]) {
+    quiet = list
+    try {
+      localStorage.setItem(QUIET_KEY, JSON.stringify(list))
+    } catch {
+      // Only remembered when the browser keeps it.
+    }
+  }
+
+  function ask(question: Question, title: string, text: string, yes: string): Promise<boolean> {
+    if (quiet.includes(question)) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      asking = {
+        title,
+        text,
+        yes,
+        answer: (go, dontAsk) => {
+          asking = null
+          if (go && dontAsk) setQuiet([...quiet, question])
+          resolve(go)
+        },
+      }
+    })
+  }
 
   let addPick = $state('')
   /** Other tags the shown files carry that have no column yet. */
@@ -594,11 +727,11 @@
                 changes.push({ id: row.id, field, value: String(value) })
               }
             }
-            // A file with no title tag shows its name as the title: take the
-            // track number off the front of it (and keep it as the number).
+            // With no title tag, or the file name as the title, take the title
+            // from the name and the track number off the front of it.
             const named = fromFileName(row.rel_path)
             const stem = row.rel_path.replace(/\.[^.]+$/, '')
-            if (tags.title === stem && named.track !== null) {
+            if ((!tags.title || tags.title === stem) && named.track !== null) {
               changes.push({ id: row.id, field: 'title', value: named.title })
               fill('track_no', tags.track_no, named.track)
             }
@@ -878,7 +1011,9 @@
     const batches = pickedImportBatches
     if (!batches.length || !addFolder || busy) return
     const unmatched = batches.filter((b) => autoState[b] !== 'matched').length
-    if (!confirm(t('ed.approve_picked_q', { n: batches.length }) + (unmatched ? t('ed.approve_unmatched', { n: unmatched }) : ''))) return
+    const question = t('ed.approve_picked_q', { n: batches.length }) + (unmatched ? t('ed.approve_unmatched', { n: unmatched }) : '')
+    const button = t('ed.approve_picked', { n: batches.length })
+    if (!(await ask('imports', button, question, button))) return
     const current = importing
     if (current !== null && batches.includes(current)) waitingFor[current] = pending
     busy = true
@@ -992,7 +1127,8 @@
   }
 
   function finishEdit(song: EditorSong, keep: boolean) {
-    if (keep && editing) setPending(song, editing.field, draft)
+    // Only opening and leaving a cell changes nothing, odd spaces included.
+    if (keep && editing && draft !== shown(song, editing.field)) setPending(song, editing.field, draft)
     editing = null
   }
 
@@ -1062,6 +1198,34 @@
     return t(`ed.ai_${what}_soon`)
   }
 
+  /** Songs the No Words tool works on: those picked or shown without lyrics
+   * (the mark is DJINN's own, so read only folders count too). */
+  const wordless = $derived(toolSongs.filter((s) => !s.lyrics))
+  /** All of them are marked already, so the tool takes the mark off. */
+  const allMarked = $derived(wordless.length > 0 && wordless.every((s) => s.instrumental))
+
+  async function setNoWords(ids: number[], on: boolean) {
+    if (!ids.length) return
+    try {
+      const { songs: changed } = await api.setNoWords(ids, on)
+      noLyrics = []
+      const set = new Set(ids)
+      songs = songs.map((s) => (set.has(s.id) && !s.lyrics ? { ...s, instrumental: on ? 1 : 0 } : s))
+      toast(t(on ? 'ed.no_words_done' : 'ed.has_words_done', { n: changed }))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('ed.lyr_failed'), true)
+    }
+  }
+
+  const lyricsCell = (song: EditorSong) =>
+    song.lyrics === 2
+      ? t('ed.lyr_timed_cell')
+      : song.lyrics === 1
+        ? t('ed.lyr_words_cell')
+        : song.instrumental
+          ? t('lyrics.no_words')
+          : t('ed.lyr_none_cell')
+
   async function lyricsTool(kind: 'find' | 'timed' | 'generate', ids: number[] = changeable.map((s) => s.id)) {
     if (!ids.length) return
     const staged = importing !== null
@@ -1103,6 +1267,7 @@
         noLyrics = []
         toast(
           (asked ? t('ed.lyr_ai_make', { n: asked }) : t('ed.lyr_all_have')) +
+            (count('instrumental') ? t('ed.lyr_instrumental', { n: count('instrumental') }) : '') +
             (count('had') && asked ? t('ed.lyr_have_some', { n: count('had') }) : '') +
             (asked && !done.ai_on ? `.${aiNote()}` : ''),
         )
@@ -1254,28 +1419,6 @@
     return out
   }
 
-  const review = $derived(
-    Object.entries(pending).flatMap(([id, fields]) => {
-      const song = songs.find((s) => s.id === Number(id))
-      return Object.entries(fields).map(([field, value]) => ({
-        id: Number(id),
-        song: song?.title ?? t('ed.song_n', { n: id }),
-        field: field as EditorField,
-        from: song ? original(song, field as EditorField) : '',
-        to: value ?? '',
-      }))
-    }),
-  )
-
-  function undoOne(id: number, field: EditorField) {
-    const fields = { ...(pending[id] ?? {}) }
-    delete fields[field]
-    const next = { ...pending }
-    if (Object.keys(fields).length) next[id] = fields
-    else delete next[id]
-    pending = next
-  }
-
   /** DJINN's own genres (the Database side) go in under the genre list's
    * names; a word the list doesn't know only when the admin says so. False
    * when they said no. The files' own tags are left as typed. */
@@ -1310,7 +1453,7 @@
     if (
       target === 'library' &&
       importing === null &&
-      !confirm(t('ed.write_q', { changes: changes.length, songs: songCount }))
+      !(await ask('apply', t('ed.apply_title'), t('ed.write_q', { changes: changes.length, songs: songCount }), t('ed.apply')))
     )
       return
     busy = true
@@ -1408,6 +1551,7 @@
     }
     if (showHidden.size || addExtra.length) {
       columns = {
+        ...columns,
         hidden: columns.hidden.filter((h) => !showHidden.has(h)),
         extra: [...columns.extra, ...addExtra],
       }
@@ -1589,6 +1733,20 @@
   </ul>
 {/snippet}
 
+{#snippet resizer(key: string, name: string)}
+  <button
+    class="resize"
+    aria-label={t('ed.resize_col', { name: name })}
+    title={t('ed.resize_title')}
+    onpointerdown={(e) => startResize(e, key)}
+    onpointermove={moveResize}
+    onpointerup={endResize}
+    onpointercancel={endResize}
+    ondblclick={(e) => fitColumn(e.currentTarget, key)}
+    onkeydown={(e) => resizeKey(e, key)}
+  ></button>
+{/snippet}
+
 {#if locked}
   <section class="card">
     <p class="small">{t('ed.locked')} <button class="link" onclick={unlock}>{t('ed.unlock')}</button></p>
@@ -1610,10 +1768,29 @@
           {t('ed.database_note')}
         {/if}
       </p>
+      {#if target === 'library' && !importMode}
+        <span class="grow"></span>
+        <button class="small-button" onclick={() => (historyOpen = true)}>{t('ed.history_button')}</button>
+      {/if}
     </div>
 
-    <div class="panes">
-      <aside class="folders">
+    <div class="panes" class:left-folded={folded.left} class:right-folded={folded.right}>
+      <aside class="folders" class:folded={folded.left}>
+        <div class="fold-bar">
+          <span class="small muted">{importMode ? t('ed.imports') : t('ed.panel_folders')}</span>
+          <button
+            class="fold"
+            aria-expanded={!folded.left}
+            aria-label={folded.left ? t('ed.show_folders') : t('ed.hide_folders')}
+            title={folded.left ? t('ed.show_folders') : t('ed.hide_folders')}
+            onclick={() => (folded.left = !folded.left)}><Icon name={folded.left ? 'chevron-right' : 'chevron-left'} size={18} /></button
+          >
+          {#if folded.left}
+            <button class="fold-label" title={t('ed.show_folders')} onclick={() => (folded.left = false)}>
+              <span>{importMode ? t('ed.imports') : t('ed.panel_folders')}</span>
+            </button>
+          {/if}
+        </div>
         {#if importMode}
           <div class="imports">
             <input
@@ -1847,6 +2024,20 @@
                 >
                   {t('ed.make_timed')}
                 </button>
+                {#if importing === null}
+                  <button
+                    class="small-button"
+                    disabled={!!lyricsBusy || !wordless.length}
+                    onclick={() =>
+                      setNoWords(
+                        wordless.map((s) => s.id),
+                        !allMarked,
+                      )}
+                    title={t('lyrics.no_words_title')}
+                  >
+                    {allMarked ? t('lyrics.has_words') : t('lyrics.no_words')}
+                  </button>
+                {/if}
                 {#if lyricsBusy}<span class="small muted">{lyricsBusy}</span>{/if}
               </div>
               {#if noLyrics.length}
@@ -1855,6 +2046,9 @@
                   <button class="small-button" disabled={!!lyricsBusy} onclick={() => lyricsTool('generate', noLyrics)}>
                     {t('ed.generate_them')}
                   </button>
+                  {#if importing === null}
+                    <button class="small-button" onclick={() => setNoWords(noLyrics, true)}>{t('lyrics.no_words')}</button>
+                  {/if}
                   <button class="link small" onclick={() => (noLyrics = [])}>{t('ed.not_now')}</button>
                 </div>
               {/if}
@@ -1869,6 +2063,9 @@
             </label>
             {#if sortBy}
               <button class="link small" onclick={() => (sortBy = null)}>{t('ed.folder_order')}</button>
+            {/if}
+            {#if sized}
+              <button class="link small" onclick={() => (columns = { ...columns, widths: {} })}>{t('ed.reset_widths')}</button>
             {/if}
             <span class="grow"></span>
             <select bind:value={addPick} aria-label={t('ed.column_to_add')}>
@@ -1898,14 +2095,18 @@
             </p>
           {/if}
           <div class="scroll">
-            <table>
+            <table bind:this={table} class:sized style:width={sized ? `${tableWidth}px` : undefined}>
               <thead>
                 <tr>
-                  <th class="pick">
+                  <th class="pick" style:width={sized ? `${PICK_WIDTH}px` : undefined}>
                     <input type="checkbox" aria-label={t('ed.pick_all')} checked={allPicked} onchange={(e) => pickAll(e.currentTarget.checked)} />
                   </th>
                   {#each shownColumns as col (col.key)}
-                    <th aria-sort={sortBy?.field === col.key ? (sortBy.desc ? 'descending' : 'ascending') : undefined}>
+                    <th
+                      data-col={col.key}
+                      style:width={sized ? `${widthOf(col.key)}px` : undefined}
+                      aria-sort={sortBy?.field === col.key ? (sortBy.desc ? 'descending' : 'ascending') : undefined}
+                    >
                       <span class="head">
                         <button
                           class="sort"
@@ -1921,18 +2122,20 @@
                           >
                         {/if}
                       </span>
+                      {@render resizer(col.key, col.label)}
                     </th>
                   {/each}
-                  <th>{t('ed.lyrics_col')}</th>
-                  <th aria-sort={sortBy?.field === 'file' ? (sortBy.desc ? 'descending' : 'ascending') : undefined}>
-                    <button
+                  <th data-col="lyrics" style:width={sized ? `${widthOf('lyrics')}px` : undefined}><span class="head">{t('ed.lyrics_col')}</span>{@render resizer('lyrics', t('ed.lyrics_col'))}</th>
+                  <th data-col="file" style:width={sized ? `${widthOf('file')}px` : undefined} aria-sort={sortBy?.field === 'file' ? (sortBy.desc ? 'descending' : 'ascending') : undefined}>
+                    <span class="head"><button
                       class="sort"
                       title={t('ed.sort_file')}
                       onmousedown={(e) => e.preventDefault()}
                       onclick={() => sortOn('file')}
                     >
                       {t('ed.file_col')}{#if sortBy?.field === 'file'}<span class="arrow">{sortBy.desc ? '▼' : '▲'}</span>{/if}
-                    </button>
+                    </button></span>
+                    {@render resizer('file', t('ed.file_col'))}
                   </th>
                 </tr>
               </thead>
@@ -1971,7 +2174,7 @@
                       <td
                         class:narrow={f.narrow}
                         class:pending={isPending(song, f.key)}
-                        title={isPending(song, f.key) ? t('ed.was', { value: original(song, f.key) || t('ed.empty') }) : undefined}
+                        title={isPending(song, f.key) ? t('ed.was', { value: original(song, f.key) || t('ed.empty') }) : shown(song, f.key) || undefined}
                         onclick={() => ((chosen = song), startEdit(song, f.key))}
                       >
                         {#if editing?.id === song.id && editing.field === f.key}
@@ -1985,7 +2188,7 @@
                             list={f.key === 'genre' && genresChecked ? GENRE_LIST_ID : undefined}
                           />
                         {:else}
-                          {shown(song, f.key)}
+                          <span class="value">{shown(song, f.key)}</span>
                         {/if}
                       </td>
                     {/each}
@@ -1996,10 +2199,10 @@
                           onclick={() => (editingLyrics = { id: song.id, title: song.title })}
                           title={t('ed.lyr_edit_title', { title: song.title })}
                         >
-                          {song.lyrics === 2 ? t('ed.lyr_timed_cell') : song.lyrics === 1 ? t('ed.lyr_words_cell') : t('ed.lyr_none_cell')}
+                          {lyricsCell(song)}
                         </button>
                       {:else}
-                        {song.lyrics === 2 ? t('ed.lyr_timed_cell') : song.lyrics === 1 ? t('ed.lyr_words_cell') : t('ed.lyr_none_cell')}
+                        {lyricsCell(song)}
                       {/if}
                       {#if song.ai_job}<span class="ai-job">{aiLabel(song.ai_job)}</span>{/if}
                     </td>
@@ -2074,9 +2277,22 @@
                     {t('ed.fix_mp3')}
                   </button>
                 </div>
-                <div class="tool">
-                  <label class="check small"><input type="checkbox" bind:checked={removeEmpty} /> {t('ed.remove_empty')}</label>
-                  <label class="check small"><input type="checkbox" bind:checked={folderArt} /> {t('ed.folder_art')}</label>
+              {/if}
+              <!-- An import's changes go in with Approve Import. -->
+              {#if importing === null}
+                <div class="tool apply">
+                  {#if target === 'library'}
+                    <label class="check small"><input type="checkbox" bind:checked={removeEmpty} /> {t('ed.remove_empty')}</label>
+                    <label class="check small"><input type="checkbox" bind:checked={folderArt} /> {t('ed.folder_art')}</label>
+                  {/if}
+                  <span class="grow"></span>
+                  {#if blocked}<span class="small bad">{t('ed.blocked', { n: blocked })}</span>{/if}
+                  {#if changeCount}
+                    <button class="small-button" disabled={busy} onclick={() => (pending = {})}>{t('ed.throw_away')}</button>
+                  {/if}
+                  <button class="primary" disabled={busy || !changeCount || blocked > 0} onclick={approve}>
+                    {changeCount ? t('ed.apply') : t('ed.no_changes')}
+                  </button>
                 </div>
               {/if}
             </div>
@@ -2108,7 +2324,19 @@
         {/if}
       </section>
 
-      <aside class="side">
+      <aside class="side" class:folded={folded.right}>
+        <div class="fold-bar">
+          <button
+            class="fold"
+            aria-expanded={!folded.right}
+            aria-label={folded.right ? t('ed.show_side') : t('ed.hide_side')}
+            title={folded.right ? t('ed.show_side') : t('ed.hide_side')}
+            onclick={() => (folded.right = !folded.right)}><Icon name={folded.right ? 'chevron-left' : 'chevron-right'} size={18} /></button
+          >
+          {#if folded.right}
+            <button class="fold-label" title={t('ed.show_side')} onclick={() => (folded.right = false)}><span>{t('ed.panel_art')}</span></button>
+          {/if}
+        </div>
         <div class="box art">
           <div class="small muted">{t('ed.album_art')}</div>
           {#if chosen}
@@ -2222,64 +2450,6 @@
             </button>
           </div>
         {/if}
-        {#if !importMode}
-        <div class="box review">
-          <div><strong>{t('ed.preview_approve')}</strong></div>
-          {#if review.length}
-            <p class="small muted">
-              {t('ed.changes_to', { changes: n(review.length), songs: n(Object.keys(pending).length) })}
-              {importing !== null
-                ? t('ed.into_waiting')
-                : target === 'library'
-                  ? t('ed.into_files')
-                  : t('ed.into_db')}
-            </p>
-            <ul class="changes">
-              {#each review.slice(0, 200) as c (`${c.id}-${c.field}`)}
-                <li class="small">
-                  <span class="muted">{c.song} · {labelOf(c.field)}:</span>
-                  <s>{c.from || t('ed.empty')}</s> → <b>{c.to || t('ed.empty')}</b>
-                  <button class="link" aria-label={t('ed.leave_one')} onclick={() => undoOne(c.id, c.field)}>×</button>
-                </li>
-              {/each}
-              {#if review.length > 200}<li class="small muted">{t('ed.and_more', { n: n(review.length - 200) })}</li>{/if}
-            </ul>
-            {#if blocked}<p class="small bad">{t('ed.blocked', { n: blocked })}</p>{/if}
-            <button class="primary" disabled={busy || !canEdit || blocked > 0} onclick={approve}>
-              {t('ed.approve_n', { n: n(review.length) })}
-            </button>
-            <button class="small-button" disabled={busy} onclick={() => (pending = {})}>{t('ed.throw_away')}</button>
-          {:else}
-            <p class="small muted">{t('ed.no_changes')}</p>
-            <button class="primary" disabled>{t('ed.approve')}</button>
-          {/if}
-        </div>
-        {/if}
-        {#if target === 'library' && importing === null}
-          <div class="box">
-            <div class="small muted">{t('ed.history')}</div>
-            {#if history.length}
-              <ul class="history">
-                {#each history.slice(0, 12) as b (b.batch)}
-                  <li class="small">
-                    {new Date(b.made_at).toLocaleString(locale.code)} · {kindName(b.kinds)} · {t('ed.mv_count', { n: b.files })}{b.made_by
-                      ? ` · ${b.made_by}`
-                      : ''}
-                    {#if b.undone_at}
-                      <span class="muted">{t('ed.undone')}</span>
-                    {:else if b.final_at}
-                      <span class="muted">{t('ed.trash_emptied')}</span>
-                    {:else if !b.kinds.startsWith('undo')}
-                      <button class="link" disabled={busy} onclick={() => undo(b)}>{t('ed.undo')}</button>
-                    {/if}
-                  </li>
-                {/each}
-              </ul>
-            {:else}
-              <p class="small muted">{t('ed.none_yet')}</p>
-            {/if}
-          </div>
-        {/if}
       </aside>
     </div>
     {#if importMode && importing !== null}
@@ -2292,6 +2462,36 @@
     {/if}
     {#if work && !workHidden}
       <ImportProgress title={work.title} line={work.line} done={work.done} of={work.of} onhide={() => (workHidden = true)} />
+    {/if}
+    {#if historyOpen}
+      <FloatingWindow title={t('ed.history')} onclose={() => (historyOpen = false)}>
+        {#if history.length}
+          <ul class="history">
+            {#each history as b (b.batch)}
+              <li class="small">
+                {new Date(b.made_at).toLocaleString(locale.code)} · {kindName(b.kinds)} · {t('ed.mv_count', { n: b.files })}{b.made_by
+                  ? ` · ${b.made_by}`
+                  : ''}
+                {#if b.undone_at}
+                  <span class="muted">{t('ed.undone')}</span>
+                {:else if b.final_at}
+                  <span class="muted">{t('ed.trash_emptied')}</span>
+                {:else if !b.kinds.startsWith('undo')}
+                  <button class="link" disabled={busy} onclick={() => undo(b)}>{t('ed.undo')}</button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="small muted">{t('ed.none_yet')}</p>
+        {/if}
+        {#if quiet.length}
+          <p class="small muted">{t('ed.quiet_note')} <button class="link" onclick={() => setQuiet([])}>{t('ed.ask_again')}</button></p>
+        {/if}
+      </FloatingWindow>
+    {/if}
+    {#if asking}
+      <AskWindow title={asking.title} text={asking.text} yes={asking.yes} onanswer={asking.answer} />
     {/if}
     {#if fixingMp3}
       <Mp3FixWindow
@@ -2427,7 +2627,9 @@
 
   .panes {
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr) 240px;
+    --left: 220px;
+    --right: 240px;
+    grid-template-columns: var(--left) minmax(0, 1fr) var(--right);
     gap: 12px;
     min-height: 60vh;
   }
@@ -2435,7 +2637,8 @@
   /* Inside Admin's menu there's less room: the side boxes go under. */
   @container (max-width: 1150px) {
     .panes {
-      grid-template-columns: 200px minmax(0, 1fr);
+      --left: 200px;
+      grid-template-columns: var(--left) minmax(0, 1fr);
     }
 
     .side {
@@ -2445,10 +2648,6 @@
       align-items: start;
     }
 
-    /* What's waiting for approval comes first, where it's seen. */
-    .review {
-      order: -1;
-    }
   }
 
   @container (max-width: 640px) {
@@ -2472,7 +2671,8 @@
   .fill .panes {
     flex: 1;
     min-height: 0;
-    grid-template-columns: minmax(240px, 22%) minmax(0, 1fr) minmax(300px, 25%);
+    --left: minmax(240px, 22%);
+    --right: minmax(300px, 25%);
   }
 
   .fill .folders {
@@ -2488,7 +2688,7 @@
 
   .fill .scroll {
     flex: 1;
-    min-height: 0;
+    min-height: 10rem;
     max-height: none;
   }
 
@@ -2499,7 +2699,8 @@
 
   @container (max-width: 1150px) {
     .fill .panes {
-      grid-template-columns: minmax(200px, 30%) minmax(0, 1fr);
+      --left: minmax(200px, 30%);
+      grid-template-columns: var(--left) minmax(0, 1fr);
       overflow: auto;
     }
   }
@@ -2508,6 +2709,14 @@
     .fill .panes {
       grid-template-columns: minmax(0, 1fr);
     }
+  }
+
+  .editor .panes.left-folded {
+    --left: 40px;
+  }
+
+  .editor .panes.right-folded {
+    --right: 40px;
   }
 
   /* The page's big touch controls are too tall for a dense grid. */
@@ -2643,6 +2852,144 @@
     max-width: 7ch;
   }
 
+  /* Odd spaces in a tag show as they are. */
+  .value {
+    white-space: pre;
+  }
+
+  /* Once a column has been resized, each keeps the width it was given. */
+  table.sized {
+    table-layout: fixed;
+  }
+
+  table.sized th {
+    box-sizing: border-box;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  table.sized td {
+    max-width: none;
+  }
+
+  th button.resize {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 9px;
+    padding: 0;
+    border: 0;
+    border-right: 2px solid var(--line);
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  th button.resize:hover,
+  th button.resize:active,
+  th button.resize:focus-visible {
+    border-right-color: var(--target);
+  }
+
+  .fold-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .side > .fold-bar {
+    justify-content: flex-end;
+    grid-column: 1 / -1;
+    order: -2;
+  }
+
+  button.fold {
+    display: inline-flex;
+    padding: 4px;
+    line-height: 0;
+  }
+
+  .folded > :global(:not(.fold-bar)),
+  .folders.folded > .fold-bar > span {
+    display: none;
+  }
+
+  /* A folded panel is a strip with its name along it, glowing in the
+     color of what's being edited; the whole strip opens it. */
+  .folders.folded,
+  .side.folded {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 4px;
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--target) 55%, transparent);
+    border-radius: 8px;
+    box-shadow:
+      0 0 10px color-mix(in srgb, var(--target) 30%, transparent),
+      inset 0 0 10px color-mix(in srgb, var(--target) 12%, transparent);
+  }
+
+  .folded > .fold-bar {
+    flex: 1;
+    flex-direction: column;
+    justify-content: flex-start;
+  }
+
+  button.fold-label {
+    flex: 1;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--target);
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    white-space: nowrap;
+    text-shadow:
+      0 0 6px color-mix(in srgb, var(--target) 80%, transparent),
+      0 0 18px color-mix(in srgb, var(--target) 55%, transparent);
+  }
+
+  .fold-label span {
+    writing-mode: vertical-rl;
+  }
+
+  .folders .fold-label span {
+    transform: rotate(180deg);
+  }
+
+  /* Where the panel sits above or below the grid, the strip lies flat. */
+  @container (max-width: 1150px) {
+    .side.folded > .fold-bar {
+      flex-direction: row;
+    }
+
+    .side .fold-label span {
+      writing-mode: horizontal-tb;
+    }
+  }
+
+  @container (max-width: 640px) {
+    .folders.folded > .fold-bar {
+      flex-direction: row;
+    }
+
+    .folders .fold-label span {
+      writing-mode: horizontal-tb;
+      transform: none;
+    }
+  }
+
   td.pick,
   th.pick {
     width: 28px;
@@ -2708,6 +3055,19 @@
     gap: 6px;
   }
 
+  /* In reach when a short pane scrolls. */
+  .tool.apply {
+    position: sticky;
+    bottom: 0;
+    background: var(--surface);
+  }
+
+  .history {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
   .pattern {
     min-width: 16ch;
   }
@@ -2731,8 +3091,7 @@
   }
 
   .renames ul,
-  .changes,
-  .history {
+  .changes {
     list-style: none;
     margin: 6px 0;
     padding: 0;
@@ -2835,6 +3194,7 @@
 
   .lyrics-cell {
     cursor: default;
+    text-overflow: clip;
   }
 
   .ai-job {
@@ -2958,11 +3318,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-
-  .review {
-    border-color: var(--target);
-    box-shadow: 0 0 10px var(--glow);
   }
 
 </style>

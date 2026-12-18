@@ -100,7 +100,9 @@ in and plays."
 - **MP3s with no length header** (see [MP3 lengths](#mp3-lengths)).
 - **Songs with no loudness data** (only once other songs have it):
   **Measure Now** measures them.
-- **No lyrics**, and **Lyrics an AI made** (with the model, how well it
+- **No lyrics:** select **No Words** on a song with nothing to sing, and it
+  leaves this list for good (see [Songs with no words](lyrics.md#songs-with-no-words)).
+- **Lyrics an AI made** (with the model, how well it
   matched, and the zip it came from).
 - **Junk in the lyrics, not the song's words** (see
   [Junk in the lyrics](#junk-in-the-lyrics)): a scraper's web page code, a
