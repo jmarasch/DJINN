@@ -30,6 +30,19 @@
   } = $props()
   let reporting = $state(false)
 
+  // Where the words came from, which colors the card's edge and names it
+  // under the card: own (the song's files or an admin's edit), online
+  // (LRCLIB), imported, AI-timed or AI-written.
+  const origin = $derived.by(() => {
+    if (!lyrics || lyrics.instrumental || (!lyrics.lines && !lyrics.plain)) return null
+    if (lyrics.ai === 'made') return 'ai_made'
+    if (lyrics.ai === 'synced') return 'ai_timed'
+    if (lyrics.source === 'lrclib') return 'online'
+    if (lyrics.source === 'bulk') return 'imported'
+    if (['lrc', 'file', 'edited'].includes(lyrics.source)) return 'own'
+    return null
+  })
+
   let box = $state<HTMLElement>()
   let at = $state(-1)
   const lines = $derived(lyrics?.lines ?? null)
@@ -61,13 +74,17 @@
     return () => cancelAnimationFrame(frame)
   })
 
-  // Keep the line being sung in the middle, without moving the page.
+  // Keep the line being sung in the middle (in a tall card, second from the
+  // top, under the line before it), without moving the page.
   $effect(() => {
     const index = at
     if (!box) return
     const line = box.querySelector<HTMLElement>(`[data-line="${Math.max(0, index)}"]`)
     if (!line) return
-    const top = line.offsetTop - box.clientHeight / 2 + line.offsetHeight / 2
+    const before = line.previousElementSibling as HTMLElement | null
+    const top = fill
+      ? (before?.offsetTop ?? 0)
+      : line.offsetTop - box.clientHeight / 2 + line.offsetHeight / 2
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches
     box.scrollTo({ top: Math.max(0, top), behavior: smooth ? 'smooth' : 'auto' })
   })
@@ -89,7 +106,7 @@
     {:else if lyrics.instrumental}
       <p class="note">{t('lyrics.instrumental')}</p>
     {:else if lines}
-      <div class="pad" aria-hidden="true"></div>
+      <div class="pad top" aria-hidden="true"></div>
       {#each lines as line, i (i)}
         <p data-line={i} class:now={i === at} class:past={i < at}>{line.text || '♪'}</p>
       {/each}
@@ -101,11 +118,18 @@
 {/snippet}
 
 {#if framed || fill}
-  <div class="frame" class:fill>{@render words()}</div>
+  <div class="frame {origin ? `from-${origin}` : ''}" class:fill>{@render words()}</div>
 {:else}
   {@render words()}
 {/if}
-{#if song && lyrics && !lyrics.instrumental && (lines || lyrics.plain)}
+{#if (framed || fill) && origin}
+  <div class="under">
+    <span class="origin from-{origin}"><i aria-hidden="true"></i>{t(`lyrics.from_${origin}`)}</span>
+    {#if song}
+      <button class="report-link" onclick={() => (reporting = true)}>{t('lyrics.report')}</button>
+    {/if}
+  </div>
+{:else if song && lyrics && !lyrics.instrumental && (lines || lyrics.plain)}
   <button class="report-link" onclick={() => (reporting = true)}>{t('lyrics.report')}</button>
 {/if}
 {#if reporting && song}
@@ -151,6 +175,59 @@
     box-shadow: var(--glow);
   }
 
+  /* The edge's color says where the words came from. */
+  .from-own {
+    --from: #39ff8c;
+  }
+  .from-online {
+    --from: #1fe4ff;
+  }
+  .from-imported {
+    --from: #ff9f1c;
+  }
+  .from-ai_timed {
+    --from: #f4ff3a;
+  }
+  .from-ai_made {
+    --from: #ff3dcb;
+  }
+
+  .frame[class*='from-'] {
+    border-color: color-mix(in srgb, var(--from) 75%, transparent);
+    box-shadow:
+      0 0 14px color-mix(in srgb, var(--from) 35%, transparent),
+      inset 0 0 10px color-mix(in srgb, var(--from) 10%, transparent);
+  }
+
+  .under {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 4px 14px;
+    margin-top: 6px;
+  }
+
+  .under .report-link {
+    margin: 0;
+  }
+
+  .origin {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 0.8rem;
+  }
+
+  .origin i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--from);
+    box-shadow: 0 0 6px var(--from);
+  }
+
   .frame.fill {
     display: flex;
     flex: 1;
@@ -187,6 +264,15 @@
 
   .pad {
     height: 40%;
+  }
+
+  /* One empty line above the first, and room for the last to come up. */
+  .fill .pad.top {
+    height: calc(1.05rem * 1.35 + 10px);
+  }
+
+  .fill .pad:not(.top) {
+    height: calc(100% - 4rem);
   }
 
   .plain {

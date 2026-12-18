@@ -40,7 +40,12 @@ house with more than one) and how many people have the app open there.
 - **Lyrics:** when the song has lyrics, they show beside the cover, under the
   song's name, and reach down to the bottom of the window. Timed lyrics light
   up line by line as they're sung. On a phone, **Lyrics** under the cover
-  opens them full screen. **Report these lyrics** sits under them.
+  opens them full screen. The card's edge says where the words came from,
+  named again under the card beside **Report these lyrics**: green for the
+  song's own files, cyan for found online (LRCLIB), orange for imported,
+  yellow for timed by an AI, and pink for written by an AI. Only the lyrics
+  scroll; on a wide screen the requests card grows with the list and fades
+  out what doesn't fit.
 - **Mood:** the mood dial, when the host has it on. Slide it from **Chill** to
   **Hype** to nudge what the auto mix picks next. Everyone's setting counts,
   and the dial shows what the party as a whole wants and how many people are
@@ -49,8 +54,8 @@ house with more than one) and how many people have the app open there.
   room or with headphones. It runs a few seconds behind the speakers; use your
   phone's volume. Only shows when the host allows it (**Play here** under
   [Party and Queue](party-and-queue.md)).
-- **TV display**, **Visualizer** and **Lyrics display** (at the top): open the
-  full-screen now-playing page, a visualizer in step with the room's
+- **TV display**, **Visualizer** and **Lyrics display** (in the bottom right
+  corner; at the top on a phone): open the full-screen now-playing page, a visualizer in step with the room's
   speakers, or the lyrics page, for your room. See
   [Screens and visualizers](screens-and-visualizers.md).
 

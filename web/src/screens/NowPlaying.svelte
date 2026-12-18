@@ -25,8 +25,38 @@
 
   const current = $derived(app.nowPlaying.current)
   const next = $derived(app.nowPlaying.up_next)
+  // Wide screens give requests a column of their own: the card grows with
+  // the list down to the bottom of the window and fades out what doesn't fit,
+  // so only the lyrics ever scroll.
+  let wide = $state(matchMedia('(min-width: 1280px)').matches)
+  $effect(() => {
+    const query = matchMedia('(min-width: 1280px)')
+    const update = () => (wide = query.matches)
+    query.addEventListener('change', update)
+    return () => query.removeEventListener('change', update)
+  })
+  let side = $state<HTMLElement>()
+  let clipped = $state(false)
+  $effect(() => {
+    const el = side
+    if (!el) return
+    const check = () => (clipped = el.scrollHeight > el.clientHeight + 1)
+    const watch = new ResizeObserver(check)
+    watch.observe(el)
+    for (const child of el.children) watch.observe(child)
+    const changes = new MutationObserver(() => {
+      for (const child of el.children) watch.observe(child)
+      check()
+    })
+    changes.observe(el, { childList: true, subtree: true })
+    check()
+    return () => {
+      watch.disconnect()
+      changes.disconnect()
+    }
+  })
   /** Auto mix songs after the requests, in the room the requests leave. */
-  const SHOWN = 6
+  const SHOWN = $derived(wide ? 40 : 6)
   const autoNext = $derived(
     [
       ...(next && next.source !== 'request' && next.track.id !== current?.track.id ? [next] : []),
@@ -189,7 +219,7 @@
   {:else}
     <span></span>
   {/if}
-  <div class="display-actions">
+  <div class="display-actions screen-tools">
     <a class="button" href={app.room > 1 ? `/tv?room=${app.room}` : '/tv'} title={t('np3.tv_title')}>{t('np3.tv')}</a>
     <a
       class="button"
@@ -407,7 +437,7 @@
   {/if}
   </div>
 
-  <aside class="side neon">
+  <aside class="side neon" class:clipped bind:this={side}>
     <h2>{t('playing.requests')}</h2>
     {#if app.queue.length}
       <ol class="queue-list">
@@ -615,10 +645,34 @@
     min-height: 40px;
   }
 
-  .display-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  /* From 900 px the display buttons sit in the bottom right corner, like
+     the buttons on the screens they open (the global .screen-tools look).
+     Phones have the tab bar there, so they keep them at the top. */
+  .playing-page {
+    padding-bottom: 56px;
+  }
+
+  @media (max-width: 899px) {
+    .playing-page {
+      padding-bottom: 0;
+    }
+
+    .display-actions {
+      position: static;
+      max-width: none;
+      gap: 8px;
+    }
+
+    .display-actions .button {
+      min-height: 34px;
+      padding: 7px 10px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--surface);
+      backdrop-filter: none;
+      color: var(--muted);
+      font-size: 0.8125rem;
+    }
   }
 
   .room-pill {
@@ -760,15 +814,6 @@
 
   .dislike:hover:not(:disabled) {
     color: var(--bad);
-  }
-
-  .display-actions .button {
-    min-height: 34px;
-    padding: 7px 10px;
-    border-radius: 999px;
-    background: var(--surface);
-    color: var(--muted);
-    font-size: 0.8125rem;
   }
 
   .source {
@@ -1069,7 +1114,7 @@
     text-decoration: underline;
   }
 
-  /* Wide screens: three columns, the display buttons over the right one,
+  /* Wide screens: three columns, the playlist name over the right one,
      and the page reaches the bottom of the window so the lyrics can too. */
   @media (min-width: 1280px) {
     .playing-page {
@@ -1098,7 +1143,13 @@
     }
 
     .side {
+      max-height: calc(100dvh - 120px - env(safe-area-inset-bottom));
       margin-top: 52px;
+      overflow: hidden;
+    }
+
+    .side.clipped {
+      mask-image: linear-gradient(#000 calc(100% - 90px), transparent);
     }
   }
 
