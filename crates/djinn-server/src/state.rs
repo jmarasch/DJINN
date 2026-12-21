@@ -231,7 +231,7 @@ impl AppState {
     }
 
     #[cfg(test)]
-    async fn for_tests_with(store: Store, art_dir: PathBuf) -> Self {
+    pub(crate) async fn for_tests_with(store: Store, art_dir: PathBuf) -> Self {
         let (events, _) = broadcast::channel(64);
         let jukebox = Jukebox::new(store.clone(), Box::new(|_| {}), events.clone())
             .await

@@ -62,6 +62,7 @@ pub enum Default {
 /// their features use (keep in step), for "changed from default".
 pub const DEFAULTS: &[(&str, Default)] = &[
     (GUEST_MODE, Default::Flag(false)),
+    (crate::links::LINKS_JOIN, Default::Flag(false)),
     (crate::duplicates::ACROSS_ALBUMS, Default::Flag(false)),
     (crate::lyrics::LYRICS_AI_NOTE, Default::Flag(true)),
     (crate::ai_work::VOCALS_FOR_NODES, Default::Flag(true)),

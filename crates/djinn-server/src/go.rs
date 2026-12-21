@@ -228,9 +228,11 @@ pub async fn apply(state: &AppState) -> anyhow::Result<()> {
 /// connection, on both ports, so nothing has to restart.
 pub async fn apply_encryption(state: &AppState) -> anyhow::Result<()> {
     let encryption = &state.go.encryption;
-    // Nodes always connect encrypted, so it stays on while they can join.
+    // Nodes and linked servers always connect encrypted, so it stays on
+    // while they can join or exist.
     if !settings::flag(&state.store, ENCRYPTION, true).await?
         && !crate::nodes::wants_encryption(state).await?
+        && !crate::links::wants_encryption(state).await?
     {
         encryption.set(None);
     } else if !encryption.is_on() {

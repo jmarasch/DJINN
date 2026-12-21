@@ -27,10 +27,6 @@ use axum::response::{IntoResponse, Redirect};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use djinn_store::Store;
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::CryptoProvider;
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
@@ -1839,73 +1835,6 @@ fn wipe(dir: &Path) {
     }
 }
 
-/// Accepts Main's certificate if it's the pinned one, or (the first time,
-/// nothing pinned) whatever it is, noting what it saw. The handshake's
-/// signatures are still checked, so whoever answers must hold the
-/// certificate's key.
-#[derive(Debug)]
-struct Pin {
-    expected: Option<String>,
-    seen: Arc<Mutex<Option<String>>>,
-    provider: Arc<CryptoProvider>,
-}
-
-impl ServerCertVerifier for Pin {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _name: &ServerName<'_>,
-        _ocsp: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        let fingerprint = crate::security::hex(&Sha256::digest(end_entity.as_ref()));
-        if let Ok(mut seen) = self.seen.lock() {
-            *seen = Some(fingerprint.clone());
-        }
-        match &self.expected {
-            Some(expected) if *expected != fingerprint => {
-                Err(rustls::Error::General("Main's certificate changed".into()))
-            }
-            _ => Ok(ServerCertVerified::assertion()),
-        }
-    }
-
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            message,
-            cert,
-            dss,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
-}
-
 fn pinned_client(
     expected: Option<String>,
     seen: Arc<Mutex<Option<String>>>,
@@ -1913,32 +1842,19 @@ fn pinned_client(
     pinned_client_with(expected, seen, Some(Duration::from_secs(15)))
 }
 
-/// A pinned client; `timeout` None for the live audio, which never ends
-/// (a stalled read still fails after a while).
+/// A client pinned to Main's certificate; `timeout` None for the live
+/// audio, which never ends (a stalled read still fails after a while).
 fn pinned_client_with(
     expected: Option<String>,
     seen: Arc<Mutex<Option<String>>>,
     timeout: Option<Duration>,
 ) -> anyhow::Result<reqwest::Client> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
-        .with_safe_default_protocol_versions()?
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(Pin {
-            expected,
-            seen,
-            provider,
-        }))
-        .with_no_client_auth();
-    let builder = reqwest::Client::builder()
-        .use_preconfigured_tls(config)
-        .connect_timeout(Duration::from_secs(10))
-        .user_agent(concat!("DJINN-node/", env!("CARGO_PKG_VERSION")));
-    let builder = match timeout {
-        Some(timeout) => builder.timeout(timeout),
-        None => builder.read_timeout(Duration::from_secs(10)),
-    };
-    Ok(builder.build()?)
+    crate::pinned::client(
+        expected,
+        seen,
+        timeout,
+        concat!("DJINN-node/", env!("CARGO_PKG_VERSION")),
+    )
 }
 
 // --- The node's page ---
@@ -3401,39 +3317,6 @@ mod tests {
         node.check().await.unwrap();
         assert_eq!(node.status().problem, None, "checking in there again");
         let _ = std::fs::remove_dir_all(&other);
-    }
-
-    #[tokio::test]
-    async fn a_different_main_certificate_stops_the_node() {
-        let node = Node::new(Store::open_in_memory().await.unwrap(), std::env::temp_dir())
-            .await
-            .unwrap();
-        let seen = Arc::new(Mutex::new(None));
-        let client = pinned_client(Some("00".repeat(32)), Arc::clone(&seen)).unwrap();
-        // Nothing to connect to here; the pin itself is what's tested.
-        drop(client);
-        let pin = Pin {
-            expected: Some("00".repeat(32)),
-            seen,
-            provider: Arc::new(rustls::crypto::ring::default_provider()),
-        };
-        let cert = CertificateDer::from(vec![1u8, 2, 3]);
-        let name = ServerName::try_from("main").unwrap();
-        assert!(pin
-            .verify_server_cert(&cert, &[], &name, &[], UnixTime::now())
-            .is_err());
-        let open = Pin {
-            expected: None,
-            ..pin
-        };
-        assert!(open
-            .verify_server_cert(&cert, &[], &name, &[], UnixTime::now())
-            .is_ok());
-        assert!(
-            open.seen.lock().unwrap().is_some(),
-            "the first look is noted"
-        );
-        assert_eq!(node.status().pairing, Pairing::Setup);
     }
 
     #[tokio::test]

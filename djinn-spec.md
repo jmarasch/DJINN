@@ -422,6 +422,27 @@ The official native app for DJINN GO, in `android/` in this repository: songs as
 
 **Later:** an iPhone app sharing the same API, lyrics.
 
+### Phase 10: Linked servers
+
+Two DJINNs whose owners trust each other link, and each shows the other's music in its own library. Each keeps its own database and gets a list of what the other shares. A link is read-only: no request over it changes anything on the other side.
+
+- **Reaching each other:** the same network, or a VPN such as Tailscale or Headscale. Link requests are taken only over DJINN's encrypted connection and from home addresses (the same `is_home` that counts Tailscale's range). Built-in WireGuard is not planned.
+- **Linking:** an admin types the other server's address and their password. The other server shows the request with a code; both screens show the same code, which covers both servers' certificate fingerprints, so a server in the middle shows a different one. The other admin accepts with their password and picks which library folders to share. Each side keeps the other's certificate pinned and a secret of its own to sign its requests; only a hash of the other side's secret is kept. Taking requests is off until an admin turns it on. Either side ends the link, and the other side learns at its next contact.
+- **Their music:** the catalog comes in pages, then only changes; covers as needed; genres, lyrics, loudness and sound analysis come along. Their songs are hidden while their server can't be reached (after a short wait) and come back with it; playlists and favorites keep them. A song both sides have shows once and the local copy plays. Guests and listeners are never told a song is from a linked server; admins can filter by it. Nothing learned from a third server is passed on. Users, plays, likes, requests and file paths never cross.
+- **Playing:** songs are fetched ahead of when they play (the player needs a whole file), into a working folder emptied after playing unless copies are kept. Every room, node, cast and DJINN GO can play linked music.
+- **Copies:** off by default; the owner of the music allows them per link and sets the lease time (hours to years, or never). The other side picks: songs requested or played, chosen artists and albums, or everything it lacks. Copies are plain files in a folder the admin picks outside the library folders, laid out by path patterns (first letter, album artist, album, disc, track, title; separate patterns for various artists, soundtracks and chosen genres), with a size limit. They are removed when either side ends the link or the owner's server has been unreachable for the lease time. Only files DJINN put there are removed. Phone downloads of linked songs follow the same rules.
+
+**Stages.**
+1. **Link.** Request, matching codes, accept with password, folders shared, check-ins, end.
+   - *Done when:* two DJINNs link, survive restarts and an address change, refuse a server with another certificate, and ending the link on one side ends it on both.
+2. **Catalog.** Their songs in the library, hidden while unreachable.
+   - *Done when:* browsing a large linked library is as quick as a local one, the first list arrives without opening any music file, and a library check on either side leaves linked songs alone.
+3. **Playing.** Fetch ahead, every room, nodes and casts, an upload limit.
+   - *Done when:* a party mixing both libraries keeps its crossfades and gapless albums, and a cut connection plays what was fetched, then carries on with local music.
+4. **Copies.** The levels, patterns, size limit, lease time and removal.
+   - *Done when:* the patterns reproduce a real library's layout in the preview, and ending a link removes exactly the files DJINN put there.
+5. **DJINN GO and finish.** Web GO, Android and Subsonic apps; guide and translations.
+
 ## 16. Coding rules
 
 - No `unwrap()` or `expect()` outside tests and startup config validation. Use `anyhow` in binaries and `thiserror` in library crates.

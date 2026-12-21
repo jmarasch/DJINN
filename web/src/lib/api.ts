@@ -9,6 +9,8 @@ import type {
   Room,
   RoomList,
   NodeAudio,
+  LinkList,
+  LinkedServer,
   NodeList,
   Lyrics,
   LyricHit,
@@ -551,6 +553,16 @@ export const api = {
   nudgeTiming: (id: number, kind: TimingSpeaker['kind'], speaker: number, output: number, ms: number) =>
     post<RoomTiming>(`/rooms/${id}/timing`, { kind, id: speaker, output, ms }),
   nodes: () => get<NodeList>('/nodes'),
+  links: () => get<LinkList>('/links'),
+  setLinkJoining: (joinOpen: boolean) => put<void>('/links/settings', { join_open: joinOpen }),
+  /** Asks another server to link, sharing `folders` with it. */
+  askLink: (address: string, password: string, folders: string[]) =>
+    post<LinkedServer>('/links', { address, password, folders }),
+  acceptLink: (id: number, password: string, folders: string[]) =>
+    post<void>(`/links/${id}/accept`, { password, folders }),
+  setLinkShared: (id: number, folders: string[]) => put<void>(`/links/${id}/shared`, { folders }),
+  /** Ends a link, declines or takes back a request, or forgets a declined one. */
+  removeLink: (id: number) => del<void>(`/links/${id}`),
   /** What a room's screens show unless a node has its own choice. */
   roomScreen: (room: number) => get<{ screen: string }>(`/rooms/${room}/screen`),
   setRoomScreen: (room: number, screen: string) => put<void>(`/rooms/${room}/screen`, { screen }),

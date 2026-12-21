@@ -2072,6 +2072,39 @@ export interface NodeSpeaker {
   is_default: boolean
 }
 
+/** Another DJINN whose music shows in this library, and the other way round. */
+export interface LinkedServer {
+  id: number
+  server_id: string
+  name: string
+  address: string
+  /** asking: this server asked. waiting: it asked this one. declined: it said no. */
+  status: 'asking' | 'waiting' | 'linked' | 'declined'
+  /** The code both screens show, while asking or waiting. */
+  code: string | null
+  /** Short form of the other server's certificate. */
+  security_code: string
+  /** Library folders this server shares with it. */
+  shared: string[]
+  their_folders: number
+  their_songs: number
+  version: string | null
+  requested_at: number
+  linked_at: number | null
+  last_contact: number | null
+  last_heard: number | null
+  reachable: boolean
+  problem: string | null
+}
+
+export interface LinkList {
+  join_open: boolean
+  security_code: string | null
+  /** The library's folders, to pick what to share. */
+  folders: string[]
+  links: LinkedServer[]
+}
+
 export interface NodeList {
   join_open: boolean
   /** This server's security code, which a node shows when it first connects. */

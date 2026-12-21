@@ -60,6 +60,7 @@ mod jukebox;
 mod language;
 mod library_api;
 mod likes_api;
+mod links;
 mod logs;
 mod lyrics;
 mod lyrics_import;
@@ -74,6 +75,7 @@ mod node_mode;
 mod node_offline;
 mod nodes;
 mod party_api;
+mod pinned;
 mod player_api;
 mod playlist_api;
 mod playlist_import;
@@ -398,6 +400,7 @@ async fn run() -> anyhow::Result<()> {
     }
     rooms_rt::watch_quiet(state.clone());
     nodes::watch_joining(state.clone(), config.server.listen.port());
+    links::start(state.clone(), config.server.listen.port());
     node_mode::find_mains_during_setup(state.clone());
 
     let guest_mode = settings::flag(&store, settings::GUEST_MODE, false).await?;
