@@ -487,15 +487,12 @@ async fn upcoming(state: &AppState, room: i64, limit: usize) -> ApiResult<Vec<Up
         push(id);
     }
     ids.truncate(limit);
-    let paths = state.store.track_paths(&ids).await?;
+    let paths = crate::link_files::song_paths(state, &ids).await?;
     Ok(ids
         .into_iter()
         .filter_map(|id| {
             let path = paths.get(&id)?;
-            let ext = std::path::Path::new(path)
-                .extension()?
-                .to_str()?
-                .to_ascii_lowercase();
+            let ext = path.extension()?.to_str()?.to_ascii_lowercase();
             Some(Upcoming { id, ext })
         })
         .collect())
@@ -1307,7 +1304,7 @@ async fn song(
     if node.status != "approved" {
         return Err(ApiError::forbidden());
     }
-    let paths = state.store.track_paths(&[id]).await?;
+    let paths = crate::link_files::song_paths(&state, &[id]).await?;
     let path = paths.get(&id).ok_or_else(ApiError::not_found)?;
     let response = tower_http::services::ServeFile::new(path)
         .oneshot(request)

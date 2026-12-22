@@ -555,6 +555,8 @@ export const api = {
   nodes: () => get<NodeList>('/nodes'),
   links: () => get<LinkList>('/links'),
   setLinkJoining: (joinOpen: boolean) => put<void>('/links/settings', { join_open: joinOpen }),
+  /** Kilobits a second for every linked server together; 0 for no limit. */
+  setLinkUpload: (kbps: number) => put<void>('/links/upload', { kbps }),
   /** Asks another server to link, sharing `folders` with it. */
   askLink: (address: string, password: string, folders: string[]) =>
     post<LinkedServer>('/links', { address, password, folders }),

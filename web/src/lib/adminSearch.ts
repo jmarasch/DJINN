@@ -169,6 +169,7 @@ export const adminEntries: AdminEntry[] = [
   { label: 'Visualizers', text: 'admin.menu.visuals', tab: 'visuals', keywords: 'visualizer visuals spectrogram node screen rotation cycle milkdrop preset fade blend' },
   { label: 'Allow nodes to ask to join', text: 'np.allow', tab: 'nodes', keywords: 'node pi raspberry room speaker box join pair', key: 'nodes_join' },
   { label: 'Accept Link Requests', text: 'lk.allow', tab: 'links', keywords: 'link linked server friend roommate share library tailscale', key: 'links_join' },
+  { label: 'Upload Limit for Linked Servers', text: 'lk.upload', tab: 'links', keywords: 'link linked server upload speed bandwidth limit', key: 'links_upload_kbps' },
   { label: 'Look up missing lyrics on LRCLIB', text: 'lyrp.lookup', tab: 'library', keywords: 'lyrics words lrclib online synced', key: 'lyrics_lookup' },
   { label: 'Lyrics page', text: 'lyrp.page', tab: 'library', keywords: 'lyrics tv screen /lyrics karaoke', key: 'lyrics_page' },
   { label: 'Export .lrc files', text: 'lyrp.export', tab: 'library', keywords: 'lyrics export zip lrc download' },

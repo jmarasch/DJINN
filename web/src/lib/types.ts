@@ -2103,6 +2103,8 @@ export interface LinkedServer {
 
 export interface LinkList {
   join_open: boolean
+  /** The most linked servers may download from here, kilobits a second (0 for no limit). */
+  upload_kbps: number
   security_code: string | null
   /** The library's folders, to pick what to share. */
   folders: string[]

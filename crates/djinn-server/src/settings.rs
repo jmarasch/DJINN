@@ -63,6 +63,7 @@ pub enum Default {
 pub const DEFAULTS: &[(&str, Default)] = &[
     (GUEST_MODE, Default::Flag(false)),
     (crate::links::LINKS_JOIN, Default::Flag(false)),
+    (crate::link_files::UPLOAD_KBPS, Default::Number(0)),
     (crate::duplicates::ACROSS_ALBUMS, Default::Flag(false)),
     (crate::lyrics::LYRICS_AI_NOTE, Default::Flag(true)),
     (crate::ai_work::VOCALS_FOR_NODES, Default::Flag(true)),

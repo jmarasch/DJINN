@@ -360,6 +360,7 @@ pub(crate) async fn ended(state: &AppState, server_id: &str) {
     if let Ok(mut kept) = CATALOGS.lock() {
         kept.clear();
     }
+    state.link_files.forget_server(server_id);
     match state.store.hide_linked(server_id, None, Hidden::Gone).await {
         Ok(0) => {}
         Ok(_) => after_change(state).await,

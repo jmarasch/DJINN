@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t } from './i18n.svelte'
+  import { locale, t } from './i18n.svelte'
   import { onMount } from 'svelte'
   import { api } from './api'
   import { seen } from './nodeInfo'
@@ -38,6 +38,19 @@
     try {
       await api.setLinkJoining(open)
       toast(open ? t('lk.join_on') : t('lk.join_off'))
+      await load()
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('common.save_failed_short'), true)
+    }
+  }
+
+  /** Upload limits offered, kilobits a second. */
+  const UPLOAD_CHOICES = [0, 2000, 5000, 10000, 25000, 50000, 100000]
+
+  async function setUpload(kbps: number) {
+    try {
+      await api.setLinkUpload(kbps)
+      toast(t('lk.upload_saved'))
       await load()
     } catch (e) {
       toast(e instanceof Error ? e.message : t('common.save_failed_short'), true)
@@ -187,6 +200,15 @@
           {t('lk.own_code')} <b class="code">{list.security_code}</b>
         {/if}
       </p>
+      <label class="stack upload">
+        <b>{t('lk.upload')}</b>
+        <select value={String(list.upload_kbps)} onchange={(e) => setUpload(Number(e.currentTarget.value))}>
+          {#each UPLOAD_CHOICES.includes(list.upload_kbps) ? UPLOAD_CHOICES : [...UPLOAD_CHOICES, list.upload_kbps] as kbps (kbps)}
+            <option value={String(kbps)}>{kbps === 0 ? t('lk.upload_none') : t('lk.upload_mbps', { n: (kbps / 1000).toLocaleString(locale.code) })}</option>
+          {/each}
+        </select>
+      </label>
+      <p class="small muted">{t('lk.upload_note')}</p>
     {/if}
   </section>
 {:else}
@@ -329,6 +351,10 @@
 {/if}
 
 <style>
+  .upload {
+    margin-top: 14px;
+    max-width: 320px;
+  }
   .row {
     display: flex;
     flex-wrap: wrap;

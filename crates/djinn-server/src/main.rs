@@ -61,6 +61,7 @@ mod language;
 mod library_api;
 mod likes_api;
 mod link_catalog;
+mod link_files;
 mod links;
 mod logs;
 mod lyrics;
@@ -394,6 +395,12 @@ async fn run() -> anyhow::Result<()> {
         .lock()
         .await
         .set_copies(std::sync::Arc::new(duplicates::KnownCopies::new(&state)));
+    state
+        .jukebox
+        .lock()
+        .await
+        .set_linked_files(state.link_files.clone());
+    link_files::start(state.clone());
     duplicates::refresh(&state);
     // A player for each room playing its own music.
     if let Err(e) = rooms_rt::sync(&state).await {

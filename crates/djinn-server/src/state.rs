@@ -88,6 +88,8 @@ pub struct AppState {
     pub presence: Arc<crate::presence::Presence>,
     /// First-time setup without the setup link (`server.open_setup`).
     pub open_setup: Arc<AtomicBool>,
+    /// Linked servers' songs, fetched to play.
+    pub link_files: Arc<crate::link_files::LinkFiles>,
 }
 
 #[derive(Default)]
@@ -127,6 +129,10 @@ impl AppState {
         let art_dir_for_models = art_dir
             .parent()
             .map_or_else(|| PathBuf::from("models"), |dir| dir.join("models"));
+        let linked_files = art_dir.parent().map_or_else(
+            || PathBuf::from("linked-files"),
+            |dir| dir.join("linked-files"),
+        );
         Self {
             store,
             art_dir: Arc::new(art_dir),
@@ -163,6 +169,7 @@ impl AppState {
             node_audio: Arc::default(),
             rooms: Arc::default(),
             open_setup: Arc::new(AtomicBool::new(false)),
+            link_files: Arc::new(crate::link_files::LinkFiles::new(linked_files)),
         }
     }
 

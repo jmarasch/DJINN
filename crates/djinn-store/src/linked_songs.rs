@@ -356,6 +356,69 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?)
     }
+
+    /// Where a linked song comes from: its server, its id there and its
+    /// file's extension. None for the library's own songs.
+    pub async fn linked_source(&self, track_id: i64) -> Result<Option<LinkedSource>> {
+        Ok(sqlx::query_as(
+            "SELECT lt.server_id, lt.their_id, t.path FROM tracks t
+               JOIN linked_tracks lt ON lt.track_id = t.id
+             WHERE t.id = ? AND t.linked = 1",
+        )
+        .bind(track_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .map(|(server_id, their_id, path): (String, i64, String)| {
+            let ext = std::path::Path::new(&path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .filter(|e| e.len() <= 5 && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+                .unwrap_or("bin")
+                .to_ascii_lowercase();
+            LinkedSource {
+                server_id,
+                their_id,
+                ext,
+            }
+        }))
+    }
+
+    /// Which of `ids` are linked servers' songs.
+    pub async fn linked_among(&self, ids: &[i64]) -> Result<Vec<i64>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM tracks WHERE linked = 1
+               AND id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(crate::library::json_ids(ids))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// The song with this id, if it's the library's own, in one of
+    /// `folders` and not removed: what a linked server may fetch.
+    pub async fn shared_song_path(&self, folders: &str, id: i64) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT t.path FROM tracks t
+             WHERE t.id = ? AND t.linked = 0 AND t.removed_at IS NULL
+               AND EXISTS (SELECT 1 FROM json_each(?) f
+                           WHERE substr(t.path, 1, length(f.value)) = f.value)",
+        )
+        .bind(id)
+        .bind(folders)
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+}
+
+/// Where a linked song's file comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkedSource {
+    pub server_id: String,
+    pub their_id: i64,
+    pub ext: String,
 }
 
 /// Puts `removed_at` in step with `linked_tracks.hidden`.

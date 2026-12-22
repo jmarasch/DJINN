@@ -11,6 +11,7 @@
 mod auto;
 mod bag;
 mod gain;
+mod linked;
 pub(crate) mod mix;
 mod mood;
 
@@ -38,6 +39,7 @@ use self::bag::ShuffleBag;
 pub use self::gain::{
     ReplayGain, ReplayGainMode, MAX_PREAMP_DB, REPLAY_GAIN_MODE, REPLAY_GAIN_PREAMP,
 };
+pub use self::linked::{LinkedFile, LinkedFiles};
 pub use self::mix::{Copies, Learned, Mixer, Radio, RadioSeed, SongLinks};
 pub use self::mood::{MoodError, MoodState, DEFAULT_MOOD_STRENGTH, MOOD_DIAL, MOOD_STRENGTH};
 use crate::events::{
@@ -281,6 +283,8 @@ pub struct Jukebox {
     mixer: Option<Arc<dyn Mixer>>,
     /// Knows which songs are copies of one another.
     copies: Option<Arc<dyn Copies>>,
+    /// Fetches linked servers' songs before they play.
+    linked_files: Option<Arc<dyn LinkedFiles>>,
     /// The radio, while it's the active "playlist".
     radio: Option<Radio>,
     /// Each song's party weight, and when it was read.
@@ -419,6 +423,7 @@ impl Jukebox {
             equalizer,
             mixer: None,
             copies: None,
+            linked_files: None,
             radio: None,
             party: None,
             resuming: None,
@@ -767,7 +772,7 @@ impl Jukebox {
         again.resume = None;
         // Its request was taken off the queue when it started.
         again.request_id = None;
-        if !self.send_next(again).await? {
+        if self.send_next(again).await? != Sent::Yes {
             return Ok(false);
         }
         self.skip(by);
@@ -916,6 +921,9 @@ impl Jukebox {
                 // Flag it so playlists show it and don't pick it again.
                 if let Some(file) = self.store.song_file(id).await? {
                     crate::playlist_import::note_failure(&self.store, &file, &error).await?;
+                } else if let Some(files) = &self.linked_files {
+                    // A linked song's copy: fetched again next time.
+                    files.broken(id);
                 }
                 if let Some(pending) = self.queued.take_if(|q| q.track.id == id) {
                     // Failed to open; drop a broken request so it isn't retried.
@@ -1090,7 +1098,8 @@ impl Jukebox {
     /// song. Then plans the auto mix's next few songs.
     async fn refresh_next(&mut self) -> anyhow::Result<()> {
         self.refresh_slot().await?;
-        self.top_up_plan().await
+        self.top_up_plan().await?;
+        self.fetch_ahead().await
     }
 
     async fn refresh_slot(&mut self) -> anyhow::Result<()> {
@@ -1100,19 +1109,20 @@ impl Jukebox {
         }
         if self.queued.is_none() {
             if let Some(resumed) = self.resuming.take() {
-                if self.send_next(resumed).await? {
+                if self.send_next(resumed).await? == Sent::Yes {
                     return Ok(());
                 }
             }
         }
         for _ in 0..5 {
             let in_flight: Vec<i64> = self.in_flight.iter().filter_map(|p| p.request_id).collect();
-            let head = self
-                .store
-                .queue(self.room)
-                .await?
+            let queue = self.store.queue(self.room).await?;
+            // A linked song still on its way lets the next request go first.
+            let ids: Vec<i64> = queue.iter().map(|q| q.track.id).collect();
+            let not_here = self.not_here_yet(&ids).await?;
+            let head = queue
                 .into_iter()
-                .find(|q| !in_flight.contains(&q.id));
+                .find(|q| !in_flight.contains(&q.id) && !not_here.contains(&q.track.id));
 
             let candidate = match (head, &self.queued) {
                 (Some(head), Some(q)) if q.request_id == Some(head.id) => return Ok(()),
@@ -1152,22 +1162,39 @@ impl Jukebox {
                 }
             };
 
-            if self.send_next(candidate).await? {
-                return Ok(());
+            match self.send_next(candidate.clone()).await? {
+                Sent::Yes => return Ok(()),
+                Sent::Gone => {}
+                // An auto mix song from a linked server that isn't here
+                // yet plays a little later.
+                Sent::NotYet => {
+                    if candidate.source == PlaySource::Pool {
+                        self.planned.push_back(candidate);
+                    }
+                }
             }
         }
         Ok(())
     }
 
-    /// Puts `candidate` in the engine's next slot. Returns false if its file
-    /// has gone (a request for it is dropped).
-    async fn send_next(&mut self, candidate: Pending) -> anyhow::Result<bool> {
-        let Some(path) = self.store.track_path(candidate.track.id).await? else {
-            // The file vanished since the last scan.
-            if let Some(request) = candidate.request_id {
-                self.store.remove_request(request).await?;
-            }
-            return Ok(false);
+    /// Puts `candidate` in the engine's next slot, unless its file has gone
+    /// (a request for it is dropped) or, from a linked server, isn't here
+    /// yet.
+    async fn send_next(&mut self, candidate: Pending) -> anyhow::Result<Sent> {
+        let path = match self.store.track_path(candidate.track.id).await? {
+            Some(path) => PathBuf::from(path),
+            None => match self.linked_file(candidate.track.id).await? {
+                LinkedFile::Ready(path) => path,
+                LinkedFile::Coming => return Ok(Sent::NotYet),
+                LinkedFile::Failed => {
+                    // The file vanished since the last scan, or a linked
+                    // server couldn't send it.
+                    if let Some(request) = candidate.request_id {
+                        self.store.remove_request(request).await?;
+                    }
+                    return Ok(Sent::Gone);
+                }
+            },
         };
         if let Some(old) = self.queued.take() {
             // A request pushed an auto mix song back: it plays after the
@@ -1196,13 +1223,24 @@ impl Jukebox {
         };
         (self.engine)(Command::SetNext(Some(djinn_engine::Track {
             id: TrackId(candidate.track.id),
-            path: PathBuf::from(path),
+            path,
             gapless: gapless && candidate.resume.is_none(),
             gain,
             start_ms: candidate.resume.map_or(0, |(_, ms)| ms),
         })));
         self.queued = Some(candidate);
-        Ok(true)
+        Ok(Sent::Yes)
+    }
+
+    /// A song with no file in the library: a linked server's, or gone.
+    async fn linked_file(&self, id: i64) -> anyhow::Result<LinkedFile> {
+        let Some(files) = &self.linked_files else {
+            return Ok(LinkedFile::Failed);
+        };
+        if self.store.linked_among(&[id]).await?.is_empty() {
+            return Ok(LinkedFile::Failed);
+        }
+        Ok(files.file(id))
     }
 
     fn clear_next(&mut self) -> anyhow::Result<()> {
@@ -1228,6 +1266,14 @@ impl Jukebox {
         // No subscribers is fine.
         let _ = self.events.send(event);
     }
+}
+
+/// What became of a song offered for the engine's next slot.
+#[derive(Debug, PartialEq, Eq)]
+enum Sent {
+    Yes,
+    Gone,
+    NotYet,
 }
 
 /// Whether `next` is the following song on `previous`'s album (including

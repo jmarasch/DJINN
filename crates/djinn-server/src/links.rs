@@ -269,6 +269,9 @@ fn listed(link: Link, own: Option<&(String, String)>) -> ListedLink {
 #[derive(Serialize)]
 struct LinkList {
     join_open: bool,
+    /// The most linked servers may download from here, kilobits a second
+    /// (0 for no limit).
+    upload_kbps: i64,
     /// Short form of this server's certificate, to compare on the other.
     security_code: Option<String>,
     /// The library's folders, to choose what to share.
@@ -289,6 +292,7 @@ async fn list(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Lin
     };
     Ok(Json(LinkList {
         join_open: settings::flag(&state.store, LINKS_JOIN, false).await?,
+        upload_kbps: settings::number(&state.store, crate::link_files::UPLOAD_KBPS, 0).await?,
         security_code: fingerprint.as_deref().map(crate::tls::security_code),
         folders: crate::folders::library_roots(&state)
             .await?
@@ -905,6 +909,31 @@ async fn signed(
         .header(PORT_HEADER, own_port().to_string()))
 }
 
+/// A signed GET of a song's file: no limit on the whole time, only on
+/// waiting for each piece.
+pub(crate) async fn signed_download(
+    state: &AppState,
+    link: &Link,
+    path: &str,
+) -> anyhow::Result<reqwest::Response> {
+    let own_id = crate::go_announce::server_id(&state.store).await?;
+    Ok(crate::pinned::client(
+        Some(link.fingerprint.clone()),
+        Arc::new(Mutex::new(None)),
+        None,
+        concat!("DJINN-link/", env!("CARGO_PKG_VERSION")),
+    )?
+    .get(format!("{}{path}", link.address))
+    .header(
+        header::AUTHORIZATION,
+        format!("Link {own_id}:{}", link.own_secret),
+    )
+    .header(PORT_HEADER, own_port().to_string())
+    .send()
+    .await?
+    .error_for_status()?)
+}
+
 /// A signed GET to a linked server, failing on an error answer.
 pub(crate) async fn signed_get(
     state: &AppState,
@@ -1373,12 +1402,25 @@ mod tests {
         let (a_id, a_fp) = own_identity(&a).await.unwrap();
         let (b_id, b_fp) = own_identity(&b).await.unwrap();
         let _ = admin(&b, "bea").await;
+        let b_music = b_dir.join("music");
+        let shared_b = serde_json::to_string(&[b_music.to_string_lossy()]).unwrap();
+        let in_b = |name: &str| {
+            b_music
+                .join("Kitchen Band")
+                .join("First")
+                .join(name)
+                .to_string_lossy()
+                .into_owned()
+        };
+        std::fs::create_dir_all(b_music.join("Kitchen Band").join("First")).unwrap();
+        let sound = b"fLaC pretend sound".repeat(5000);
+        std::fs::write(in_b("01.flac"), &sound).unwrap();
 
         // B's library: a song only B has, and one A has too.
         std::fs::create_dir_all(b_dir.join("art")).unwrap();
         let cover =
             djinn_library::art::store(&b_dir.join("art"), b"\x89PNG\r\n\x1a\nnot really").unwrap();
-        crate::folders::add_root_for_tests(&b, std::path::Path::new("/music/b")).await;
+        crate::folders::add_root_for_tests(&b, &b_music).await;
         let song = |path: &str, title: &str| djinn_store::ScannedTrack {
             path: path.into(),
             size: 10,
@@ -1389,10 +1431,10 @@ mod tests {
             duration_ms: Some(200_000),
             ..Default::default()
         };
-        let mut only_b = song("/music/b/Kitchen Band/First/01.flac", "Only Here");
+        let mut only_b = song(&in_b("01.flac"), "Only Here");
         only_b.folder_art = Some(cover.clone());
         b.store
-            .save_scanned(&[only_b, song("/music/b/Kitchen Band/First/02.flac", "Both")])
+            .save_scanned(&[only_b, song(&in_b("02.flac"), "Both")])
             .await
             .unwrap();
         a.store
@@ -1434,11 +1476,7 @@ mod tests {
             .await
             .unwrap();
         let b_link = b.store.links().await.unwrap().remove(0);
-        assert!(b
-            .store
-            .accept_link(b_link.id, 1, r#"["/music/b"]"#)
-            .await
-            .unwrap());
+        assert!(b.store.accept_link(b_link.id, 1, &shared_b).await.unwrap());
 
         // A's check-in sees B's catalog and fetches it.
         let a_link = a.store.links().await.unwrap().remove(0);
@@ -1468,6 +1506,21 @@ mod tests {
         assert!(djinn_library::art::path(&a_dir.join("art"), &cover).is_some());
         assert!(!crate::link_catalog::fetch_art(&a, &"0".repeat(32)).await);
 
+        // A fetches the song to play it, whole; B sends only what it shares.
+        let theirs = kept.iter().find(|k| k.hidden.is_empty()).unwrap();
+        let (path, size, server) = crate::link_files::fetch(&a, theirs.track_id).await.unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), sound);
+        assert_eq!((size, server.as_str()), (sound.len() as u64, b_id.as_str()));
+        assert!(path.starts_with(a_dir.join("linked-files")));
+        let own = b.store.known_files().await.unwrap();
+        let not_shared = own.iter().map(|k| k.id).max().unwrap() + 100;
+        let a_link = a.store.links().await.unwrap().remove(0);
+        assert!(
+            signed_download(&a, &a_link, &format!("/api/links/song/{not_shared}"))
+                .await
+                .is_err()
+        );
+
         // Away: hidden; back: shown.
         let mut away = a.store.links().await.unwrap().remove(0);
         away.last_contact = Some(0);
@@ -1487,10 +1540,7 @@ mod tests {
         assert_eq!((counts[0].shown, counts[0].gone), (0, 2));
 
         // Shared again, then the link ends.
-        b.store
-            .set_link_shared(b_link.id, r#"["/music/b"]"#)
-            .await
-            .unwrap();
+        b.store.set_link_shared(b_link.id, &shared_b).await.unwrap();
         let a_link = a.store.links().await.unwrap().remove(0);
         let before = a_link.catalog.clone();
         check(&a, &a_link).await.unwrap();
