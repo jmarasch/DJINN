@@ -223,11 +223,6 @@ fn artist_key(name: &str) -> String {
     lower.chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// Songs that went missing after this time (Unix ms) are listed as gone.
-fn vanished_since() -> i64 {
-    now_ms() - 30 * 24 * 60 * 60 * 1000
-}
-
 /// Something a library check found while walking the folders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanProblem {
@@ -268,13 +263,19 @@ macro_rules! wont_play_from {
 }
 macro_rules! reported_from {
     () => {
-        "FROM song_reports r JOIN tracks t ON t.id = r.track_id AND t.removed_at IS NULL AND t.linked = 0
+        "FROM (SELECT track_id, reason, note, created_at FROM song_reports
+               UNION ALL
+               SELECT track_id, reason, '[' || from_name || '] ' || coalesce(note, ''), created_at
+               FROM link_reports) r JOIN tracks t ON t.id = r.track_id AND t.removed_at IS NULL AND t.linked = 0
          WHERE substr(r.reason, 1, 7) != 'lyrics_'"
     };
 }
 macro_rules! reported_lyrics_from {
     () => {
-        "FROM song_reports r JOIN tracks t ON t.id = r.track_id AND t.removed_at IS NULL AND t.linked = 0
+        "FROM (SELECT track_id, reason, note, created_at FROM song_reports
+               UNION ALL
+               SELECT track_id, reason, '[' || from_name || '] ' || coalesce(note, ''), created_at
+               FROM link_reports) r JOIN tracks t ON t.id = r.track_id AND t.removed_at IS NULL AND t.linked = 0
          WHERE substr(r.reason, 1, 7) = 'lyrics_'"
     };
 }
@@ -509,14 +510,6 @@ macro_rules! junk_lyrics_detail {
         "'Not the song''s words: ' || l.promo"
     };
 }
-macro_rules! vanished_from {
-    () => {
-        "FROM tracks t WHERE t.removed_at IS NOT NULL AND t.linked = 0 AND t.removed_at > ?
-           AND instr(t.path, '.djinn-trash') = 0
-           AND NOT EXISTS (SELECT 1 FROM tracks a WHERE a.removed_at IS NULL AND a.linked = 0
-                           AND a.size = t.size AND lower(a.title) = lower(t.title))"
-    };
-}
 /// A folder (path without the file name), same for `/` and `\` paths.
 macro_rules! dirs_cte {
     () => {
@@ -661,7 +654,53 @@ impl Store {
     }
 }
 
+/// A song that went missing, for Library Problems' Went Missing list.
+#[derive(Clone, Debug, PartialEq, FromRow)]
+pub struct VanishedSong {
+    pub id: i64,
+    pub path: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album_artist: Option<String>,
+    pub album: Option<String>,
+    pub album_id: Option<i64>,
+    pub duration_ms: Option<i64>,
+    pub size: i64,
+    pub removed_at: i64,
+    /// The start of its fingerprint (little-endian u32s), when analyzed
+    /// with the version asked for.
+    pub print: Option<Vec<u8>>,
+}
+
 impl Store {
+    /// Songs that went missing since `since` (Unix ms), newest first, apart
+    /// from ones DJINN put in its trash or set aside.
+    pub async fn vanished_songs(&self, since: i64) -> Result<Vec<VanishedSong>> {
+        self.vanished_songs_with_print(since, 0).await
+    }
+
+    /// `vanished_songs`, with fingerprints of `print_version`.
+    pub async fn vanished_songs_with_print(
+        &self,
+        since: i64,
+        print_version: i64,
+    ) -> Result<Vec<VanishedSong>> {
+        Ok(sqlx::query_as(
+            "SELECT t.id, t.path, t.title, t.artist, t.album_artist, t.album, t.album_id,
+                    t.duration_ms, t.size, t.removed_at,
+                    (SELECT s.print FROM track_sound s
+                     WHERE s.track_id = t.id AND s.print_version = ?2) AS print
+             FROM tracks t
+             WHERE t.removed_at IS NOT NULL AND t.linked = 0 AND t.removed_at > ?1
+               AND instr(t.path, '.djinn-trash') = 0 AND instr(t.path, '.djinn-set-aside') = 0
+             ORDER BY t.removed_at DESC",
+        )
+        .bind(since)
+        .bind(print_version)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// Records a listener's report on a song, replacing their last one.
     /// False if the song isn't in the library.
     pub async fn report_song(
@@ -698,24 +737,129 @@ impl Store {
         .await?)
     }
 
-    /// Clears every report on a song (it's been fixed). How many there were.
+    /// Clears every report on a song (it's been fixed), linked servers'
+    /// too. How many there were.
     pub async fn clear_song_reports(&self, track_id: i64) -> Result<u64> {
-        let done = sqlx::query("DELETE FROM song_reports WHERE track_id = ?")
+        let mut tx = self.write().await?;
+        let mut done = sqlx::query("DELETE FROM song_reports WHERE track_id = ?")
             .bind(track_id)
-            .execute(&self.pool)
-            .await?;
-        Ok(done.rows_affected())
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        done += sqlx::query("DELETE FROM link_reports WHERE track_id = ?")
+            .bind(track_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok(done)
     }
 
     /// Clears the reports about a song's lyrics only.
     pub async fn clear_lyrics_reports(&self, track_id: i64) -> Result<u64> {
-        let done = sqlx::query(
+        let mut tx = self.write().await?;
+        let mut done = sqlx::query(
             "DELETE FROM song_reports WHERE track_id = ? AND substr(reason, 1, 7) = 'lyrics_'",
         )
         .bind(track_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        done += sqlx::query(
+            "DELETE FROM link_reports WHERE track_id = ? AND substr(reason, 1, 7) = 'lyrics_'",
+        )
+        .bind(track_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        tx.commit().await?;
+        Ok(done)
+    }
+
+    /// Records a listener's report on a linked server's song, to be sent
+    /// to that server (`link_reports_to_send`). False if it isn't one.
+    pub async fn queue_link_report(
+        &self,
+        track_id: i64,
+        user_id: i64,
+        reason: &str,
+        note: Option<&str>,
+    ) -> Result<bool> {
+        let done = sqlx::query(
+            "INSERT OR REPLACE INTO link_reports_out (track_id, user_id, reason, note, created_at)
+             SELECT id, ?, ?, ?, ? FROM tracks WHERE id = ? AND removed_at IS NULL AND linked = 1",
+        )
+        .bind(user_id)
+        .bind(reason)
+        .bind(note)
+        .bind(now_ms())
+        .bind(track_id)
         .execute(&self.pool)
         .await?;
-        Ok(done.rows_affected())
+        Ok(done.rows_affected() > 0)
+    }
+
+    /// Reports waiting to go to a linked server: (song here, its id there,
+    /// user, reason, note).
+    pub async fn link_reports_to_send(
+        &self,
+        server_id: &str,
+    ) -> Result<Vec<(i64, i64, i64, String, Option<String>)>> {
+        Ok(sqlx::query_as(
+            "SELECT o.track_id, lt.their_id, o.user_id, o.reason, o.note
+             FROM link_reports_out o JOIN linked_tracks lt ON lt.track_id = o.track_id
+             WHERE lt.server_id = ? ORDER BY o.created_at LIMIT 50",
+        )
+        .bind(server_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// A waiting report was sent (or can't ever be).
+    pub async fn link_report_sent(&self, track_id: i64, user_id: i64) -> Result<()> {
+        sqlx::query("DELETE FROM link_reports_out WHERE track_id = ? AND user_id = ?")
+            .bind(track_id)
+            .bind(user_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Drops reports waiting for a server whose link ended.
+    pub async fn forget_link_reports(&self, server_id: &str) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM link_reports_out WHERE track_id IN
+                (SELECT track_id FROM linked_tracks WHERE server_id = ?)",
+        )
+        .bind(server_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Saves a report a linked server sent on one of this library's songs.
+    /// False if the song isn't here.
+    pub async fn save_link_report(
+        &self,
+        track_id: i64,
+        server_id: &str,
+        from_name: &str,
+        reason: &str,
+        note: Option<&str>,
+    ) -> Result<bool> {
+        let done = sqlx::query(
+            "INSERT OR REPLACE INTO link_reports (track_id, server_id, from_name, reason, note, created_at)
+             SELECT id, ?, ?, ?, ?, ? FROM tracks WHERE id = ? AND removed_at IS NULL AND linked = 0",
+        )
+        .bind(server_id)
+        .bind(from_name)
+        .bind(reason)
+        .bind(note)
+        .bind(now_ms())
+        .bind(track_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
     }
 
     /// Replaces what the last check found while walking the folders. A
@@ -803,8 +947,8 @@ impl Store {
             K::NoLoudness => sqlx::query_scalar(concat!("SELECT COUNT(*) ", no_loudness_from!())),
             K::AiLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", ai_lyrics_from!())),
             K::JunkLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", junk_lyrics_from!())),
-            K::Vanished => sqlx::query_scalar(concat!("SELECT COUNT(*) ", vanished_from!()))
-                .bind(vanished_since()),
+            // Worked out by the server, which knows which songs moved.
+            K::Vanished => return Ok(0),
             K::ArtistVariants => {
                 return Ok(i64::try_from(self.artist_variants().await?.len()).unwrap_or(i64::MAX))
             }
@@ -1050,12 +1194,7 @@ impl Store {
                 junk_lyrics_from!(),
                 " ORDER BY t.path LIMIT ? OFFSET ?"
             )),
-            K::Vanished => sqlx::query_as(concat!(
-                song_columns!("'Gone from the library'", "t.removed_at"),
-                vanished_from!(),
-                " ORDER BY t.removed_at DESC LIMIT ? OFFSET ?"
-            ))
-            .bind(vanished_since()),
+            K::Vanished => return Ok(Vec::new()),
             K::SplitAcrossArtists => sqlx::query_as(concat!(
                 dirs_cte!(),
                 album_columns!(),
@@ -1470,7 +1609,11 @@ mod tests {
         let n = |k| count(&counts, k);
         // Zero is gone, so it isn't a bogus value any more but is listed as vanished.
         assert_eq!(n(K::BogusValues), 0);
-        assert_eq!(n(K::Vanished), 1);
+        let gone = store.vanished_songs(now_ms() - 60_000).await.unwrap();
+        assert_eq!(
+            gone.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(),
+            ["Zero"]
+        );
         assert_eq!(n(K::OddLength), 2);
         assert_eq!(n(K::LowBitrate), 1);
         assert_eq!(n(K::TitleJunk), 3);

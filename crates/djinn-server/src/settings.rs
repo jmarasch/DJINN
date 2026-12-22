@@ -65,6 +65,7 @@ pub const DEFAULTS: &[(&str, Default)] = &[
     (crate::links::LINKS_JOIN, Default::Flag(false)),
     (crate::link_files::UPLOAD_KBPS, Default::Number(0)),
     (crate::duplicates::ACROSS_ALBUMS, Default::Flag(false)),
+    (crate::problems_api::VANISHED_DAYS, Default::Number(30)),
     (crate::lyrics::LYRICS_AI_NOTE, Default::Flag(true)),
     (crate::ai_work::VOCALS_FOR_NODES, Default::Flag(true)),
     (crate::ai_work::SECOND_OPINION, Default::Flag(true)),

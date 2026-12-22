@@ -168,6 +168,42 @@ impl Store {
         Ok(())
     }
 
+    /// What matching a moved file needs to know about these songs.
+    pub async fn move_candidates(&self, ids: &[i64]) -> Result<Vec<MovedFile>> {
+        Ok(sqlx::query_as(
+            "SELECT id, path, title, artist, album_artist, duration_ms, size FROM tracks
+             WHERE id IN (SELECT value FROM json_each(?)) AND linked = 0",
+        )
+        .bind(json_ids(ids))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Every song in the library, for matching moved files.
+    pub async fn present_move_files(&self) -> Result<Vec<MovedFile>> {
+        Ok(sqlx::query_as(
+            "SELECT id, path, title, artist, album_artist, duration_ms, size FROM tracks
+             WHERE removed_at IS NULL AND linked = 0",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// A song's file moved: the song keeps its id (plays, hearts,
+    /// playlists, lyrics, corrections) and its row takes the new path, which
+    /// the scan then saves onto. False if the path is taken.
+    pub async fn follow_moved_file(&self, id: i64, path: &str) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE tracks SET path = ?1 WHERE id = ?2 AND linked = 0
+               AND NOT EXISTS (SELECT 1 FROM tracks WHERE path = ?1)",
+        )
+        .bind(path)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     pub async fn mark_removed(&self, ids: &[i64]) -> Result<()> {
         let mut tx = self.write().await?;
         let now = now_ms();

@@ -108,9 +108,17 @@ in and plays."
   [Junk in the lyrics](#junk-in-the-lyrics)): a scraper's web page code, a
   release group's link or an "Instrumental" placeholder sitting in the lyrics
   tag or `.lrc` file. **Clean Lyrics in Files** takes it out.
-- **Songs that went missing lately:** gone from the library in the last 30
-  days and not back under another path (a song you moved isn't listed).
-  **Look for It** searches the editor in case it came back retagged.
+- **Songs that went missing lately:** gone from the library and not back
+  somewhere else. **List for** picks how long they're listed: 7, 14, 30
+  (the default) or 90 days. A song you moved isn't listed, even if its tags
+  changed on the way: DJINN counts it as moved when a song in the library
+  has the same sound, the same file name and length, the same title, artist
+  and length, or the same size and title. **Look for It** searches the editor
+  in case it came back some other way.
+
+  When a library check finds a song you moved, the song keeps its place: its
+  plays, hearts, playlists, lyrics and tag corrections stay with it at its
+  new folder.
 
 Not checked yet: covers that are tiny, huge or not square, and silent or very
 quiet files.

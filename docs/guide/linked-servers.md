@@ -29,9 +29,23 @@ link (**End Link**) at any time. Ending it on one side ends it on both.
 
 A few seconds after linking, their songs appear under Artists, Albums, Songs
 and search, with their covers. Albums you both have are shown as one album.
-When you both have the same song, yours plays and theirs is left out. The
-card for each linked server says how many of their songs show and how many
-are left out because you already have them.
+When you both have the same song, yours plays and theirs is left out. When
+two linked servers have the same song, it shows once, from the server you
+linked with first; if that one is off, the other's shows instead. The card
+for each linked server says how many of their songs show and how many are
+left out because you already have them.
+
+Their lyrics and what their DJINN worked out about how each song sounds come
+along too, so lyrics, lyrics search, radio, "more like this" and searching by
+description work on their songs without your DJINN listening to them again.
+
+Admins can pick whose songs the Library's **Songs** list shows with **From**:
+everyone's, this library's own, or one linked server's. Only admins see it.
+
+When a listener reports a problem with one of their songs, the report goes to
+the DJINN that has the song, and shows in its Library Problems with your
+server's name in front. No names of people go with it. If that DJINN is off,
+the report waits until it's back.
 
 Guests see linked music like any other song and aren't told where it comes
 from.

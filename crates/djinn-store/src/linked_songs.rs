@@ -73,6 +73,97 @@ pub struct SharedSong {
     pub rg_album_peak: Option<f64>,
     pub loudness_lufs: Option<f64>,
     pub loudness_peak: Option<f64>,
+    /// When its lyrics last changed, and the versions of its sound analysis,
+    /// fingerprint and what the AI heard: these change the song's version,
+    /// so the other side fetches them again (`LinkedExtras`).
+    #[serde(default)]
+    pub lyrics_at: Option<i64>,
+    #[serde(default)]
+    pub sound_v: Option<i64>,
+    #[serde(default)]
+    pub print_v: Option<i64>,
+    #[serde(default)]
+    pub heard_v: Option<i64>,
+}
+
+/// A song's lyrics, sound analysis and what the AI heard, as stored, for a
+/// linked server. Binary columns go as hex.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LinkedExtras {
+    pub id: i64,
+    pub lyrics: Option<LinkedLyrics>,
+    pub sound: Option<LinkedSound>,
+    pub heard: Option<LinkedHeard>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, FromRow)]
+pub struct LinkedLyrics {
+    pub synced: Option<String>,
+    pub plain: Option<String>,
+    pub instrumental: bool,
+    pub source: String,
+    pub ai: i64,
+    pub ai_model: Option<String>,
+    pub ai_match: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LinkedSound {
+    #[serde(default, with = "hex_bytes")]
+    pub features: Option<Vec<u8>>,
+    pub features_version: Option<i64>,
+    pub bpm: Option<f64>,
+    #[serde(default, with = "hex_bytes")]
+    pub print: Option<Vec<u8>>,
+    pub print_version: Option<i64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LinkedHeard {
+    #[serde(default, with = "hex_bytes")]
+    pub heard: Option<Vec<u8>>,
+    pub version: i64,
+}
+
+/// Optional bytes as a hex string in JSON.
+mod hex_bytes {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &Option<Vec<u8>>, out: S) -> Result<S::Ok, S::Error> {
+        match bytes {
+            Some(b) => {
+                out.serialize_some(&b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+            }
+            None => out.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Vec<u8>>, D::Error> {
+        let Some(text) = Option::<String>::deserialize(input)? else {
+            return Ok(None);
+        };
+        if !text.len().is_multiple_of(2) {
+            return Err(serde::de::Error::custom("odd hex length"));
+        }
+        (0..text.len())
+            .step_by(2)
+            .map(|i| {
+                text.get(i..i + 2)
+                    .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                    .ok_or_else(|| serde::de::Error::custom("not hex"))
+            })
+            .collect::<Result<Vec<u8>, _>>()
+            .map(Some)
+    }
+}
+
+/// A linked song for the copy check.
+#[derive(Clone, Debug)]
+pub struct LinkedFacts {
+    pub song: crate::SongFacts,
+    pub server_id: String,
+    /// A copy of its file is kept here, so it plays while its server is away.
+    pub kept: bool,
 }
 
 /// A linked server's song to save here.
@@ -129,7 +220,11 @@ impl Store {
                     t.duration_ms, t.sample_rate, t.channels, t.codec,
                     t.embedded_art, t.folder_art, t.artist_art,
                     t.rg_track_gain, t.rg_track_peak, t.rg_album_gain, t.rg_album_peak,
-                    t.loudness_lufs, t.loudness_peak
+                    t.loudness_lufs, t.loudness_peak,
+                    (SELECT l.updated_at FROM lyrics l WHERE l.track_id = t.id) AS lyrics_at,
+                    (SELECT s.features_version FROM track_sound s WHERE s.track_id = t.id) AS sound_v,
+                    (SELECT s.print_version FROM track_sound s WHERE s.track_id = t.id) AS print_v,
+                    (SELECT h.version FROM track_heard h WHERE h.track_id = t.id) AS heard_v
              FROM tracks t
              WHERE t.removed_at IS NULL AND t.linked = 0
                AND EXISTS (SELECT 1 FROM json_each(?) f
@@ -144,13 +239,21 @@ impl Store {
     /// What changes when the library a linked server sees changes: the
     /// lists' version and the latest loudness measured.
     pub async fn shared_stamp(&self) -> Result<String> {
-        let (version, measured): (i64, Option<i64>) = sqlx::query_as(
-            "SELECT (SELECT version FROM browse_version),
-                    (SELECT max(loudness_checked_at) FROM tracks WHERE linked = 0)",
-        )
-        .fetch_one(&self.pool)
-        .await?;
-        Ok(format!("{version}.{}", measured.unwrap_or(0)))
+        let (version, measured, lyrics, sound, heard): (i64, Option<i64>, Option<i64>, f64, f64) =
+            sqlx::query_as(
+                "SELECT (SELECT version FROM browse_version),
+                        (SELECT max(loudness_checked_at) FROM tracks WHERE linked = 0),
+                        (SELECT max(updated_at) FROM lyrics),
+                        (SELECT total(features_version) + total(print_version) FROM track_sound),
+                        (SELECT total(version) FROM track_heard)",
+            )
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(format!(
+            "{version}.{}.{}.{sound}.{heard}",
+            measured.unwrap_or(0),
+            lyrics.unwrap_or(0)
+        ))
     }
 
     /// A linked server's songs as kept here.
@@ -270,28 +373,74 @@ impl Store {
         Ok(changed)
     }
 
-    /// Linked songs that may be copies of the library's own: every one
-    /// shown or hidden as a copy, for the copy check.
-    pub async fn linked_song_facts(&self) -> Result<Vec<crate::SongFacts>> {
-        Ok(sqlx::query_as(
-            "SELECT t.id, t.path, t.title, t.artist, t.album_artist, t.duration_ms
+    /// Linked songs that may be copies of the library's own or of another
+    /// linked server's: every one shown or hidden as a copy, for the copy
+    /// check, with its server and whether a copy of the file is kept here.
+    pub async fn linked_song_facts(&self) -> Result<Vec<LinkedFacts>> {
+        type Row = (
+            i64,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+            String,
+            bool,
+        );
+        let rows: Vec<Row> = sqlx::query_as(
+            "SELECT t.id, t.path, t.title, t.artist, t.album_artist, t.duration_ms,
+                    lt.server_id, lt.copy_path IS NOT NULL
              FROM linked_tracks lt JOIN tracks t ON t.id = lt.track_id
-             WHERE lt.hidden IN ('', 'same')",
+             WHERE lt.hidden IN ('', 'same')
+             ORDER BY t.id",
         )
         .fetch_all(&self.pool)
-        .await?)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(id, path, title, artist, album_artist, duration_ms, server_id, kept)| {
+                    LinkedFacts {
+                        song: crate::SongFacts {
+                            id,
+                            path,
+                            title,
+                            artist,
+                            album_artist,
+                            duration_ms,
+                        },
+                        server_id,
+                        kept,
+                    }
+                },
+            )
+            .collect())
     }
 
-    /// Sets which linked songs are copies of the library's own (linked
-    /// song, own song): those hide, and ones no longer copies show.
-    pub async fn set_linked_copies(&self, copies: &[(i64, i64)]) -> Result<u64> {
+    /// Sets which linked songs are copies of another song (linked song,
+    /// the library's own song or another server's): those hide, and ones
+    /// no longer copies show, or count as away if their server is in
+    /// `away` and no copy of the file is kept.
+    pub async fn set_linked_copies(&self, copies: &[(i64, i64)], away: &[String]) -> Result<u64> {
         let mut tx = self.write().await?;
         let ids = crate::library::json_ids(&copies.iter().map(|c| c.0).collect::<Vec<_>>());
+        let away = format!(
+            "[{}]",
+            away.iter()
+                .map(|s| format!("\"{}\"", s.replace(['"', '\\'], "")))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
         let mut changed = sqlx::query(
-            "UPDATE linked_tracks SET hidden = '', same_as = NULL
-             WHERE hidden = 'same' AND track_id NOT IN (SELECT value FROM json_each(?))",
+            "UPDATE linked_tracks
+             SET hidden = CASE WHEN copy_path IS NULL
+                                AND server_id IN (SELECT value FROM json_each(?2))
+                           THEN 'away' ELSE '' END,
+                 same_as = NULL
+             WHERE hidden = 'same' AND track_id NOT IN (SELECT value FROM json_each(?1))",
         )
         .bind(ids)
+        .bind(away)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -361,6 +510,193 @@ impl Store {
         .bind(hash)
         .fetch_optional(&self.pool)
         .await?)
+    }
+
+    /// Lyrics, sound analysis and what the AI heard of these songs (the
+    /// library's own), for a linked server.
+    pub async fn extras_for_link(&self, ids: &[i64]) -> Result<Vec<LinkedExtras>> {
+        let list = crate::library::json_ids(ids);
+        type LyricsRow = (
+            i64,
+            Option<String>,
+            Option<String>,
+            bool,
+            String,
+            i64,
+            Option<String>,
+            Option<i64>,
+        );
+        let lyrics: Vec<LyricsRow> =
+            sqlx::query_as(
+                "SELECT l.track_id, l.synced, l.plain, l.instrumental, l.source, l.ai, l.ai_model, l.ai_match
+                 FROM lyrics l JOIN tracks t ON t.id = l.track_id
+                 WHERE t.linked = 0 AND l.track_id IN (SELECT value FROM json_each(?))",
+            )
+            .bind(&list)
+            .fetch_all(&self.pool)
+            .await?;
+        type SoundRow = (
+            i64,
+            Option<Vec<u8>>,
+            Option<i64>,
+            Option<f64>,
+            Option<Vec<u8>>,
+            Option<i64>,
+        );
+        let sound: Vec<SoundRow> = sqlx::query_as(
+            "SELECT s.track_id, s.features, s.features_version, s.bpm, s.print, s.print_version
+             FROM track_sound s JOIN tracks t ON t.id = s.track_id
+             WHERE t.linked = 0 AND s.track_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(&list)
+        .fetch_all(&self.pool)
+        .await?;
+        let heard: Vec<(i64, Option<Vec<u8>>, i64)> = sqlx::query_as(
+            "SELECT h.track_id, h.heard, h.version
+             FROM track_heard h JOIN tracks t ON t.id = h.track_id
+             WHERE t.linked = 0 AND h.track_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(&list)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out: Vec<LinkedExtras> = ids
+            .iter()
+            .map(|&id| LinkedExtras {
+                id,
+                ..LinkedExtras::default()
+            })
+            .collect();
+        let slot = |out: &mut Vec<LinkedExtras>, id: i64| out.iter().position(|e| e.id == id);
+        for (id, synced, plain, instrumental, source, ai, ai_model, ai_match) in lyrics {
+            if let Some(i) = slot(&mut out, id) {
+                out[i].lyrics = Some(LinkedLyrics {
+                    synced,
+                    plain,
+                    instrumental,
+                    source,
+                    ai,
+                    ai_model,
+                    ai_match,
+                });
+            }
+        }
+        for (id, features, features_version, bpm, print, print_version) in sound {
+            if let Some(i) = slot(&mut out, id) {
+                out[i].sound = Some(LinkedSound {
+                    features,
+                    features_version,
+                    bpm,
+                    print,
+                    print_version,
+                });
+            }
+        }
+        for (id, heard, version) in heard {
+            if let Some(i) = slot(&mut out, id) {
+                out[i].heard = Some(LinkedHeard { heard, version });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Saves a linked server's lyrics, sound analysis and AI hearing for its
+    /// songs here (by their ids), replacing what was kept. A song with none
+    /// of one kind loses this side's copy of it.
+    pub async fn save_linked_extras(&self, server_id: &str, extras: &[LinkedExtras]) -> Result<()> {
+        const SOURCES: [&str; 6] = ["lrc", "file", "lrclib", "bulk", "edited", "none"];
+        let mut tx = self.write().await?;
+        let now = now_ms();
+        for extra in extras {
+            let track: Option<i64> = sqlx::query_scalar(
+                "SELECT track_id FROM linked_tracks WHERE server_id = ? AND their_id = ?",
+            )
+            .bind(server_id)
+            .bind(extra.id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let Some(track) = track else { continue };
+            match &extra.lyrics {
+                Some(l) => {
+                    let source = if SOURCES.contains(&l.source.as_str()) {
+                        l.source.as_str()
+                    } else {
+                        "bulk"
+                    };
+                    sqlx::query(
+                        "INSERT INTO lyrics (track_id, synced, plain, instrumental, source, updated_at,
+                                             ai, ai_model, ai_match)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         ON CONFLICT (track_id) DO UPDATE SET synced = excluded.synced,
+                            plain = excluded.plain, instrumental = excluded.instrumental,
+                            source = excluded.source, updated_at = excluded.updated_at,
+                            ai = excluded.ai, ai_model = excluded.ai_model, ai_match = excluded.ai_match",
+                    )
+                    .bind(track)
+                    .bind(&l.synced)
+                    .bind(&l.plain)
+                    .bind(l.instrumental)
+                    .bind(source)
+                    .bind(now)
+                    .bind(l.ai.clamp(0, 2))
+                    .bind(&l.ai_model)
+                    .bind(l.ai_match)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                None => {
+                    sqlx::query("DELETE FROM lyrics WHERE track_id = ?")
+                        .bind(track)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+            match &extra.sound {
+                Some(s) => {
+                    sqlx::query(
+                        "INSERT INTO track_sound (track_id, features, features_version, bpm, print, print_version)
+                         VALUES (?, ?, ?, ?, ?, ?)
+                         ON CONFLICT (track_id) DO UPDATE SET features = excluded.features,
+                            features_version = excluded.features_version, bpm = excluded.bpm,
+                            print = excluded.print, print_version = excluded.print_version",
+                    )
+                    .bind(track)
+                    .bind(&s.features)
+                    .bind(s.features_version)
+                    .bind(s.bpm)
+                    .bind(&s.print)
+                    .bind(s.print_version)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                None => {
+                    sqlx::query("DELETE FROM track_sound WHERE track_id = ?")
+                        .bind(track)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+            match &extra.heard {
+                Some(h) => {
+                    sqlx::query(
+                        "INSERT INTO track_heard (track_id, heard, version) VALUES (?, ?, ?)
+                         ON CONFLICT (track_id) DO UPDATE SET heard = excluded.heard, version = excluded.version",
+                    )
+                    .bind(track)
+                    .bind(&h.heard)
+                    .bind(h.version)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                None => {
+                    sqlx::query("DELETE FROM track_heard WHERE track_id = ?")
+                        .bind(track)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Where a linked song comes from: its server, its id there and its
@@ -511,7 +847,7 @@ mod tests {
         assert_eq!(shown(&store).await, ["Other", "Own", "Theirs"]);
 
         // A copy of the library's own hides until it isn't one.
-        store.set_linked_copies(&[(id, 1)]).await.unwrap();
+        store.set_linked_copies(&[(id, 1)], &[]).await.unwrap();
         assert_eq!(shown(&store).await, ["Other", "Own"]);
         // Saving it again (changed there) keeps it hidden as a copy.
         store
@@ -519,7 +855,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(shown(&store).await, ["Other", "Own"]);
-        store.set_linked_copies(&[]).await.unwrap();
+        store.set_linked_copies(&[], &[]).await.unwrap();
         assert_eq!(shown(&store).await, ["Other", "Own", "Theirs"]);
 
         // Gone hides even what was away, and a new catalog brings it back.

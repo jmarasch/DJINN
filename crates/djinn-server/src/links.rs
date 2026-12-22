@@ -1111,6 +1111,7 @@ pub async fn check(state: &AppState, link: &Link) -> anyhow::Result<Duration> {
         }
     }
     crate::link_catalog::reached(state, link, answer.catalog.as_deref()).await;
+    crate::link_reports::send(state, link).await;
     Ok(CHECK_LINKED)
 }
 
@@ -1481,6 +1482,31 @@ mod tests {
             .save_scanned(&[song("/music/a/02.flac", "Both")])
             .await
             .unwrap();
+        // B's song has lyrics and has been analyzed.
+        let b_only_id = b
+            .store
+            .known_files()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|k| k.path.ends_with("01.flac"))
+            .unwrap()
+            .id;
+        b.store
+            .save_edited_lyrics(b_only_id, None, Some("la la kitchen"))
+            .await
+            .unwrap();
+        b.store
+            .save_analysis(
+                b_only_id,
+                7,
+                3,
+                None,
+                Some((&[0.5_f32; 37], 120.0)),
+                Some(&[1, 2, 3]),
+            )
+            .await
+            .unwrap();
 
         // Linked, B sharing its folder.
         let (sa, sb) = ("a".repeat(64), "b".repeat(64));
@@ -1532,6 +1558,47 @@ mod tests {
         for k in &kept {
             assert_eq!(a.store.track_path(k.track_id).await.unwrap(), None);
         }
+        // Its lyrics and sound analysis came along.
+        let theirs_id = kept.iter().find(|k| k.hidden.is_empty()).unwrap().track_id;
+        let words = a.store.lyrics(theirs_id).await.unwrap().unwrap();
+        assert_eq!(words.plain.as_deref(), Some("la la kitchen"));
+        let analyzed = a.store.sound_rows(7).await.unwrap();
+        assert_eq!(
+            analyzed
+                .iter()
+                .map(|r| (r.track_id, r.features.len()))
+                .collect::<Vec<_>>(),
+            vec![(theirs_id, 37)]
+        );
+
+        // A listener's report on it goes to B, without their name.
+        let _ = admin(&a, "ada").await;
+        assert!(!a
+            .store
+            .report_song(theirs_id, 1, "wrong_cover", None)
+            .await
+            .unwrap());
+        assert!(a
+            .store
+            .queue_link_report(theirs_id, 1, "wrong_cover", Some("upside down"))
+            .await
+            .unwrap());
+        let a_link = a.store.links().await.unwrap().remove(0);
+        crate::link_reports::send(&a, &a_link).await;
+        assert!(a
+            .store
+            .link_reports_to_send(&b_id)
+            .await
+            .unwrap()
+            .is_empty());
+        let reports = b
+            .store
+            .problems(djinn_store::ProblemKind::Reported, 0, 10)
+            .await
+            .unwrap();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].track_id, Some(b_only_id));
+        assert_eq!(reports[0].detail, "wrong_cover\u{1f}[A] upside down");
         // B sees nothing of A's: A shares nothing, and A's linked songs
         // are never passed on.
         let b_link = b.store.links().await.unwrap().remove(0);

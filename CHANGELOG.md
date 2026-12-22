@@ -2,11 +2,21 @@
 
 ## Unreleased
 
+### Library Problems
+
+- **Moved songs keep their place.** A song moved to another folder, even with new tags on the way, keeps its plays, hearts, playlists, lyrics and tag corrections, instead of coming back as a new song.
+- **Fewer false alarms in Songs that went missing lately.** Songs that only moved aren't listed, found by their sound, their file name and length, or their title, artist and length, not only an unchanged file.
+- **Choose how long missing songs are listed:** 7, 14, 30 or 90 days, with **List for** in that section.
+
 ### Linked servers
 
 - **Link with a friend's or roommate's DJINN** in **Admin > Linked Servers**, on the same home network or a VPN like Tailscale. Both screens show the same code, and both admins accept with their password. Each side picks which library folders it shares, and nothing on either side can be changed from the other.
 - **Their music shows in your library** with their covers, and plays at your parties, in every room, on nodes and casts, and in DJINN GO and phone apps. Albums you both have show as one, and when you both have a song yours plays. Guests aren't told where a song comes from.
 - **Songs are fetched a little before their turn,** so a short dropout doesn't stop the music, and a song that isn't there yet lets the next one go first. When the other DJINN is off, its songs disappear until it's back.
+- **Their lyrics and sound analysis come along,** so lyrics, radio, "more like this" and searching by description work on their songs too.
+- **Two linked servers with the same song show it once,** and the other one's takes over while the first is off.
+- **Reports reach the song's owner:** a listener's report on a linked song shows in its owner's Library Problems, with your server's name and no names of people.
+- **From** on the Library's Songs list lets admins see only this library's songs or one linked server's.
 - **Upload limit:** cap how fast linked servers may download your songs.
 - **Keep copies** (off by default): the music's owner allows copies and picks how long they last once their DJINN can't be reached; the other side keeps songs that play, chosen artists and albums (**Keep Copies** on their pages) or everything it lacks, as plain files in a folder of its own, laid out by patterns for albums, various artists, soundtracks and genres like Classical, within a size limit. Copies, and songs downloaded to phones, go when the link ends, the owner stops allowing them or the time runs out.
 - A new guide page, **Linked servers**, explains it all.

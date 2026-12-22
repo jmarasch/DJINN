@@ -396,6 +396,9 @@ export const api = {
     post<{ files: EditorRenamed[]; batch: number | null }>('/editor/mp3-length', { ids, preview, batch }),
   /** Starts measuring songs with no loudness data (with the sound analysis). */
   measureLoudness: () => post<{ started: boolean }>('/library/problems/measure'),
+  /** How many days songs that went missing are listed (0: not listed). */
+  vanishedDays: () => get<{ days: number }>('/library/problems/vanished-days'),
+  setVanishedDays: (days: number) => put<void>('/library/problems/vanished-days', { days }),
   mp3Check: () => get<Mp3Check>('/library/mp3-check'),
   genreFold: () => get<Record<string, string>>('/genre-groups/fold'),
   genreGroups: () => get<GenreGroups>('/genre-groups'),
@@ -602,8 +605,8 @@ export const api = {
   /** Where each letter (or year) starts in a list, for the jump strip. */
   artistJumps: (sort: ArtistSort) => get<Jump[]>(`/artists/jumps?sort=${sort}`),
   albumJumps: (sort: AlbumSort, filter: AlbumFilter) => get<Jump[]>(`/albums/jumps?sort=${sort}&filter=${filter}`),
-  trackJumps: (sort: TrackSort, lyrics: LyricsFilter = 'all') =>
-    get<Jump[]>(`/tracks/jumps?sort=${sort}&lyrics=${lyrics}`),
+  trackJumps: (sort: TrackSort, lyrics: LyricsFilter = 'all', from = '') =>
+    get<Jump[]>(`/tracks/jumps?sort=${sort}&lyrics=${lyrics}${from ? `&from=${encodeURIComponent(from)}` : ''}`),
   playWild: () => post<void>('/playlists/wild/play'),
   playRadio: (seed: RadioSeed) => post<void>('/playlists/radio/play', seed),
   trackTags: (id: number) => get<TrackTags>(`/tracks/${id}/tags`),
@@ -619,8 +622,11 @@ export const api = {
     get<GenreMap>(top && lines ? `/genres?top=${top}&lines=${lines}` : '/genres'),
   playlistFromSongs: (name: string, trackIds: number[]) =>
     post<PlaylistSummary>('/playlists/from-songs', { name, track_ids: trackIds }),
-  tracks: (sort: TrackSort, offset: number, lyrics: LyricsFilter = 'all') =>
-    get<Page<Track>>(`/tracks?sort=${sort}&offset=${offset}&lyrics=${lyrics}`),
+  /** `from` (admins): `here` for this library's own songs, or a linked server's id. */
+  tracks: (sort: TrackSort, offset: number, lyrics: LyricsFilter = 'all', from = '') =>
+    get<Page<Track>>(
+      `/tracks?sort=${sort}&offset=${offset}&lyrics=${lyrics}${from ? `&from=${encodeURIComponent(from)}` : ''}`,
+    ),
   track: (id: number) => get<Track>(`/tracks/${id}`),
   similarTracks: (id: number) =>
     get<{ tracks: Track[]; analyzed: boolean; analysis_on: boolean }>(`/tracks/${id}/similar`),

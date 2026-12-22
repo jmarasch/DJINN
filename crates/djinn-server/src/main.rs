@@ -63,6 +63,7 @@ mod likes_api;
 mod link_catalog;
 mod link_copies;
 mod link_files;
+mod link_reports;
 mod links;
 mod logs;
 mod lyrics;

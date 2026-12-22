@@ -290,6 +290,18 @@ impl AlbumFilter {
     }
 }
 
+/// A song's file facts, for matching a file that moved.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct MovedFile {
+    pub id: i64,
+    pub path: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album_artist: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub size: i64,
+}
+
 /// Which songs the song list shows, by their lyrics.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]

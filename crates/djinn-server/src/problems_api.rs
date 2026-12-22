@@ -31,6 +31,10 @@ pub fn router() -> Router<AppState> {
         .route("/library/problems", get(summary))
         .route("/library/problems.csv", get(csv))
         .route("/library/problems/hidden", put(set_hidden))
+        .route(
+            "/library/problems/vanished-days",
+            get(vanished_days).put(set_vanished_days),
+        )
         .route("/library/problems/measure", post(measure))
         .route(
             "/library/problems/clean-lyrics",
@@ -64,14 +68,23 @@ async fn report(
         .map(str::trim)
         .filter(|n| !n.is_empty())
         .map(|n| n.chars().take(MAX_NOTE).collect());
-    if !state
+    if state
         .store
         .report_song(id, user.id, &body.reason, note.as_deref())
         .await?
     {
-        return Err(ApiError::not_found());
+        return Ok(StatusCode::NO_CONTENT);
     }
-    Ok(StatusCode::NO_CONTENT)
+    // A linked server's song: the report goes to the server that has it.
+    if state
+        .store
+        .queue_link_report(id, user.id, &body.reason, note.as_deref())
+        .await?
+    {
+        crate::link_reports::send_soon(&state, id);
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    Err(ApiError::not_found())
 }
 
 /// The song's been fixed: its reports go.
@@ -141,9 +154,13 @@ pub async fn counts(state: &AppState, max_age_ms: i64) -> anyhow::Result<Vec<(Pr
         .await?
         .problem_rows()
         .len();
+    let gone = vanished(state).await?.len();
     for (kind, count) in &mut counts {
         if *kind == ProblemKind::Duplicates {
             *count = i64::try_from(copies).unwrap_or(i64::MAX);
+        }
+        if *kind == ProblemKind::Vanished {
+            *count = i64::try_from(gone).unwrap_or(i64::MAX);
         }
     }
     *cache = Some((djinn_store::now_ms(), counts.clone()));
@@ -158,13 +175,205 @@ pub async fn items(
     offset: i64,
     limit: i64,
 ) -> anyhow::Result<Vec<ProblemItem>> {
-    if kind != ProblemKind::Duplicates {
-        return Ok(state.store.problems(kind, offset, limit).await?);
-    }
-    let rows = crate::duplicates::current(state).await?.problem_rows();
     let skip = usize::try_from(offset).unwrap_or(0);
     let take = usize::try_from(limit).unwrap_or(0);
-    Ok(rows.into_iter().skip(skip).take(take).collect())
+    match kind {
+        ProblemKind::Duplicates => {
+            let rows = crate::duplicates::current(state).await?.problem_rows();
+            Ok(rows.into_iter().skip(skip).take(take).collect())
+        }
+        ProblemKind::Vanished => Ok(vanished(state)
+            .await?
+            .iter()
+            .skip(skip)
+            .take(take)
+            .cloned()
+            .collect()),
+        _ => Ok(state.store.problems(kind, offset, limit).await?),
+    }
+}
+
+/// How many days songs that went missing are listed (0: not listed).
+pub const VANISHED_DAYS: &str = "vanished_days";
+const VANISHED_DAYS_DEFAULT: i64 = 30;
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+type VanishedKey = ((i64, i64, i64, i64), i64);
+type VanishedCache = Option<(VanishedKey, std::sync::Arc<Vec<ProblemItem>>)>;
+static VANISHED: std::sync::LazyLock<tokio::sync::Mutex<VanishedCache>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(None));
+
+/// Songs that went missing within the setting's days, leaving out songs
+/// whose file only moved: a song in the library now has the same sound, or
+/// the same file name and length, or the same title, artist and length, or
+/// the same size and title (`djinn_library::moves`). Kept until the
+/// library changes.
+pub async fn vanished(state: &AppState) -> anyhow::Result<std::sync::Arc<Vec<ProblemItem>>> {
+    let days = crate::settings::number(&state.store, VANISHED_DAYS, VANISHED_DAYS_DEFAULT)
+        .await?
+        .clamp(0, 3650);
+    let key = (state.store.duplicates_version().await?, days);
+    let mut cached = VANISHED.lock().await;
+    if let Some((_, rows)) = cached.as_ref().filter(|(k, _)| *k == key) {
+        return Ok(std::sync::Arc::clone(rows));
+    }
+    let rows = if days == 0 {
+        Vec::new()
+    } else {
+        let since = djinn_store::now_ms() - days * DAY_MS;
+        let gone = state
+            .store
+            .vanished_songs_with_print(since, djinn_engine::PRINT_VERSION)
+            .await?;
+        if gone.is_empty() {
+            Vec::new()
+        } else {
+            let present = state.store.present_move_files().await?;
+            let with_prints = if gone.iter().any(|g| g.print.is_some()) {
+                state
+                    .store
+                    .duplicate_candidates(djinn_engine::PRINT_VERSION)
+                    .await?
+                    .into_iter()
+                    .filter_map(|c| Some((c.duration_ms?, c.print?)))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            tokio::task::spawn_blocking(move || still_gone(gone, &present, with_prints)).await?
+        }
+    };
+    let rows = std::sync::Arc::new(rows);
+    *cached = Some((key, std::sync::Arc::clone(&rows)));
+    Ok(rows)
+}
+
+fn print_of(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
+        .collect()
+}
+
+/// The missing songs that didn't move, as Library Problems rows.
+/// `with_prints` is (length, fingerprint) of songs in the library.
+fn still_gone(
+    gone: Vec<djinn_store::VanishedSong>,
+    present: &[djinn_store::MovedFile],
+    mut with_prints: Vec<(i64, Vec<u8>)>,
+) -> Vec<ProblemItem> {
+    use djinn_library::moves::{find_moves, MoveSong, SAME_LENGTH_MS};
+    let as_move = |id,
+                   path: &str,
+                   title: &str,
+                   artist: &Option<String>,
+                   album_artist: &Option<String>,
+                   duration_ms,
+                   size| MoveSong {
+        id,
+        path: path.to_owned(),
+        title: title.to_owned(),
+        artist: artist.clone(),
+        album_artist: album_artist.clone(),
+        duration_ms,
+        size,
+    };
+    let gone_songs: Vec<MoveSong> = gone
+        .iter()
+        .map(|g| {
+            as_move(
+                g.id,
+                &g.path,
+                &g.title,
+                &g.artist,
+                &g.album_artist,
+                g.duration_ms,
+                g.size,
+            )
+        })
+        .collect();
+    let present_songs: Vec<MoveSong> = present
+        .iter()
+        .map(|p| {
+            as_move(
+                p.id,
+                &p.path,
+                &p.title,
+                &p.artist,
+                &p.album_artist,
+                p.duration_ms,
+                p.size,
+            )
+        })
+        .collect();
+    let moved: std::collections::HashSet<i64> = find_moves(&gone_songs, &present_songs)
+        .into_iter()
+        .map(|(g, _)| g)
+        .collect();
+    with_prints.sort_by_key(|(length, _)| *length);
+    let same_sound = |g: &djinn_store::VanishedSong| {
+        let (Some(length), Some(print)) = (g.duration_ms, g.print.as_deref()) else {
+            return false;
+        };
+        let print = print_of(print);
+        let start = with_prints.partition_point(|(l, _)| *l < length - SAME_LENGTH_MS);
+        with_prints[start..]
+            .iter()
+            .take_while(|(l, _)| *l <= length + SAME_LENGTH_MS)
+            .any(|(_, other)| {
+                djinn_engine::print_similarity(
+                    &print,
+                    &print_of(other),
+                    djinn_library::duplicates::MAX_SHIFT,
+                    djinn_library::duplicates::MIN_OVERLAP,
+                ) >= djinn_library::duplicates::SAME_SOUND
+            })
+    };
+    gone.into_iter()
+        .filter(|g| !moved.contains(&g.id) && !same_sound(g))
+        .map(|g| ProblemItem {
+            path: Some(g.path),
+            detail: "Gone from the library".into(),
+            track_id: Some(g.id),
+            album_id: g.album_id,
+            title: Some(g.title),
+            artist: g.artist,
+            album: g.album,
+            noticed_at: Some(g.removed_at),
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct VanishedDays {
+    days: i64,
+}
+
+/// How many days Library Problems lists songs that went missing.
+async fn vanished_days(
+    _: AdminUser,
+    State(state): State<AppState>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let days = crate::settings::number(&state.store, VANISHED_DAYS, VANISHED_DAYS_DEFAULT).await?;
+    Ok(Json(serde_json::json!({ "days": days })))
+}
+
+async fn set_vanished_days(
+    _: AdminUser,
+    State(state): State<AppState>,
+    Json(body): Json<VanishedDays>,
+) -> ApiResult<StatusCode> {
+    if !(0..=3650).contains(&body.days) {
+        return Err(ApiError::bad_request("days must be 0 to 3650"));
+    }
+    state
+        .store
+        .set_setting(VANISHED_DAYS, &body.days.to_string())
+        .await?;
+    *state.problem_counts.lock().await = None;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn summary(
@@ -561,6 +770,59 @@ fn clean_one_file(file: &Path, backup: &Path) -> Result<Option<CleanOutcome>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gone(
+        id: i64,
+        path: &str,
+        title: &str,
+        size: i64,
+        print: Option<&[u32]>,
+    ) -> djinn_store::VanishedSong {
+        djinn_store::VanishedSong {
+            id,
+            path: path.into(),
+            title: title.into(),
+            artist: Some("Kitchen Band".into()),
+            album_artist: None,
+            album: None,
+            album_id: None,
+            duration_ms: Some(200_000),
+            size,
+            removed_at: 1,
+            print: print.map(|p| p.iter().flat_map(|v| v.to_le_bytes()).collect()),
+        }
+    }
+
+    #[test]
+    fn songs_that_only_moved_are_not_listed_as_gone() {
+        let sound: Vec<u32> = (0..300u32).map(|i| i.wrapping_mul(2_654_435_761)).collect();
+        let gone = vec![
+            // Moved, retagged: same name, new size.
+            gone(1, "/m/old/01 Morning.mp3", "Morning", 5_000, None),
+            // Moved and renamed and retitled: only its sound says so.
+            gone(2, "/m/old/track2.mp3", "Untitled", 6_000, Some(&sound)),
+            // Really gone.
+            gone(3, "/m/old/03 Cellar.mp3", "Cellar", 7_000, None),
+        ];
+        let present = vec![djinn_store::MovedFile {
+            id: 10,
+            path: "/m/new/01 Morning.mp3".into(),
+            title: "Morning".into(),
+            artist: Some("Kitchen Band".into()),
+            album_artist: None,
+            duration_ms: Some(200_500),
+            size: 5_400,
+        }];
+        let prints = vec![(
+            201_000,
+            sound.iter().flat_map(|v| v.to_le_bytes()).collect(),
+        )];
+        let left = still_gone(gone, &present, prints);
+        assert_eq!(
+            left.iter().map(|r| r.track_id).collect::<Vec<_>>(),
+            vec![Some(3)]
+        );
+    }
     use crate::test_util::{call, get_body, session};
     use axum::http::{Method, StatusCode};
     use djinn_store::{Role, ScanProblem};

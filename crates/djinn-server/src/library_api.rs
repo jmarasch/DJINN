@@ -152,6 +152,9 @@ struct PageQuery {
     /// Only songs with lyrics (`words`) or timed lyrics (`timed`).
     #[serde(default)]
     lyrics: djinn_store::LyricsFilter,
+    /// Admins only: songs of this library (`here`) or of one linked server
+    /// (its id).
+    from: Option<String>,
 }
 
 impl PageQuery {
@@ -210,6 +213,7 @@ async fn artists(
         limit: query.limit,
         sort: TrackSort::default(),
         lyrics: djinn_store::LyricsFilter::All,
+        from: None,
     }
     .bounds();
     let show = settings::flag(&state.store, "show_collaboration_artists", true).await?;
@@ -246,6 +250,7 @@ async fn albums(
         limit: query.limit,
         sort: TrackSort::default(),
         lyrics: djinn_store::LyricsFilter::All,
+        from: None,
     };
     let (offset, limit) = page.bounds();
     let page = state
@@ -293,7 +298,7 @@ async fn track_jumps(
     Query(page): Query<PageQuery>,
 ) -> ApiResult<Json<Vec<Jump>>> {
     // A list picked by lyrics changes as they're found: no jumps for it.
-    if page.lyrics != djinn_store::LyricsFilter::All {
+    if page.lyrics != djinn_store::LyricsFilter::All || page.from.is_some() {
         return Ok(Json(Vec::new()));
     }
     Ok(Json(state.store.track_jumps(page.sort).await?))
@@ -310,14 +315,16 @@ struct ListedTrack {
 }
 
 async fn tracks(
-    _: CurrentUser,
+    CurrentUser(user): CurrentUser,
     State(state): State<AppState>,
     Query(page): Query<PageQuery>,
 ) -> ApiResult<Json<Page<ListedTrack>>> {
     let (offset, limit) = page.bounds();
+    // Whose music it is stays between admins.
+    let from = page.from.as_deref().filter(|_| user.is_admin());
     let found = state
         .store
-        .tracks_page_filtered(page.sort, page.lyrics, offset, limit)
+        .tracks_page_picked(page.sort, page.lyrics, from, offset, limit)
         .await?;
     let mut genres = crate::smart::list_genres(&state, found.items.iter().map(|t| t.id));
     let ids: Vec<i64> = found.items.iter().map(|t| t.id).collect();

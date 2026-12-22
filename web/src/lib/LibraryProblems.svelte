@@ -185,6 +185,25 @@
     }
   }
 
+  // How long songs that went missing are listed.
+  let vanishedDays = $state(30)
+  $effect(() => {
+    api
+      .vanishedDays()
+      .then((r) => (vanishedDays = r.days))
+      .catch(() => {})
+  })
+  async function setVanishedDays(days: number) {
+    try {
+      await api.setVanishedDays(days)
+      vanishedDays = days
+      await load()
+      show('vanished', true)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('prob.load_failed'), true)
+    }
+  }
+
   async function measure() {
     try {
       await api.measureLoudness()
@@ -240,6 +259,16 @@
         <div class="actions tools">
           {#if k.kind === 'no_loudness'}
             <button class="small-button" onclick={measure}>{t('prob.measure')}</button>
+          {/if}
+          {#if k.kind === 'vanished'}
+            <label class="small days">
+              {t('prob.vd_label')}
+              <select value={vanishedDays} onchange={(e) => setVanishedDays(Number(e.currentTarget.value))}>
+                {#each [7, 14, 30, 90] as days (days)}
+                  <option value={days}>{t('prob.vd_days', { n: days })}</option>
+                {/each}
+              </select>
+            </label>
           {/if}
           {#if k.kind === 'no_length_header'}
             <button class="small-button" onclick={mp3Again}>{t('prob.read_again')}</button>
@@ -540,5 +569,14 @@
     background: none;
     color: var(--accent);
     text-decoration: underline;
+  }
+  .days {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .days select {
+    width: auto;
   }
 </style>
