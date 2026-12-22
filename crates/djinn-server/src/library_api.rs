@@ -668,6 +668,10 @@ pub async fn serve_art(
     query: ArtQuery,
 ) -> ApiResult<impl IntoResponse + use<>> {
     let art_dir = state.art_dir.as_ref().clone();
+    // A linked server's cover is fetched the first time it's wanted.
+    if art::path(&art_dir, &hash).is_none() && !crate::link_catalog::fetch_art(state, &hash).await {
+        return Err(ApiError::not_found());
+    }
     let file = tokio::task::spawn_blocking(move || match query.size {
         Some(size) => art::thumbnail(&art_dir, &hash, size),
         None => Ok(art::path(&art_dir, &hash)),
@@ -1616,6 +1620,18 @@ pub fn start_scan(state: &AppState) -> bool {
                     return;
                 }
                 let _ = state.events.send(ServerEvent::LibraryChanged);
+                // A linked server's song this library now has hides.
+                match crate::link_catalog::check_copies(&state).await {
+                    Ok(true) => {
+                        if let Err(e) = state.store.refresh_artwork().await {
+                            tracing::warn!(error = %e, "refreshing albums failed");
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        tracing::warn!(error = %format!("{e:#}"), "checking linked songs for copies failed");
+                    }
+                }
                 if settings::lookups_on(&state.store).await {
                     start_artist_lookup(&state, false);
                 }

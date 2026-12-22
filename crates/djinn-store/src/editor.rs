@@ -86,7 +86,7 @@ impl Store {
                     count(*),
                     max(instr(substr(rest, instr(rest, ?1) + 1), ?1) > 0)
              FROM (SELECT substr(path, ?3 + 1) AS rest FROM tracks
-                   WHERE removed_at IS NULL AND substr(path, 1, ?3) = ?2)
+                   WHERE removed_at IS NULL AND linked = 0 AND substr(path, 1, ?3) = ?2)
              GROUP BY seg ORDER BY lower(seg)",
         )
         .bind(sep)
@@ -125,7 +125,7 @@ impl Store {
         let rows = sqlx::query_as(concat!(
             editor_columns!(),
             " FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
-             WHERE t.removed_at IS NULL AND substr(t.path, 1, ?1) = ?2
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND substr(t.path, 1, ?1) = ?2
              ORDER BY t.path LIMIT ?3 OFFSET ?4"
         ))
         .bind(cut)
@@ -135,7 +135,7 @@ impl Store {
         .fetch_all(&self.pool)
         .await?;
         let total = sqlx::query_scalar(
-            "SELECT count(*) FROM tracks WHERE removed_at IS NULL AND substr(path, 1, ?1) = ?2",
+            "SELECT count(*) FROM tracks WHERE removed_at IS NULL AND linked = 0 AND substr(path, 1, ?1) = ?2",
         )
         .bind(cut)
         .bind(&prefix)
@@ -174,7 +174,7 @@ impl Store {
         Ok(sqlx::query_as(concat!(
             editor_columns!(),
             " FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
-             WHERE t.removed_at IS NULL AND (",
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND (",
             finds!("1"), " OR ", finds!("2"), " OR ", finds!("3"), " OR ", finds!("4"), " OR ", finds!("5"),
             ") ORDER BY lower(coalesce(t.album_artist, t.artist, '')), lower(coalesce(t.album, '')),
                        t.disc_no, t.track_no, t.path
@@ -206,7 +206,7 @@ impl Store {
     ) -> Result<Vec<(i64, String, Option<i64>)>> {
         Ok(sqlx::query_as(
             "SELECT id, title, duration_ms FROM tracks
-             WHERE album_id = ? AND removed_at IS NULL ORDER BY coalesce(disc_no, 1), track_no, path",
+             WHERE album_id = ? AND removed_at IS NULL AND linked = 0 ORDER BY coalesce(disc_no, 1), track_no, path",
         )
         .bind(album_id)
         .fetch_all(&self.pool)
@@ -216,7 +216,7 @@ impl Store {
     /// Every song of these albums.
     pub async fn album_song_ids(&self, albums: &[i64]) -> Result<Vec<i64>> {
         Ok(sqlx::query_scalar(
-            "SELECT id FROM tracks WHERE removed_at IS NULL
+            "SELECT id FROM tracks WHERE removed_at IS NULL AND linked = 0
                AND album_id IN (SELECT value FROM json_each(?1))",
         )
         .bind(crate::library::json_ids(albums))
@@ -230,7 +230,7 @@ impl Store {
         Ok(sqlx::query_as(concat!(
             editor_columns!(),
             " FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
-             WHERE t.removed_at IS NULL AND t.id IN (SELECT value FROM json_each(?1))
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND t.id IN (SELECT value FROM json_each(?1))
              ORDER BY t.path"
         ))
         .bind(list)

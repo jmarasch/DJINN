@@ -293,6 +293,14 @@
             {t('lk.they_share', { n: link.their_folders, songs: link.their_songs.toLocaleString() })}
             {t('lk.you_share', { n: link.shared.length })}
           </p>
+          {#if link.in_library + link.already_yours > 0}
+            <p class="small">
+              {t('lk.in_library', { n: link.in_library, count: link.in_library.toLocaleString() })}
+              {#if link.already_yours > 0}
+                {t('lk.already_yours', { n: link.already_yours, count: link.already_yours.toLocaleString() })}
+              {/if}
+            </p>
+          {/if}
           {#if link.problem}<p class="small error">{link.problem}</p>{/if}
           {#if editing === link.id}
             {@render folderPicker(editFolders, (next) => (editFolders = next))}

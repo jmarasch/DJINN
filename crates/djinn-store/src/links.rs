@@ -33,6 +33,9 @@ pub struct Link {
     pub last_contact: Option<i64>,
     pub last_heard: Option<i64>,
     pub problem: Option<String>,
+    /// The other server's catalog as last fetched ('' never).
+    #[serde(skip)]
+    pub catalog: String,
 }
 
 /// A new link, as one side or the other starts it.
@@ -63,7 +66,7 @@ pub enum Asked {
 macro_rules! link_columns {
     () => {
         "id, server_id, name, address, fingerprint, own_secret, their_secret_hash, status, shared,
-         their_folders, their_songs, version, requested_at, linked_at, last_contact, last_heard, problem"
+         their_folders, their_songs, version, requested_at, linked_at, last_contact, last_heard, problem, catalog"
     };
 }
 
@@ -314,7 +317,7 @@ impl Store {
     pub async fn songs_under(&self, folders: &str) -> Result<i64> {
         Ok(sqlx::query_scalar(
             "SELECT count(*) FROM tracks t
-             WHERE t.removed_at IS NULL
+             WHERE t.removed_at IS NULL AND t.linked = 0
                AND EXISTS (SELECT 1 FROM json_each(?) f
                            WHERE substr(t.path, 1, length(f.value)) = f.value)",
         )

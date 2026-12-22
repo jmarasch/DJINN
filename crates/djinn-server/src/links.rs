@@ -17,6 +17,8 @@
 //! request is signed `Link <server id>:<secret>` and only goes to the
 //! pinned certificate.
 //!
+//! Their music (stage 2) is `link_catalog`.
+//!
 //! Ending: either side deletes its row and tells the other. If the other
 //! is away, it learns at its next check-in: a signed request answered with
 //! 401 means the link is gone there, once the two have spoken at all.
@@ -59,7 +61,7 @@ const CHECK_ASKING: Duration = Duration::from_secs(5);
 /// After a failed check, how long until the next.
 const CHECK_AFTER_FAILURE: Duration = Duration::from_secs(60);
 /// A linked server counts as reachable if it answered this recently.
-const REACHABLE_MS: i64 = 90_000;
+pub(crate) const REACHABLE_MS: i64 = 90_000;
 /// A link accepted here that the other side never finished (its admin
 /// ended it before it fetched the key) is dropped after this long.
 const NEVER_FINISHED_MS: i64 = 24 * 60 * 60 * 1000;
@@ -185,30 +187,18 @@ async fn chosen_folders(state: &AppState, folders: &[String]) -> ApiResult<Strin
 
 /// The shared folders that are still library folders, and how many songs
 /// they hold.
-async fn sharing(state: &AppState, link: &Link) -> anyhow::Result<(i64, i64)> {
-    let roots = crate::folders::library_roots(state).await?;
-    let shared: Vec<String> = serde_json::from_str(&link.shared).unwrap_or_default();
-    let folders: Vec<String> = roots
-        .iter()
-        .filter(|root| {
-            shared
-                .iter()
-                .any(|s| std::path::Path::new(s) == root.as_path())
-        })
-        .map(|root| {
-            let text = root.to_string_lossy().into_owned();
-            if text.ends_with(std::path::MAIN_SEPARATOR) {
-                text
-            } else {
-                format!("{text}{}", std::path::MAIN_SEPARATOR)
-            }
-        })
-        .collect();
+async fn sharing(state: &AppState, link: &Link) -> anyhow::Result<(i64, i64, String)> {
+    let folders = crate::link_catalog::shared_folders(state, link).await?;
     let songs = state
         .store
         .songs_under(&serde_json::to_string(&folders)?)
         .await?;
-    Ok((i64::try_from(folders.len()).unwrap_or(i64::MAX), songs))
+    let stamp = crate::link_catalog::stamp(state, &folders).await?;
+    Ok((
+        i64::try_from(folders.len()).unwrap_or(i64::MAX),
+        songs,
+        stamp,
+    ))
 }
 
 // --- Admin ---
@@ -234,6 +224,10 @@ struct ListedLink {
     last_heard: Option<i64>,
     reachable: bool,
     problem: Option<String>,
+    /// Their songs showing in this library, and ones left out because the
+    /// library has its own copy.
+    in_library: i64,
+    already_yours: i64,
 }
 
 fn listed(link: Link, own: Option<&(String, String)>) -> ListedLink {
@@ -267,6 +261,8 @@ fn listed(link: Link, own: Option<&(String, String)>) -> ListedLink {
         last_heard: link.last_heard,
         reachable,
         problem: link.problem,
+        in_library: 0,
+        already_yours: 0,
     }
 }
 
@@ -282,6 +278,7 @@ struct LinkList {
 
 async fn list(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<LinkList>> {
     let links = state.store.links().await?;
+    let counts = state.store.linked_counts().await?;
     let fingerprint = state.go.encryption.fingerprint();
     let own = match &fingerprint {
         Some(fp) => Some((
@@ -298,7 +295,17 @@ async fn list(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Lin
             .iter()
             .map(|root| root.to_string_lossy().into_owned())
             .collect(),
-        links: links.into_iter().map(|l| listed(l, own.as_ref())).collect(),
+        links: links
+            .into_iter()
+            .map(|l| {
+                let music = counts.iter().find(|c| c.server_id == l.server_id);
+                let (shown, same) = music.map_or((0, 0), |c| (c.shown, c.same));
+                let mut listed = listed(l, own.as_ref());
+                listed.in_library = shown;
+                listed.already_yours = same;
+                listed
+            })
+            .collect(),
     }))
 }
 
@@ -589,6 +596,7 @@ async fn remove(
     }
     state.store.remove_link(id).await?;
     crate::go::apply_encryption(&state).await?;
+    crate::link_catalog::ended(&state, &link.server_id).await;
     let kind = match link.status.as_str() {
         "waiting" => "link_declined",
         _ => "link_ended",
@@ -819,16 +827,20 @@ struct MeAnswer {
     /// What this side shares with the asker.
     folders: i64,
     songs: i64,
+    /// Changes whenever what's shared does (`link_catalog`).
+    #[serde(default)]
+    catalog: Option<String>,
 }
 
 async fn me(
     State(state): State<AppState>,
     LinkAuth(link): LinkAuth,
 ) -> ApiResult<(StatusCode, Json<MeAnswer>)> {
-    let (folders, songs) = if link.status == "linked" {
-        sharing(&state, &link).await?
+    let (folders, songs, catalog) = if link.status == "linked" {
+        let (folders, songs, stamp) = sharing(&state, &link).await?;
+        (folders, songs, Some(stamp))
     } else {
-        (0, 0)
+        (0, 0, None)
     };
     Ok((
         if link.status == "linked" {
@@ -844,6 +856,7 @@ async fn me(
             version: env!("DJINN_RELEASE_VERSION").to_owned(),
             folders,
             songs,
+            catalog,
         }),
     ))
 }
@@ -867,6 +880,7 @@ async fn key(LinkAuth(link): LinkAuth) -> ApiResult<Json<KeyAnswer>> {
 async fn end(State(state): State<AppState>, LinkAuth(link): LinkAuth) -> ApiResult<StatusCode> {
     state.store.remove_link(link.id).await?;
     crate::go::apply_encryption(&state).await?;
+    crate::link_catalog::ended(&state, &link.server_id).await;
     tracing::info!(server = %link.server_id, name = %link.name, "the other server ended the link");
     Ok(StatusCode::NO_CONTENT)
 }
@@ -889,6 +903,46 @@ async fn signed(
             format!("Link {own_id}:{}", link.own_secret),
         )
         .header(PORT_HEADER, own_port().to_string()))
+}
+
+/// A signed GET to a linked server, failing on an error answer.
+pub(crate) async fn signed_get(
+    state: &AppState,
+    link: &Link,
+    path: &str,
+) -> anyhow::Result<reqwest::Response> {
+    Ok(signed(
+        state,
+        link,
+        reqwest::Method::GET,
+        path,
+        Arc::new(Mutex::new(None)),
+    )
+    .await?
+    .send()
+    .await?
+    .error_for_status()?)
+}
+
+/// A signed POST of JSON to a linked server, failing on an error answer.
+pub(crate) async fn signed_post<T: Serialize + ?Sized>(
+    state: &AppState,
+    link: &Link,
+    path: &str,
+    body: &T,
+) -> anyhow::Result<reqwest::Response> {
+    Ok(signed(
+        state,
+        link,
+        reqwest::Method::POST,
+        path,
+        Arc::new(Mutex::new(None)),
+    )
+    .await?
+    .json(body)
+    .send()
+    .await?
+    .error_for_status()?)
 }
 
 fn plain_error(e: &reqwest::Error) -> String {
@@ -928,6 +982,7 @@ pub async fn check(state: &AppState, link: &Link) -> anyhow::Result<Duration> {
                 format!("Can't reach it: {}", plain_error(&e))
             };
             state.store.link_problem(link.id, &problem).await?;
+            crate::link_catalog::unreachable(state, link).await;
             return Ok(CHECK_AFTER_FAILURE);
         }
     };
@@ -945,6 +1000,7 @@ pub async fn check(state: &AppState, link: &Link) -> anyhow::Result<Duration> {
     if !http.is_success() {
         let problem = their_error(response).await;
         state.store.link_problem(link.id, &problem).await?;
+        crate::link_catalog::unreachable(state, link).await;
         return Ok(CHECK_AFTER_FAILURE);
     }
     let answer: MeAnswer = response.json().await?;
@@ -953,6 +1009,7 @@ pub async fn check(state: &AppState, link: &Link) -> anyhow::Result<Duration> {
             .store
             .link_problem(link.id, "Another server answered at its address.")
             .await?;
+        crate::link_catalog::unreachable(state, link).await;
         return Ok(CHECK_AFTER_FAILURE);
     }
     if link.status == "asking" {
@@ -984,6 +1041,7 @@ pub async fn check(state: &AppState, link: &Link) -> anyhow::Result<Duration> {
             answer.songs,
         )
         .await?;
+    crate::link_catalog::reached(state, link, answer.catalog.as_deref()).await;
     Ok(CHECK_LINKED)
 }
 
@@ -1003,6 +1061,7 @@ async fn unknown_there(state: &AppState, link: &Link) -> anyhow::Result<Duration
         {
             state.store.remove_link(link.id).await?;
             crate::go::apply_encryption(state).await?;
+            crate::link_catalog::ended(state, &link.server_id).await;
             tracing::info!(server = %link.server_id, name = %link.name, "the other server ended the link");
             Ok(CHECK_LINKED)
         }
@@ -1021,6 +1080,9 @@ async fn unknown_there(state: &AppState, link: &Link) -> anyhow::Result<Duration
 pub fn start(state: AppState, port: u16) {
     let _ = PORT.set(port);
     tokio::spawn(async move {
+        if let Err(e) = state.store.forget_link_catalogs().await {
+            tracing::warn!(error = %e, "couldn't reset the linked servers' catalogs");
+        }
         let mut due: HashMap<i64, Instant> = HashMap::new();
         let mut shutdown = state.shutdown.subscribe();
         loop {
@@ -1045,6 +1107,7 @@ pub fn start(state: AppState, port: u16) {
                     Err(e) => {
                         tracing::debug!(server = %link.server_id, error = %e, "link check failed");
                         let _ = state.store.link_problem(link.id, &e.to_string()).await;
+                        crate::link_catalog::unreachable(&state, link).await;
                         CHECK_AFTER_FAILURE
                     }
                 };
@@ -1271,6 +1334,178 @@ mod tests {
         // B's own row, if B were away: its next check finds the link gone.
         assert_eq!(check(&b, &b_link).await.unwrap(), CHECK_LINKED);
         assert!(!b.store.has_links().await.unwrap());
+        let _ = std::fs::remove_dir_all(&b_dir);
+    }
+
+    /// Waits for a catalog fetch that a check-in started.
+    async fn fetched(state: &AppState, id: i64, before: &str) {
+        for _ in 0..200 {
+            let link = state.store.link(id).await.unwrap().unwrap();
+            if link.catalog != before && !link.catalog.is_empty() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("the catalog was never fetched");
+    }
+
+    /// Two real servers, linked: what one shares shows in the other's
+    /// library, covers come when wanted, its own copies stay hidden, and
+    /// the songs hide when sharing stops, the server is away or the link
+    /// ends.
+    #[tokio::test]
+    async fn shared_music_shows_on_the_other_server() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let a_dir = std::env::temp_dir().join(format!("djinn-test-cat-a-{}", std::process::id()));
+        let b_dir = std::env::temp_dir().join(format!("djinn-test-cat-b-{}", std::process::id()));
+        let a = AppState::for_tests_with(
+            djinn_store::Store::open_in_memory().await.unwrap(),
+            a_dir.join("art"),
+        )
+        .await;
+        let b = AppState::for_tests_with(
+            djinn_store::Store::open_in_memory().await.unwrap(),
+            b_dir.join("art"),
+        )
+        .await;
+        let a_port = serve(&a).await;
+        let b_port = serve(&b).await;
+        let (a_id, a_fp) = own_identity(&a).await.unwrap();
+        let (b_id, b_fp) = own_identity(&b).await.unwrap();
+        let _ = admin(&b, "bea").await;
+
+        // B's library: a song only B has, and one A has too.
+        std::fs::create_dir_all(b_dir.join("art")).unwrap();
+        let cover =
+            djinn_library::art::store(&b_dir.join("art"), b"\x89PNG\r\n\x1a\nnot really").unwrap();
+        crate::folders::add_root_for_tests(&b, std::path::Path::new("/music/b")).await;
+        let song = |path: &str, title: &str| djinn_store::ScannedTrack {
+            path: path.into(),
+            size: 10,
+            mtime: 1,
+            title: title.into(),
+            artist: Some("Kitchen Band".into()),
+            album: Some("First".into()),
+            duration_ms: Some(200_000),
+            ..Default::default()
+        };
+        let mut only_b = song("/music/b/Kitchen Band/First/01.flac", "Only Here");
+        only_b.folder_art = Some(cover.clone());
+        b.store
+            .save_scanned(&[only_b, song("/music/b/Kitchen Band/First/02.flac", "Both")])
+            .await
+            .unwrap();
+        a.store
+            .save_scanned(&[song("/music/a/02.flac", "Both")])
+            .await
+            .unwrap();
+
+        // Linked, B sharing its folder.
+        let (sa, sb) = ("a".repeat(64), "b".repeat(64));
+        a.store
+            .add_asking_link(&NewLink {
+                server_id: &b_id,
+                name: "B",
+                address: &format!("https://127.0.0.1:{b_port}"),
+                fingerprint: &b_fp,
+                own_secret: &sa,
+                their_secret_hash: "",
+                version: None,
+                shared: "[]",
+            })
+            .await
+            .unwrap();
+        let a_link = a.store.links().await.unwrap().remove(0);
+        a.store
+            .link_accepted(a_link.id, &hash_secret(&sb))
+            .await
+            .unwrap();
+        b.store
+            .add_waiting_link(&NewLink {
+                server_id: &a_id,
+                name: "A",
+                address: &format!("https://127.0.0.1:{a_port}"),
+                fingerprint: &a_fp,
+                own_secret: &sb,
+                their_secret_hash: &hash_secret(&sa),
+                version: None,
+                shared: "[]",
+            })
+            .await
+            .unwrap();
+        let b_link = b.store.links().await.unwrap().remove(0);
+        assert!(b
+            .store
+            .accept_link(b_link.id, 1, r#"["/music/b"]"#)
+            .await
+            .unwrap());
+
+        // A's check-in sees B's catalog and fetches it.
+        let a_link = a.store.links().await.unwrap().remove(0);
+        assert_eq!(check(&a, &a_link).await.unwrap(), CHECK_LINKED);
+        fetched(&a, a_link.id, "").await;
+        let counts = a.store.linked_counts().await.unwrap();
+        assert_eq!(
+            (counts[0].shown, counts[0].same),
+            (1, 1),
+            "A's own copy wins"
+        );
+        let kept = a.store.linked_kept(&b_id).await.unwrap();
+        for k in &kept {
+            assert_eq!(a.store.track_path(k.track_id).await.unwrap(), None);
+        }
+        // B sees nothing of A's: A shares nothing, and A's linked songs
+        // are never passed on.
+        let b_link = b.store.links().await.unwrap().remove(0);
+        check(&b, &b_link).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(b.store.linked_counts().await.unwrap().is_empty());
+
+        // The cover comes from B the first time it's wanted; a picture B
+        // doesn't share doesn't.
+        assert!(djinn_library::art::path(&a_dir.join("art"), &cover).is_none());
+        assert!(crate::link_catalog::fetch_art(&a, &cover).await);
+        assert!(djinn_library::art::path(&a_dir.join("art"), &cover).is_some());
+        assert!(!crate::link_catalog::fetch_art(&a, &"0".repeat(32)).await);
+
+        // Away: hidden; back: shown.
+        let mut away = a.store.links().await.unwrap().remove(0);
+        away.last_contact = Some(0);
+        crate::link_catalog::unreachable(&a, &away).await;
+        assert_eq!(a.store.linked_counts().await.unwrap()[0].away, 1);
+        let a_link = a.store.links().await.unwrap().remove(0);
+        check(&a, &a_link).await.unwrap();
+        assert_eq!(a.store.linked_counts().await.unwrap()[0].shown, 1);
+
+        // B stops sharing: gone at A's next check-in.
+        b.store.set_link_shared(b_link.id, "[]").await.unwrap();
+        let a_link = a.store.links().await.unwrap().remove(0);
+        let before = a_link.catalog.clone();
+        check(&a, &a_link).await.unwrap();
+        fetched(&a, a_link.id, &before).await;
+        let counts = a.store.linked_counts().await.unwrap();
+        assert_eq!((counts[0].shown, counts[0].gone), (0, 2));
+
+        // Shared again, then the link ends.
+        b.store
+            .set_link_shared(b_link.id, r#"["/music/b"]"#)
+            .await
+            .unwrap();
+        let a_link = a.store.links().await.unwrap().remove(0);
+        let before = a_link.catalog.clone();
+        check(&a, &a_link).await.unwrap();
+        fetched(&a, a_link.id, &before).await;
+        assert_eq!(a.store.linked_counts().await.unwrap()[0].shown, 1);
+        // (Tests share one port setting, so B noted A at another port.)
+        b.store
+            .link_heard(b_link.id, Some(&format!("https://127.0.0.1:{a_port}")))
+            .await
+            .unwrap();
+        let b_link = b.store.links().await.unwrap().remove(0);
+        tell_ended(&b, &b_link).await.unwrap();
+        let counts = a.store.linked_counts().await.unwrap();
+        assert_eq!((counts[0].shown, counts[0].gone), (0, 2));
+        let _ = std::fs::remove_dir_all(&a_dir);
         let _ = std::fs::remove_dir_all(&b_dir);
     }
 

@@ -151,7 +151,7 @@ impl Store {
         Ok(sqlx::query_as(
             "SELECT t.id, t.path, t.mtime FROM tracks t
              LEFT JOIN lyrics l ON l.track_id = t.id
-             WHERE t.removed_at IS NULL
+             WHERE t.removed_at IS NULL AND t.linked = 0
                AND (l.track_id IS NULL
                     OR (l.source NOT IN ('lrclib', 'edited') AND l.file_mtime IS NOT t.mtime))
              ORDER BY t.id LIMIT ?",
@@ -334,7 +334,7 @@ impl Store {
         Ok(sqlx::query_as(
             "SELECT t.id, t.artist, t.title, t.album, t.duration_ms FROM lyrics l
              JOIN tracks t ON t.id = l.track_id
-             WHERE (l.source = 'none' OR l.ai = 1) AND t.removed_at IS NULL
+             WHERE (l.source = 'none' OR l.ai = 1) AND t.removed_at IS NULL AND t.linked = 0
                AND t.artist IS NOT NULL AND t.artist != '' AND t.title != ''
                AND (l.online_checked_at IS NULL OR l.online_checked_at < ?)
              ORDER BY t.id LIMIT ?",
@@ -653,12 +653,12 @@ impl Store {
     pub async fn lyrics_counts(&self) -> Result<LyricsCounts> {
         Ok(sqlx::query_as(
             "SELECT
-               (SELECT count(*) FROM tracks WHERE removed_at IS NULL) AS songs,
+               (SELECT count(*) FROM tracks WHERE removed_at IS NULL AND linked = 0) AS songs,
                count(CASE WHEN l.synced IS NOT NULL THEN 1 END) AS synced,
                count(CASE WHEN l.synced IS NULL AND l.plain IS NOT NULL THEN 1 END) AS plain,
                count(CASE WHEN l.instrumental THEN 1 END) AS instrumental,
                (SELECT count(*) FROM tracks t LEFT JOIN lyrics x ON x.track_id = t.id
-                WHERE t.removed_at IS NULL
+                WHERE t.removed_at IS NULL AND t.linked = 0
                   AND (x.track_id IS NULL
                        OR (x.source NOT IN ('lrclib', 'edited') AND x.file_mtime IS NOT t.mtime))) AS unread,
                count(CASE WHEN l.source = 'none'
@@ -667,7 +667,7 @@ impl Store {
                count(CASE WHEN l.source = 'bulk' THEN 1 END) AS imported,
                count(CASE WHEN l.ai > 0 THEN 1 END) AS ai,
                (SELECT count(*) FROM lyrics_blocks) AS blocked
-             FROM lyrics l JOIN tracks t ON t.id = l.track_id WHERE t.removed_at IS NULL",
+             FROM lyrics l JOIN tracks t ON t.id = l.track_id WHERE t.removed_at IS NULL AND t.linked = 0",
         )
         .bind(now_ms() - LYRICS_RECHECK_MS)
         .fetch_one(&self.pool)
@@ -728,7 +728,7 @@ impl Store {
     pub async fn lyrics_for_export(&self) -> Result<Vec<(String, Option<String>, Option<String>)>> {
         Ok(sqlx::query_as(
             "SELECT t.path, l.synced, l.plain FROM lyrics l JOIN tracks t ON t.id = l.track_id
-             WHERE t.removed_at IS NULL AND (l.synced IS NOT NULL OR l.plain IS NOT NULL)
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND (l.synced IS NOT NULL OR l.plain IS NOT NULL)
              ORDER BY t.path",
         )
         .fetch_all(&self.pool)

@@ -107,7 +107,7 @@ impl Store {
                     EXISTS (SELECT 1 FROM track_artists ta \
                             WHERE ta.track_id = t.id AND ta.artist_id = ?1 AND NOT ta.featured) AS leads \
              FROM tracks t LEFT JOIN albums al ON al.id = t.album_id \
-             WHERE t.removed_at IS NULL \
+             WHERE t.removed_at IS NULL AND t.linked = 0 \
                AND (al.artist_id = ?1 OR EXISTS (SELECT 1 FROM track_artists ta \
                                                  WHERE ta.track_id = t.id AND ta.artist_id = ?1))",
         )
@@ -142,16 +142,18 @@ impl Store {
     }
 
     /// Applies `change` to each song's corrections. Returns the songs' file
-    /// paths, to read again so the change shows.
+    /// paths, to read again so the change shows. Linked servers' songs are
+    /// left out: their owners correct them.
     pub async fn edit_tags(&self, track_ids: &[i64], change: &TagChange) -> Result<Vec<String>> {
         let mut tx = self.write().await?;
         let now = now_ms();
         let mut paths = Vec::with_capacity(track_ids.len());
         for &id in track_ids {
-            let path: Option<String> = sqlx::query_scalar("SELECT path FROM tracks WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
+            let path: Option<String> =
+                sqlx::query_scalar("SELECT path FROM tracks WHERE id = ? AND linked = 0")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
             let Some(path) = path else { continue };
             let mut edit: TagEdit = sqlx::query_as(
                 "SELECT title, artist, album, album_artist, year, genre, track_no, disc_no, cover FROM tag_edits WHERE track_id = ?",

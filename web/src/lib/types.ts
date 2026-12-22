@@ -2095,6 +2095,10 @@ export interface LinkedServer {
   last_heard: number | null
   reachable: boolean
   problem: string | null
+  /** Their songs showing in this library. */
+  in_library: number
+  /** Their songs left out because this library has its own copy. */
+  already_yours: number
 }
 
 export interface LinkList {

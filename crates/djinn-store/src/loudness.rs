@@ -87,7 +87,7 @@ impl Store {
         let rows = sqlx::query_as(
             "SELECT t.id, t.path FROM tracks t \
              LEFT JOIN track_sound s ON s.track_id = t.id \
-             WHERE t.removed_at IS NULL AND (s.features_version IS NULL OR s.features_version < ? \
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND (s.features_version IS NULL OR s.features_version < ? \
                 OR s.print_version IS NULL OR s.print_version < ?) \
              ORDER BY t.id LIMIT ?",
         )
@@ -188,7 +188,7 @@ impl Store {
         let rows = sqlx::query_as(
             "SELECT t.id, t.path FROM tracks t \
              LEFT JOIN track_heard h ON h.track_id = t.id \
-             WHERE t.removed_at IS NULL AND (h.version IS NULL OR h.version < ?) \
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND (h.version IS NULL OR h.version < ?) \
              ORDER BY t.id LIMIT ?",
         )
         .bind(version)
@@ -236,7 +236,7 @@ impl Store {
             "SELECT count(*) FILTER (WHERE h.version >= ?1), \
                     count(*) FILTER (WHERE h.version IS NULL OR h.version < ?1) \
              FROM tracks t LEFT JOIN track_heard h ON h.track_id = t.id \
-             WHERE t.removed_at IS NULL",
+             WHERE t.removed_at IS NULL AND t.linked = 0",
         )
         .bind(version)
         .fetch_one(self.pool())
@@ -344,7 +344,7 @@ impl Store {
                     OR s.print_version IS NULL OR s.print_version < ?2), \
                 count(*) FILTER (WHERE s.features_version >= ?1 AND s.print_version >= ?2) \
              FROM tracks t LEFT JOIN track_sound s ON s.track_id = t.id \
-             WHERE t.removed_at IS NULL",
+             WHERE t.removed_at IS NULL AND t.linked = 0",
         )
         .bind(version)
         .bind(print_version)

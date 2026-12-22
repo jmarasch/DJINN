@@ -152,7 +152,7 @@ impl Store {
     ) -> Result<Option<i64>> {
         let id = sqlx::query_scalar(
             "SELECT t.id FROM tracks t
-             WHERE t.removed_at IS NULL AND t.title = ? COLLATE NOCASE
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND t.title = ? COLLATE NOCASE
                AND t.artist = ? COLLATE NOCASE
                AND (? IS NULL OR t.duration_ms IS NULL OR abs(t.duration_ms - ?) <= 3000)
              LIMIT 1",

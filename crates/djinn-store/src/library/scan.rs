@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 impl Store {
     pub async fn known_files(&self) -> Result<Vec<KnownFile>> {
         let files = sqlx::query_as(
-            "SELECT id, path, size, mtime, removed_at IS NOT NULL AS removed FROM tracks",
+            "SELECT id, path, size, mtime, removed_at IS NOT NULL AS removed FROM tracks WHERE linked = 0",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -228,7 +228,13 @@ async fn fill_from_identification(
     Ok(Some(filled))
 }
 
-async fn save_track(tx: &mut Transaction<'_, Sqlite>, t: &ScannedTrack, now: i64) -> Result<()> {
+/// Saves one song (a scanned file, or a linked server's song) and returns
+/// its id.
+pub(crate) async fn save_track(
+    tx: &mut Transaction<'_, Sqlite>,
+    t: &ScannedTrack,
+    now: i64,
+) -> Result<i64> {
     // An applied identification fills in what the tags lack.
     let filled = fill_from_identification(tx, t).await?;
     let t = filled.as_ref().unwrap_or(t);
@@ -357,7 +363,7 @@ async fn save_track(tx: &mut Transaction<'_, Sqlite>, t: &ScannedTrack, now: i64
         .execute(&mut **tx)
         .await?;
     }
-    Ok(())
+    Ok(track_id)
 }
 
 async fn upsert_artist(tx: &mut Transaction<'_, Sqlite>, name: &str) -> Result<i64> {

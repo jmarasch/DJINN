@@ -65,7 +65,7 @@ impl Store {
                     (SELECT s.print FROM track_sound s
                      WHERE s.track_id = t.id AND s.print_version = ?) AS print
              FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
-             WHERE t.removed_at IS NULL
+             WHERE t.removed_at IS NULL AND t.linked = 0
                AND NOT EXISTS (SELECT 1 FROM track_problems tp WHERE tp.track_id = t.id)
              ORDER BY t.id",
         )

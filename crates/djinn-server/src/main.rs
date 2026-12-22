@@ -60,6 +60,7 @@ mod jukebox;
 mod language;
 mod library_api;
 mod likes_api;
+mod link_catalog;
 mod links;
 mod logs;
 mod lyrics;

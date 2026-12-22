@@ -4034,6 +4034,8 @@
   "lk.security": "Sicherheitscode {code}",
   "lk.they_share": {"one": "Teilt {n} Ordner mit dir ({songs} Songs).", "other": "Teilt {n} Ordner mit dir ({songs} Songs)."},
   "lk.you_share": {"one": "Du teilst {n} Ordner.", "other": "Du teilst {n} Ordner."},
+  "lk.in_library": {"one": "{count} ihrer Songs erscheint in deiner Bibliothek.", "other": "{count} ihrer Songs erscheinen in deiner Bibliothek."},
+  "lk.already_yours": {"one": "{count} Song, den du schon hast, wird ausgelassen.", "other": "{count} Songs, die du schon hast, werden ausgelassen."},
   "lk.change_sharing": "Ändern, was du teilst",
   "lk.end": "Verknüpfung beenden",
   "lk.end_named": "Verknüpfung mit {name} beenden",

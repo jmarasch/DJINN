@@ -4034,6 +4034,8 @@
   "lk.security": "Código de seguridad {code}",
   "lk.they_share": {"one": "Comparte {n} carpeta contigo ({songs} canciones).", "other": "Comparte {n} carpetas contigo ({songs} canciones)."},
   "lk.you_share": {"one": "Tú compartes {n} carpeta.", "other": "Tú compartes {n} carpetas."},
+  "lk.in_library": {"one": "{count} de sus canciones aparece en tu biblioteca.", "other": "{count} de sus canciones aparecen en tu biblioteca."},
+  "lk.already_yours": {"one": "Se omite {count} canción que ya tienes.", "other": "Se omiten {count} canciones que ya tienes."},
   "lk.change_sharing": "Cambiar lo que compartes",
   "lk.end": "Terminar enlace",
   "lk.end_named": "Terminar el enlace con {name}",

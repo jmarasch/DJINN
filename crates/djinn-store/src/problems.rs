@@ -257,41 +257,41 @@ macro_rules! walked_from {
 }
 macro_rules! tags_from {
     () => {
-        "FROM scan_problems sp JOIN tracks t ON t.path = sp.path AND t.removed_at IS NULL
+        "FROM scan_problems sp JOIN tracks t ON t.path = sp.path AND t.removed_at IS NULL AND t.linked = 0
          WHERE sp.kind = 'tags'"
     };
 }
 macro_rules! wont_play_from {
     () => {
-        "FROM track_problems tp JOIN tracks t ON t.id = tp.track_id AND t.removed_at IS NULL"
+        "FROM track_problems tp JOIN tracks t ON t.id = tp.track_id AND t.removed_at IS NULL AND t.linked = 0"
     };
 }
 macro_rules! reported_from {
     () => {
-        "FROM song_reports r JOIN tracks t ON t.id = r.track_id AND t.removed_at IS NULL
+        "FROM song_reports r JOIN tracks t ON t.id = r.track_id AND t.removed_at IS NULL AND t.linked = 0
          WHERE substr(r.reason, 1, 7) != 'lyrics_'"
     };
 }
 macro_rules! reported_lyrics_from {
     () => {
-        "FROM song_reports r JOIN tracks t ON t.id = r.track_id AND t.removed_at IS NULL
+        "FROM song_reports r JOIN tracks t ON t.id = r.track_id AND t.removed_at IS NULL AND t.linked = 0
          WHERE substr(r.reason, 1, 7) = 'lyrics_'"
     };
 }
 macro_rules! no_artist_from {
     () => {
-        "FROM tracks t WHERE t.removed_at IS NULL AND (t.artist IS NULL OR trim(t.artist) = '')"
+        "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0 AND (t.artist IS NULL OR trim(t.artist) = '')"
     };
 }
 macro_rules! no_album_from {
     () => {
-        "FROM tracks t WHERE t.removed_at IS NULL AND (t.album IS NULL OR trim(t.album) = '')"
+        "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0 AND (t.album IS NULL OR trim(t.album) = '')"
     };
 }
 macro_rules! album_from {
     () => {
         "FROM albums a JOIN artists ar ON ar.id = a.artist_id
-         WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id AND t.removed_at IS NULL)"
+         WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id AND t.removed_at IS NULL AND t.linked = 0)"
     };
 }
 macro_rules! album_no_cover {
@@ -308,7 +308,7 @@ macro_rules! album_no_genre {
     () => {
         " AND (a.genres IS NULL OR a.genres = '' OR a.genres = '[]')
          AND NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = a.id
-             AND t.removed_at IS NULL AND trim(coalesce(t.genre, '')) <> '')"
+             AND t.removed_at IS NULL AND t.linked = 0 AND trim(coalesce(t.genre, '')) <> '')"
     };
 }
 /// Songs listed only once the same file (size, length and title) sits twice
@@ -323,17 +323,17 @@ macro_rules! identical_from {
              SELECT rtrim(path, replace(replace(path, '/', ''), '\\', '')) AS folder,
                     coalesce(disc_no, 1) AS disc, track_no, size, duration_ms, lower(title) AS lt
              FROM tracks
-             WHERE removed_at IS NULL
+             WHERE removed_at IS NULL AND linked = 0
              GROUP BY folder, disc, track_no, size, duration_ms, lt HAVING count(*) > 1
          ) d ON d.size = t.size AND d.duration_ms IS t.duration_ms AND d.lt = lower(t.title)
              AND d.track_no IS t.track_no AND d.disc = coalesce(t.disc_no, 1)
              AND d.folder = rtrim(t.path, replace(replace(t.path, '/', ''), '\\', ''))
-         WHERE t.removed_at IS NULL"
+         WHERE t.removed_at IS NULL AND t.linked = 0"
     };
 }
 macro_rules! bogus_from {
     () => {
-        "FROM tracks t WHERE t.removed_at IS NULL
+        "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0
            AND (t.track_no <= 0 OR t.disc_no <= 0 OR t.duration_ms <= 0)"
     };
 }
@@ -346,7 +346,7 @@ macro_rules! bogus_detail {
 }
 macro_rules! odd_length_from {
     () => {
-        "FROM tracks t WHERE t.removed_at IS NULL AND t.duration_ms > 0
+        "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0 AND t.duration_ms > 0
            AND (t.duration_ms < 10000 OR t.duration_ms > 10800000)"
     };
 }
@@ -358,7 +358,7 @@ macro_rules! odd_length_detail {
 }
 macro_rules! low_bitrate_from {
     () => {
-        "FROM tracks t WHERE t.removed_at IS NULL AND t.duration_ms >= 10000
+        "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0 AND t.duration_ms >= 10000
            AND t.size * 8 / t.duration_ms < 96"
     };
 }
@@ -367,7 +367,7 @@ macro_rules! low_bitrate_from {
 macro_rules! no_length_header_from {
     () => {
         "FROM mp3_header_checks c JOIN tracks t ON t.id = c.track_id
-         WHERE c.missing = 1 AND t.removed_at IS NULL AND c.size = t.size AND c.mtime = t.mtime"
+         WHERE c.missing = 1 AND t.removed_at IS NULL AND t.linked = 0 AND c.size = t.size AND c.mtime = t.mtime"
     };
 }
 macro_rules! low_bitrate_detail {
@@ -407,7 +407,7 @@ macro_rules! messy_genre_where {
 macro_rules! messy_genres_from {
     () => {
         concat!(
-            "FROM tracks t WHERE t.removed_at IS NULL AND t.genre IS NOT NULL AND trim(t.genre) <> '' AND ",
+            "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0 AND t.genre IS NOT NULL AND trim(t.genre) <> '' AND ",
             messy_genre_where!()
         )
     };
@@ -426,7 +426,7 @@ macro_rules! messy_genres_detail {
 macro_rules! title_junk_from {
     () => {
         concat!(
-            "FROM tracks t WHERE t.removed_at IS NULL AND ",
+            "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0 AND ",
             junk_where!()
         )
     };
@@ -455,7 +455,7 @@ macro_rules! plain {
 macro_rules! name_mismatch_from {
     () => {
         concat!(
-            "FROM tracks t WHERE t.removed_at IS NULL AND length(trim(t.title)) > 1
+            "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0 AND length(trim(t.title)) > 1
                AND instr(",
             plain!("lower(t.path)"),
             ", ",
@@ -467,14 +467,14 @@ macro_rules! name_mismatch_from {
 macro_rules! no_lyrics_from {
     () => {
         "FROM tracks t LEFT JOIN lyrics l ON l.track_id = t.id
-         WHERE t.removed_at IS NULL
+         WHERE t.removed_at IS NULL AND t.linked = 0
            AND (l.track_id IS NULL
                 OR (l.source = 'none' AND l.instrumental = 0 AND l.promo IS NULL))"
     };
 }
 macro_rules! no_loudness_from {
     () => {
-        "FROM tracks t WHERE t.removed_at IS NULL
+        "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0
            AND t.rg_track_gain IS NULL AND t.loudness_lufs IS NULL
            AND (SELECT 1 FROM tracks o
                 WHERE o.rg_track_gain IS NOT NULL OR o.loudness_lufs IS NOT NULL LIMIT 1) IS NOT NULL"
@@ -483,7 +483,7 @@ macro_rules! no_loudness_from {
 macro_rules! ai_lyrics_from {
     () => {
         "FROM lyrics l JOIN tracks t ON t.id = l.track_id
-         WHERE t.removed_at IS NULL AND l.ai > 0"
+         WHERE t.removed_at IS NULL AND t.linked = 0 AND l.ai > 0"
     };
 }
 macro_rules! ai_lyrics_detail {
@@ -501,7 +501,7 @@ macro_rules! ai_lyrics_detail {
 macro_rules! junk_lyrics_from {
     () => {
         "FROM lyrics l JOIN tracks t ON t.id = l.track_id
-         WHERE t.removed_at IS NULL AND l.promo IS NOT NULL"
+         WHERE t.removed_at IS NULL AND t.linked = 0 AND l.promo IS NOT NULL"
     };
 }
 macro_rules! junk_lyrics_detail {
@@ -511,9 +511,9 @@ macro_rules! junk_lyrics_detail {
 }
 macro_rules! vanished_from {
     () => {
-        "FROM tracks t WHERE t.removed_at IS NOT NULL AND t.removed_at > ?
+        "FROM tracks t WHERE t.removed_at IS NOT NULL AND t.linked = 0 AND t.removed_at > ?
            AND instr(t.path, '.djinn-trash') = 0
-           AND NOT EXISTS (SELECT 1 FROM tracks a WHERE a.removed_at IS NULL
+           AND NOT EXISTS (SELECT 1 FROM tracks a WHERE a.removed_at IS NULL AND a.linked = 0
                            AND a.size = t.size AND lower(a.title) = lower(t.title))"
     };
 }
@@ -521,7 +521,7 @@ macro_rules! vanished_from {
 macro_rules! dirs_cte {
     () => {
         "WITH p AS (SELECT t.album_id, replace(t.path, '\\', '/') AS q FROM tracks t
-                    WHERE t.removed_at IS NULL AND t.album_id IS NOT NULL),
+                    WHERE t.removed_at IS NULL AND t.linked = 0 AND t.album_id IS NOT NULL),
               dirs AS (SELECT DISTINCT album_id, rtrim(q, replace(q, '/', '')) AS dir FROM p) "
     };
 }
@@ -535,7 +535,7 @@ macro_rules! split_where {
 macro_rules! cover_differs_where {
     () => {
         " AND (SELECT count(DISTINCT t.art_hash) FROM tracks t
-               WHERE t.album_id = a.id AND t.removed_at IS NULL AND t.art_hash IS NOT NULL) > 1"
+               WHERE t.album_id = a.id AND t.removed_at IS NULL AND t.linked = 0 AND t.art_hash IS NOT NULL) > 1"
     };
 }
 /// Per disc: numbers starting at 1 with holes, or one number used twice.
@@ -544,7 +544,7 @@ macro_rules! track_gaps_where {
         " AND EXISTS (SELECT 1 FROM (
               SELECT album_id, min(track_no) AS lo, max(track_no) AS hi,
                      count(DISTINCT track_no) AS uniq, count(*) AS n
-              FROM tracks WHERE removed_at IS NULL AND track_no > 0
+              FROM tracks WHERE removed_at IS NULL AND linked = 0 AND track_no > 0
               GROUP BY album_id, coalesce(disc_no, 1)) g
               WHERE g.album_id = a.id AND ((g.lo = 1 AND g.hi > g.uniq) OR g.n > g.uniq))"
     };
@@ -562,7 +562,7 @@ macro_rules! song_columns {
 }
 macro_rules! album_columns {
     () => {
-        "SELECT (SELECT t.path FROM tracks t WHERE t.album_id = a.id AND t.removed_at IS NULL
+        "SELECT (SELECT t.path FROM tracks t WHERE t.album_id = a.id AND t.removed_at IS NULL AND t.linked = 0
                  ORDER BY t.disc_no, t.track_no LIMIT 1) AS path,
                 '' AS detail, NULL AS track_id, a.id AS album_id, NULL AS title,
                 ar.name AS artist, a.title AS album, NULL AS noticed_at "
@@ -607,7 +607,7 @@ impl Store {
     pub async fn mp3s_to_check(&self, limit: i64) -> Result<Vec<Mp3ToCheck>> {
         Ok(sqlx::query_as(
             "SELECT t.id, t.path, t.size, t.mtime FROM tracks t
-             WHERE t.removed_at IS NULL AND t.codec = 'mpeg'
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND t.codec = 'mpeg'
                AND NOT EXISTS (SELECT 1 FROM mp3_header_checks c WHERE c.track_id = t.id
                                AND c.size = t.size AND c.mtime = t.mtime)
              ORDER BY t.id LIMIT ?",
@@ -650,10 +650,10 @@ impl Store {
         Ok(sqlx::query_as(
             "SELECT
                (SELECT count(*) FROM mp3_header_checks c JOIN tracks t ON t.id = c.track_id
-                WHERE t.removed_at IS NULL AND c.size = t.size AND c.mtime = t.mtime) AS checked,
-               (SELECT count(*) FROM tracks t WHERE t.removed_at IS NULL AND t.codec = 'mpeg') AS total,
+                WHERE t.removed_at IS NULL AND t.linked = 0 AND c.size = t.size AND c.mtime = t.mtime) AS checked,
+               (SELECT count(*) FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0 AND t.codec = 'mpeg') AS total,
                (SELECT count(*) FROM mp3_header_checks c JOIN tracks t ON t.id = c.track_id
-                WHERE c.missing = 1 AND t.removed_at IS NULL AND c.size = t.size
+                WHERE c.missing = 1 AND t.removed_at IS NULL AND t.linked = 0 AND c.size = t.size
                   AND c.mtime = t.mtime) AS missing",
         )
         .fetch_one(&self.pool)
@@ -673,7 +673,7 @@ impl Store {
     ) -> Result<bool> {
         let done = sqlx::query(
             "INSERT OR REPLACE INTO song_reports (track_id, user_id, reason, note, created_at)
-             SELECT id, ?, ?, ?, ? FROM tracks WHERE id = ? AND removed_at IS NULL",
+             SELECT id, ?, ?, ?, ? FROM tracks WHERE id = ? AND removed_at IS NULL AND linked = 0",
         )
         .bind(user_id)
         .bind(reason)
@@ -689,8 +689,8 @@ impl Store {
     /// (Unix ms).
     pub async fn library_changes_since(&self, since: i64) -> Result<(i64, i64)> {
         Ok(sqlx::query_as(
-            "SELECT count(*) FILTER (WHERE added_at >= ?1 AND removed_at IS NULL),
-                    count(*) FILTER (WHERE removed_at >= ?1)
+            "SELECT count(*) FILTER (WHERE added_at >= ?1 AND removed_at IS NULL AND linked = 0),
+                    count(*) FILTER (WHERE removed_at >= ?1 AND linked = 0)
              FROM tracks",
         )
         .bind(since)
@@ -738,7 +738,7 @@ impl Store {
         }
         sqlx::query(
             "DELETE FROM scan_problems WHERE kind = 'tags' AND NOT EXISTS
-             (SELECT 1 FROM tracks t WHERE t.path = scan_problems.path AND t.removed_at IS NULL)",
+             (SELECT 1 FROM tracks t WHERE t.path = scan_problems.path AND t.removed_at IS NULL AND t.linked = 0)",
         )
         .execute(&mut *tx)
         .await?;
@@ -849,7 +849,7 @@ impl Store {
     async fn artist_variants(&self) -> Result<Vec<Vec<String>>> {
         let names: Vec<String> = sqlx::query_scalar(
             "SELECT DISTINCT ar.name FROM artists ar
-             JOIN tracks t ON t.artist_id = ar.id AND t.removed_at IS NULL
+             JOIN tracks t ON t.artist_id = ar.id AND t.removed_at IS NULL AND t.linked = 0
              ORDER BY ar.name",
         )
         .fetch_all(&self.pool)
@@ -905,7 +905,7 @@ impl Store {
                 let row: Option<Row> = sqlx::query_as(
                     "SELECT a.title, ar.name AS artist,
                             (SELECT t.path FROM tracks t WHERE t.album_id = a.id
-                             AND t.removed_at IS NULL ORDER BY t.disc_no, t.track_no LIMIT 1) AS path
+                             AND t.removed_at IS NULL AND t.linked = 0 ORDER BY t.disc_no, t.track_no LIMIT 1) AS path
                      FROM albums a JOIN artists ar ON ar.id = a.artist_id WHERE a.id = ?",
                 )
                 .bind(id)
