@@ -107,6 +107,9 @@ pub struct LinkedCounts {
     pub same: i64,
     pub away: i64,
     pub gone: i64,
+    /// Songs with a kept copy, and their size in bytes.
+    pub kept: i64,
+    pub kept_bytes: i64,
 }
 
 impl Store {
@@ -226,7 +229,7 @@ impl Store {
     }
 
     /// Hides a linked server's songs: these (their ids), or with None all
-    /// of them. Away only hides shown songs; gone hides any.
+    /// of them. Away only hides shown songs with no kept copy; gone hides any.
     pub async fn hide_linked(
         &self,
         server_id: &str,
@@ -237,7 +240,8 @@ impl Store {
         let ids = their_ids.map(crate::library::json_ids);
         let changed = sqlx::query(
             "UPDATE linked_tracks SET hidden = ?1, same_as = NULL
-             WHERE server_id = ?2 AND hidden <> ?1 AND (?1 <> 'away' OR hidden = '')
+             WHERE server_id = ?2 AND hidden <> ?1
+               AND (?1 <> 'away' OR (hidden = '' AND copy_path IS NULL))
                AND (?3 IS NULL OR their_id IN (SELECT value FROM json_each(?3)))",
         )
         .bind(why.as_str())
@@ -315,7 +319,9 @@ impl Store {
                     count(*) FILTER (WHERE hidden = '') AS shown,
                     count(*) FILTER (WHERE hidden = 'same') AS same,
                     count(*) FILTER (WHERE hidden = 'away') AS away,
-                    count(*) FILTER (WHERE hidden = 'gone') AS gone
+                    count(*) FILTER (WHERE hidden = 'gone') AS gone,
+                    count(copy_path) AS kept,
+                    coalesce(sum(copy_size), 0) AS kept_bytes
              FROM linked_tracks GROUP BY server_id",
         )
         .fetch_all(&self.pool)

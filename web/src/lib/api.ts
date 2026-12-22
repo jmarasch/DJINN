@@ -10,6 +10,10 @@ import type {
   RoomList,
   NodeAudio,
   LinkList,
+  LinkKeep,
+  CopyPatterns,
+  CopySettings,
+  CopySettingsAnswer,
   LinkedServer,
   NodeList,
   Lyrics,
@@ -557,6 +561,18 @@ export const api = {
   setLinkJoining: (joinOpen: boolean) => put<void>('/links/settings', { join_open: joinOpen }),
   /** Kilobits a second for every linked server together; 0 for no limit. */
   setLinkUpload: (kbps: number) => put<void>('/links/upload', { kbps }),
+  linkCopies: () => get<CopySettingsAnswer>('/links/copies'),
+  saveLinkCopies: (settings: CopySettings) => put<void>('/links/copies', settings),
+  previewLinkCopies: (patterns: CopyPatterns) => post<{ title: string; path: string }[]>('/links/copies/preview', patterns),
+  /** Lets a linked server keep copies of this server's music, for `leaseHours` once it can't be reached (null: no end). */
+  setLinkCopiesAllowed: (id: number, allowed: boolean, leaseHours: number | null) =>
+    put<void>(`/links/${id}/copies`, { allowed, lease_hours: leaseHours }),
+  setLinkKeep: (id: number, keep: LinkKeep) => put<void>(`/links/${id}/keep`, { keep }),
+  linkKeepSize: (id: number, keep: LinkKeep) =>
+    get<{ songs: number; bytes: number; free: number | null }>(`/links/${id}/keep-size?keep=${keep}`),
+  keepChoice: (kind: 'artist' | 'album', id: number) => get<{ linked: boolean; chosen: boolean }>(`/library/keep/${kind}/${id}`),
+  setKeepChoice: (kind: 'artist' | 'album', id: number, chosen: boolean) =>
+    put<void>(`/library/keep/${kind}/${id}`, { chosen }),
   /** Asks another server to link, sharing `folders` with it. */
   askLink: (address: string, password: string, folders: string[]) =>
     post<LinkedServer>('/links', { address, password, folders }),

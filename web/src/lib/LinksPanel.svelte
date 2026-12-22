@@ -4,6 +4,8 @@
   import { api } from './api'
   import { seen } from './nodeInfo'
   import Tabs from './Tabs.svelte'
+  import LinkCopies from './LinkCopies.svelte'
+  import LinkCopiesSettings from './LinkCopiesSettings.svelte'
   import { toast } from './state.svelte'
   import type { LinkedServer, LinkList } from './types'
 
@@ -186,7 +188,6 @@
   <section class="card wide">
     <h2>{t('lk.title')}</h2>
     <p class="small muted">{t('lk.intro')}</p>
-    <p class="small muted">{t('lk.building')}</p>
     {#if failed}
       <p class="error">{t('lk.load_failed')}</p>
     {:else if list}
@@ -211,6 +212,7 @@
       <p class="small muted">{t('lk.upload_note')}</p>
     {/if}
   </section>
+  <LinkCopiesSettings />
 {:else}
   <section class="card wide">
     <h3>{t('lk.ask_title')}</h3>
@@ -324,6 +326,7 @@
             </p>
           {/if}
           {#if link.problem}<p class="small error">{link.problem}</p>{/if}
+          <LinkCopies {link} onchange={load} />
           {#if editing === link.id}
             {@render folderPicker(editFolders, (next) => (editFolders = next))}
             <div class="buttons">

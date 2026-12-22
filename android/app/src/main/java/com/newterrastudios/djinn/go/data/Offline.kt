@@ -669,6 +669,23 @@ class OfflineStore(
     }
 
     /**
+     * Deletes kept songs the server says must go: a linked server's song
+     * whose link ended, whose owner stopped allowing copies or whose lease
+     * ran out. A server too old to say leaves everything as it is.
+     */
+    suspend fun withdraw() = withContext(Dispatchers.IO) {
+        val server = account.scope ?: return@withContext
+        val kept = dao.songs(server)
+        if (kept.isEmpty()) return@withContext
+        val gone = try {
+            kept.map { it.id }.chunked(500).flatMap { api.withdrawn(it) }
+        } catch (e: ApiException) {
+            if (e.status == 404) return@withContext else throw e
+        }
+        for (id in gone) remove(id)
+    }
+
+    /**
      * Songs whose file changed on the server, to fetch again. A song missing
      * from the answer is left alone: it may only be a library drive that's
      * unplugged, and the copy still plays.

@@ -2099,6 +2099,41 @@ export interface LinkedServer {
   in_library: number
   /** Their songs left out because this library has its own copy. */
   already_yours: number
+  /** This server lets them keep copies, and for how many hours once it can't be reached (null: no end). */
+  copies_allowed: boolean
+  lease_hours: number | null
+  /** They let this server keep copies, and their lease. */
+  their_copies: boolean
+  their_lease_hours: number | null
+  /** What this server keeps of their music. */
+  keep: LinkKeep
+  /** Copies kept of their songs, and their size in bytes. */
+  kept: number
+  kept_bytes: number
+}
+
+export type LinkKeep = 'never' | 'played' | 'chosen' | 'everything'
+
+export interface CopyPatterns {
+  regular: string
+  various: string
+  soundtracks: string
+  genres: string[]
+  genre_pattern: string
+  number_letter: string
+}
+
+export interface CopySettings {
+  /** Where copies go; empty until chosen. */
+  folder: string
+  /** The most kept in all, in GB; 0 for no limit. */
+  max_gb: number
+  patterns: CopyPatterns
+}
+
+export interface CopySettingsAnswer extends CopySettings {
+  kept_bytes: number
+  free: number | null
 }
 
 export interface LinkList {

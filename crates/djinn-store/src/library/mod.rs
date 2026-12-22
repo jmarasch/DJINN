@@ -527,6 +527,7 @@ macro_rules! album_kind {
            THEN 'various' ELSE 'regular' END)"
     };
 }
+pub(crate) use album_kind;
 
 /// The order of each album sort.
 macro_rules! album_order {

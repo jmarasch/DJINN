@@ -93,6 +93,8 @@ struct Inner {
 pub struct LinkFiles {
     dir: PathBuf,
     inner: Mutex<Inner>,
+    /// Kept copies (stage 4), by song, and which were played lately.
+    copies: Mutex<(HashMap<i64, PathBuf>, HashSet<i64>)>,
     /// Something new is wanted.
     wake: Notify,
     /// A song arrived or failed for good.
@@ -104,6 +106,7 @@ impl LinkFiles {
         Self {
             dir,
             inner: Mutex::new(Inner::default()),
+            copies: Mutex::new((HashMap::new(), HashSet::new())),
             wake: Notify::new(),
             arrived: Notify::new(),
         }
@@ -115,8 +118,52 @@ impl LinkFiles {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// A linked song's fetched file, if it's here.
+    fn copies(&self) -> MutexGuard<'_, (HashMap<i64, PathBuf>, HashSet<i64>)> {
+        self.copies
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A kept copy of the song, noting it was used.
+    fn copy_of(&self, id: i64) -> Option<PathBuf> {
+        let mut copies = self.copies();
+        let path = copies.0.get(&id).cloned()?;
+        copies.1.insert(id);
+        Some(path)
+    }
+
+    /// Every kept copy, as the database lists them.
+    pub fn set_copies(&self, list: HashMap<i64, PathBuf>) {
+        self.copies().0 = list;
+    }
+
+    pub fn add_copy(&self, id: i64, path: PathBuf) {
+        self.copies().0.insert(id, path);
+    }
+
+    pub fn drop_copy(&self, id: i64) {
+        self.copies().0.remove(&id);
+    }
+
+    pub fn has_copy(&self, id: i64) -> bool {
+        self.copies().0.contains_key(&id)
+    }
+
+    /// Copies played since last asked.
+    pub fn take_used_copies(&self) -> Vec<i64> {
+        self.copies().1.drain().collect()
+    }
+
+    /// The working folder's copy (not a kept one), if fetched.
+    pub fn fetched(&self, id: i64) -> Option<PathBuf> {
+        self.lock().kept.get(&id).map(|k| k.path.clone())
+    }
+
+    /// A linked song's file, kept or fetched, if it's here.
     pub fn ready(&self, id: i64) -> Option<PathBuf> {
+        if let Some(copy) = self.copy_of(id) {
+            return Some(copy);
+        }
         let mut inner = self.lock();
         let kept = inner.kept.get_mut(&id)?;
         kept.used = Instant::now();
@@ -278,6 +325,9 @@ impl LinkFiles {
 
 impl LinkedFiles for LinkFiles {
     fn file(&self, track_id: i64) -> LinkedFile {
+        if let Some(copy) = self.copy_of(track_id) {
+            return LinkedFile::Ready(copy);
+        }
         let mut inner = self.lock();
         if let Some(kept) = inner.kept.get_mut(&track_id) {
             kept.used = Instant::now();
@@ -292,10 +342,15 @@ impl LinkedFiles for LinkFiles {
     }
 
     fn want(&self, track_ids: &[i64]) {
+        let track_ids: Vec<i64> = track_ids
+            .iter()
+            .copied()
+            .filter(|id| !self.has_copy(*id))
+            .collect();
         let mut inner = self.lock();
         let now = Instant::now();
         let mut any = false;
-        for &id in track_ids {
+        for &id in &track_ids {
             any |= Self::wish(&mut inner, id, now);
         }
         // Soonest first: these go ahead of older wishes, in this order.
@@ -309,6 +364,8 @@ impl LinkedFiles for LinkFiles {
     }
 
     fn broken(&self, track_id: i64) {
+        // A kept copy that won't play isn't used again this run.
+        self.drop_copy(track_id);
         let kept = self.lock().kept.remove(&track_id);
         if let Some(kept) = kept {
             let _ = std::fs::remove_file(kept.path);
@@ -354,8 +411,15 @@ async fn fetch_loop(state: AppState) {
             () = files.wake.notified() => {}
             Some(done) = tasks.join_next(), if !tasks.is_empty() => {
                 if let Ok((id, result)) = done {
+                    let fetched = result.as_ref().ok().map(|(path, _, _)| path.clone());
                     if files.finish(id, result) {
                         files.arrived.notify_one();
+                    }
+                    if let Some(path) = fetched {
+                        let state = state.clone();
+                        tokio::spawn(async move {
+                            crate::link_copies::keep_played(&state, id, &path).await;
+                        });
                     }
                 }
             }
@@ -433,6 +497,30 @@ async fn write_body(
         anyhow::bail!("empty");
     }
     Ok(size)
+}
+
+/// How long a phone waits for a linked song to be fetched before it plays.
+const PHONE_WAIT: Duration = Duration::from_secs(45);
+
+/// A song's file to send to a phone or app: the library's own, or a linked
+/// server's (kept, fetched, or fetched now, waiting a little for it).
+pub async fn song_file(state: &AppState, id: i64) -> anyhow::Result<Option<PathBuf>> {
+    if let Some(path) = state.store.track_path(id).await? {
+        return Ok(Some(PathBuf::from(path)));
+    }
+    if state.store.linked_among(&[id]).await?.is_empty() {
+        return Ok(None);
+    }
+    let files = &state.link_files;
+    let deadline = Instant::now() + PHONE_WAIT;
+    loop {
+        match files.file(id) {
+            LinkedFile::Ready(path) => return Ok(Some(path)),
+            LinkedFile::Failed => return Ok(None),
+            LinkedFile::Coming if Instant::now() >= deadline => return Ok(None),
+            LinkedFile::Coming => tokio::time::sleep(Duration::from_millis(250)).await,
+        }
+    }
 }
 
 /// Files for songs: the library's own, and linked songs already fetched.

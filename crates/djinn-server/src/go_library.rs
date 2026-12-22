@@ -50,6 +50,7 @@ pub fn router() -> Router<AppState> {
         .route("/go/blocks/{kind}/{reference}", put(block).delete(unblock))
         .route("/go/plays", post(played))
         .route("/go/offline/versions", post(offline_versions))
+        .route("/go/offline/withdrawn", post(offline_withdrawn))
         .route("/go/offline-suggested", get(offline_suggested))
         .route("/go/history", get(history))
         .route("/go/year", get(crate::go_year::year))
@@ -292,6 +293,22 @@ async fn offline_versions(
         ));
     }
     Ok(Json(state.store.track_versions(&body.ids).await?))
+}
+
+/// Of the songs a device keeps, those it must delete: a linked server's
+/// whose link ended, whose owner stopped allowing copies or whose lease ran
+/// out.
+async fn offline_withdrawn(
+    _: GoUser,
+    State(state): State<AppState>,
+    Json(body): Json<SongIds>,
+) -> ApiResult<Json<Vec<i64>>> {
+    if body.ids.len() > 50_000 {
+        return Err(ApiError::bad_request(
+            "ask about at most 50,000 songs at once",
+        ));
+    }
+    Ok(Json(state.store.withdrawn_linked(&body.ids).await?))
 }
 
 /// What's worth keeping on a device: most played first, then liked.

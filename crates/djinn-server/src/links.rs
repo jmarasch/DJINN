@@ -228,6 +228,18 @@ struct ListedLink {
     /// library has its own copy.
     in_library: i64,
     already_yours: i64,
+    /// This side lets the other keep copies, and for how long (hours, None
+    /// for no end) once this side can't be reached.
+    copies_allowed: bool,
+    lease_hours: Option<i64>,
+    /// The other side lets this one keep copies, and its lease.
+    their_copies: bool,
+    their_lease_hours: Option<i64>,
+    /// What this side keeps of the other's music.
+    keep: String,
+    /// Copies kept of their songs, and their size.
+    kept: i64,
+    kept_bytes: i64,
 }
 
 fn listed(link: Link, own: Option<&(String, String)>) -> ListedLink {
@@ -261,6 +273,13 @@ fn listed(link: Link, own: Option<&(String, String)>) -> ListedLink {
         last_heard: link.last_heard,
         reachable,
         problem: link.problem,
+        copies_allowed: link.copies_allowed,
+        lease_hours: link.lease_hours,
+        their_copies: link.their_copies,
+        their_lease_hours: link.their_lease_hours,
+        keep: link.keep,
+        kept: 0,
+        kept_bytes: 0,
         in_library: 0,
         already_yours: 0,
     }
@@ -307,6 +326,8 @@ async fn list(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<Lin
                 let mut listed = listed(l, own.as_ref());
                 listed.in_library = shown;
                 listed.already_yours = same;
+                listed.kept = music.map_or(0, |c| c.kept);
+                listed.kept_bytes = music.map_or(0, |c| c.kept_bytes);
                 listed
             })
             .collect(),
@@ -834,12 +855,20 @@ struct MeAnswer {
     /// Changes whenever what's shared does (`link_catalog`).
     #[serde(default)]
     catalog: Option<String>,
+    /// The asker may keep copies of this side's music.
+    #[serde(default)]
+    copies: bool,
+    /// How long those copies last once this side can't be reached, in
+    /// hours; None for no end.
+    #[serde(default)]
+    lease_hours: Option<i64>,
 }
 
 async fn me(
     State(state): State<AppState>,
     LinkAuth(link): LinkAuth,
 ) -> ApiResult<(StatusCode, Json<MeAnswer>)> {
+    let copies_allowed = link.status == "linked" && link.copies_allowed;
     let (folders, songs, catalog) = if link.status == "linked" {
         let (folders, songs, stamp) = sharing(&state, &link).await?;
         (folders, songs, Some(stamp))
@@ -861,6 +890,8 @@ async fn me(
             folders,
             songs,
             catalog,
+            copies: copies_allowed,
+            lease_hours: link.lease_hours,
         }),
     ))
 }
@@ -1070,6 +1101,15 @@ pub async fn check(state: &AppState, link: &Link) -> anyhow::Result<Duration> {
             answer.songs,
         )
         .await?;
+    if answer.copies != link.their_copies || answer.lease_hours != link.their_lease_hours {
+        state
+            .store
+            .set_their_copies(link.id, answer.copies, answer.lease_hours)
+            .await?;
+        if !answer.copies && link.their_copies {
+            crate::link_copies::wake(state);
+        }
+    }
     crate::link_catalog::reached(state, link, answer.catalog.as_deref()).await;
     Ok(CHECK_LINKED)
 }
@@ -1530,6 +1570,42 @@ mod tests {
         check(&a, &a_link).await.unwrap();
         assert_eq!(a.store.linked_counts().await.unwrap()[0].shown, 1);
 
+        // B lets A keep copies; A keeps songs as they play.
+        b.store
+            .set_link_copies(b_link.id, true, Some(24))
+            .await
+            .unwrap();
+        let a_link = a.store.links().await.unwrap().remove(0);
+        check(&a, &a_link).await.unwrap();
+        let a_link = a.store.links().await.unwrap().remove(0);
+        assert!(a_link.their_copies);
+        assert_eq!(a_link.their_lease_hours, Some(24));
+        a.store.set_link_keep(a_link.id, "played").await.unwrap();
+        let copies = a_dir.join("copies");
+        std::fs::create_dir_all(copies.join("K")).unwrap();
+        std::fs::write(copies.join("K").join("mine.txt"), b"hand made").unwrap();
+        a.store
+            .set_setting(
+                crate::link_copies::COPIES_SETTING,
+                &serde_json::json!({ "folder": copies.to_string_lossy() }).to_string(),
+            )
+            .await
+            .unwrap();
+        crate::link_copies::keep_played(&a, theirs.track_id, &path).await;
+        let kept_copy = copies
+            .join("K")
+            .join("Kitchen Band")
+            .join("First")
+            .join("Only Here.flac");
+        assert_eq!(std::fs::read(&kept_copy).unwrap(), sound);
+        assert_eq!(a.link_files.ready(theirs.track_id), Some(kept_copy.clone()));
+        // The copy keeps the song while B is away.
+        let mut away = a.store.links().await.unwrap().remove(0);
+        away.last_contact = Some(0);
+        crate::link_catalog::unreachable(&a, &away).await;
+        let counts = a.store.linked_counts().await.unwrap();
+        assert_eq!((counts[0].shown, counts[0].away, counts[0].kept), (1, 0, 1));
+
         // B stops sharing: gone at A's next check-in.
         b.store.set_link_shared(b_link.id, "[]").await.unwrap();
         let a_link = a.store.links().await.unwrap().remove(0);
@@ -1538,6 +1614,12 @@ mod tests {
         fetched(&a, a_link.id, &before).await;
         let counts = a.store.linked_counts().await.unwrap();
         assert_eq!((counts[0].shown, counts[0].gone), (0, 2));
+        // A song no longer shared: its copy goes, nothing else does.
+        crate::link_copies::round(&a).await.unwrap();
+        assert!(!kept_copy.exists());
+        assert!(!copies.join("K").join("Kitchen Band").exists());
+        assert!(copies.join("K").join("mine.txt").exists());
+        assert!(a.link_files.ready(theirs.track_id).is_none());
 
         // Shared again, then the link ends.
         b.store.set_link_shared(b_link.id, &shared_b).await.unwrap();

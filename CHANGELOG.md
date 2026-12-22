@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Linked servers
+
+- **Link with a friend's or roommate's DJINN** in **Admin > Linked Servers**, on the same home network or a VPN like Tailscale. Both screens show the same code, and both admins accept with their password. Each side picks which library folders it shares, and nothing on either side can be changed from the other.
+- **Their music shows in your library** with their covers, and plays at your parties, in every room, on nodes and casts, and in DJINN GO and phone apps. Albums you both have show as one, and when you both have a song yours plays. Guests aren't told where a song comes from.
+- **Songs are fetched a little before their turn,** so a short dropout doesn't stop the music, and a song that isn't there yet lets the next one go first. When the other DJINN is off, its songs disappear until it's back.
+- **Upload limit:** cap how fast linked servers may download your songs.
+- **Keep copies** (off by default): the music's owner allows copies and picks how long they last once their DJINN can't be reached; the other side keeps songs that play, chosen artists and albums (**Keep Copies** on their pages) or everything it lacks, as plain files in a folder of its own, laid out by patterns for albums, various artists, soundtracks and genres like Classical, within a size limit. Copies, and songs downloaded to phones, go when the link ends, the owner stops allowing them or the time runs out.
+- A new guide page, **Linked servers**, explains it all.
+
 ## 2026.12.17 (December 17, 2026)
 
 ### Playing screen

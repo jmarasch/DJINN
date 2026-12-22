@@ -1387,11 +1387,14 @@ async fn stream(
         .track(id)
         .await?
         .ok_or_else(|| Failure::not_found("song"))?;
-    let path = state
-        .store
-        .track_path(id)
+    if download && !state.store.may_keep_on_device(id).await? {
+        return Err(Failure::new(50, "this song can't be downloaded"));
+    }
+    let path = crate::link_files::song_file(state, id)
         .await?
-        .ok_or_else(|| Failure::not_found("song"))?;
+        .ok_or_else(|| Failure::not_found("song"))?
+        .to_string_lossy()
+        .into_owned();
     // Apps don't have sessions: each app on each address counts as one
     // device.
     let app = format!(

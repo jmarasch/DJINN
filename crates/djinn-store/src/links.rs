@@ -36,6 +36,17 @@ pub struct Link {
     /// The other server's catalog as last fetched ('' never).
     #[serde(skip)]
     pub catalog: String,
+    /// The other side may keep copies of this side's music.
+    pub copies_allowed: bool,
+    /// How long its copies last once this side can't be reached, in hours
+    /// (None: no end).
+    pub lease_hours: Option<i64>,
+    /// The other side lets this one keep copies, as it last said.
+    pub their_copies: bool,
+    pub their_lease_hours: Option<i64>,
+    /// What this side keeps of the other's music: never, played, chosen or
+    /// everything.
+    pub keep: String,
 }
 
 /// A new link, as one side or the other starts it.
@@ -66,7 +77,8 @@ pub enum Asked {
 macro_rules! link_columns {
     () => {
         "id, server_id, name, address, fingerprint, own_secret, their_secret_hash, status, shared,
-         their_folders, their_songs, version, requested_at, linked_at, last_contact, last_heard, problem, catalog"
+         their_folders, their_songs, version, requested_at, linked_at, last_contact, last_heard, problem, catalog,
+         copies_allowed, lease_hours, their_copies, their_lease_hours, keep"
     };
 }
 

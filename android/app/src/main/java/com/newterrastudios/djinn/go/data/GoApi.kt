@@ -334,6 +334,11 @@ class GoApi(private val account: Account) {
     suspend fun setTap(tap: String) = write("PUT", "/api/go/prefs", TapChange(tap))
     suspend fun setRadioWander(wander: String) = write("PUT", "/api/go/prefs", WanderChange(wander))
 
+    /** Of these kept songs, those to delete: a linked server's whose link or lease ended. */
+    suspend fun withdrawn(ids: List<Long>): List<Long> = withContext(Dispatchers.IO) {
+        json.decodeFromString(send("POST", "/api/go/offline/withdrawn", json.encodeToString(VersionQuery(ids))))
+    }
+
     suspend fun versions(ids: List<Long>): List<SongVersion> = withContext(Dispatchers.IO) {
         json.decodeFromString(send("POST", "/api/go/offline/versions", json.encodeToString(VersionQuery(ids))))
     }

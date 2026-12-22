@@ -331,6 +331,7 @@ pub(crate) async fn reached(state: &AppState, link: &Link, catalog: Option<&str>
 /// Called when a check-in couldn't reach the other server: once it's been
 /// away a while, its songs hide.
 pub(crate) async fn unreachable(state: &AppState, link: &Link) {
+    crate::link_copies::wake(state);
     if link.status != "linked" {
         return;
     }
@@ -361,6 +362,7 @@ pub(crate) async fn ended(state: &AppState, server_id: &str) {
         kept.clear();
     }
     state.link_files.forget_server(server_id);
+    crate::link_copies::wake(state);
     match state.store.hide_linked(server_id, None, Hidden::Gone).await {
         Ok(0) => {}
         Ok(_) => after_change(state).await,
@@ -465,6 +467,7 @@ pub async fn check_copies(state: &AppState) -> anyhow::Result<bool> {
 /// After linked songs came, went or changed: album and artist pictures
 /// and years, genres, the smart mix and every open page catch up.
 async fn after_change(state: &AppState) {
+    crate::link_copies::wake(state);
     if let Err(e) = state.store.refresh_artwork().await {
         tracing::warn!(error = %e, "couldn't refresh albums after linked songs changed");
     }

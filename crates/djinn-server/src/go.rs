@@ -452,6 +452,7 @@ const ROUTES: &[(Method, &str, Access)] = &[
     (Method::GET, "/api/go/play/*", Access::Listener),
     (Method::GET, "/api/go/offline/*", Access::Listener),
     (Method::POST, "/api/go/offline/versions", Access::Listener),
+    (Method::POST, "/api/go/offline/withdrawn", Access::Listener),
     (Method::GET, "/api/go/offline-suggested", Access::Listener),
     (Method::GET, "/api/go/home", Access::Listener),
     (Method::GET, "/api/go/address", Access::Setup),
@@ -706,13 +707,10 @@ async fn play(
         .track(id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let path = state
-        .store
-        .track_path(id)
+    let path = crate::link_files::song_file(&state, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
     let permissions = state.store.permissions(&me.user).await?;
-    let path = PathBuf::from(path);
     let mime = if convert {
         "audio/mpeg"
     } else {
@@ -809,13 +807,13 @@ async fn offline_link(
         .track(id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let path = PathBuf::from(
-        state
-            .store
-            .track_path(id)
-            .await?
-            .ok_or_else(ApiError::not_found)?,
-    );
+    // A linked server's song only while its owner allows copies.
+    if !state.store.may_keep_on_device(id).await? {
+        return Err(ApiError::forbidden());
+    }
+    let path = crate::link_files::song_file(&state, id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let version = state
         .store
         .track_versions(&[id])

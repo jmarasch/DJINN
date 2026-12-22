@@ -15,10 +15,10 @@ use crate::state::AppState;
 use crate::{
     accounts, ai, ai_listener, ai_work, audio_api, auth, backup, cast_api, compare, convert,
     duplicates, editable, editor_api, editor_files, editor_import, editor_lookup, editor_lyrics,
-    folders, go, go_library, identify_api, library_api, likes_api, link_catalog, link_files, links,
-    lyrics, lyrics_import, mood_api, nodes, party_api, player_api, playlist_api, playlist_import,
-    problems_api, protected, quarantine, rooms_api, scheduled_check, smart, sse, stats_api,
-    submissions, system_api, tv_api, two_step, update, wishes_api,
+    folders, go, go_library, identify_api, library_api, likes_api, link_catalog, link_copies,
+    link_files, links, lyrics, lyrics_import, mood_api, nodes, party_api, player_api, playlist_api,
+    playlist_import, problems_api, protected, quarantine, rooms_api, scheduled_check, smart, sse,
+    stats_api, submissions, system_api, tv_api, two_step, update, wishes_api,
 };
 
 pub fn router() -> Router<AppState> {
@@ -52,6 +52,7 @@ pub fn router() -> Router<AppState> {
         .merge(links::router())
         .merge(link_catalog::router())
         .merge(link_files::router())
+        .merge(link_copies::router())
         .merge(crate::visuals::router())
         .merge(crate::milkdrop::router())
         .merge(crate::milkdrop::go_router())
