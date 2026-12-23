@@ -1,7 +1,8 @@
 // The visualizer a node draws on its own screen, from what its speaker plays
 // (`/api/node/levels`). Bars, Ring, Mirror and Wave follow DJINN GO for
-// Android's shapes; Spectrogram, Scope, Mountain, VU, Circle and Particles
-// are the node's own. The shader styles are in `nodeGlVisual.ts`.
+// Android's shapes; Spectrogram, Scope, Mountain, VU, Circle, Particles,
+// Terrain, Flyover, Rain and Snow are the node's own (DJINN GO for Android draws
+// them too, in `MoreVisuals.kt`: change both). The shader styles are in `nodeGlVisual.ts`.
 
 export type ShapeStyle =
   | 'bars'
@@ -16,6 +17,8 @@ export type ShapeStyle =
   | 'particles'
   | 'terrain'
   | 'flyover'
+  | 'rain'
+  | 'snow'
 export type GlStyle = 'warp' | 'tunnel' | 'plasma' | 'kaleidoscope' | 'nebula' | 'stars'
 /** A MilkDrop preset (`milk:<name>`), drawn in the MilkDrop frame. */
 export type MilkStyle = `milk:${string}`
@@ -175,6 +178,66 @@ const FLYOVER_SIZE = 22
 const FLYOVER_HEIGHT = 4
 const FLYOVER_TURN_SECS = 90
 
+/** Rain and Snow: the most drops and flakes at once, how long a splash
+ * lasts, and how long lightning lights the sky. */
+const RAIN_MOST = 1200
+const SNOW_MOST = 900
+const SPLASH_SECS = 0.45
+const FLASH_SECS = 0.55
+/** How often Rain's lightning may strike (a look's setting). */
+export type Lightning = 'off' | 'rare' | 'hard' | 'often'
+export const LIGHTNINGS: Lightning[] = ['off', 'rare', 'hard', 'often']
+/** Rain's and Snow's gusts (a look's setting): bars between them, 0 for
+ * none, and how hard they blow, 0.25 to 3. */
+export const GUST_EVERY = [0, 1, 2, 4, 8]
+export const GUST_STRENGTH_LEAST = 0.25
+export const GUST_STRENGTH_MOST = 3
+/** For each, the least time (ms) between strikes on the hardest beats, and
+ * after a strike before a clearly harder beat's. */
+const STRIKE_GAPS: Record<Exclude<Lightning, 'off'>, [number, number]> = {
+  rare: [20_000, 6_000],
+  hard: [8_000, 2_000],
+  often: [3_000, 1_000],
+}
+/** Lightning strikes on the hardest beats: one within `STRIKE_NEAR` of the
+ * hardest lately, or one `STRIKE_RISE` harder (a drop after a build), which
+ * waits less. That memory fades by `STRIKE_FADE` a second, so after a loud
+ * stretch the quieter part's own big beats strike too. */
+const STRIKE_NEAR = 0.01
+const STRIKE_RISE = 0.05
+const STRIKE_FADE = 0.01
+/** Beats to a bar. Beats further apart or closer than these aren't taken
+ * as the tempo. */
+const BAR_BEATS = 4
+const TEMPO_SLOWEST_MS = 1500
+const TEMPO_FASTEST_MS = 250
+/** Rain always leans `RAIN_LEAN` across for each step down. On the first
+ * beat of each bar a gust changes the direction of the fall for a moment:
+ * from a random side (against the lean more often than not), up to
+ * `RAIN_GUST` across, rising and easing back over `GUST_BEATS` beats. */
+const RAIN_LEAN = 0.12
+const RAIN_GUST = 0.4
+const GUST_BEATS = 2
+/** Snow always drifts `SNOW_LEAN` of the height a second one way. Each
+ * bar's gust blows from a random side, up to `SNOW_GUST` of the height a
+ * second by the bass, and eases away. */
+const SNOW_LEAN = 0.05
+const SNOW_GUST = 0.3
+/** How often a gust blows against the lean rather than with it. */
+const GUST_AGAINST = 0.65
+
+/** A gust's push: a random side (against the lean `GUST_AGAINST` of the
+ * time) and strength, from -1 to 1 with the lean positive. */
+function gustPush(): number {
+  return (Math.random() < GUST_AGAINST ? -1 : 1) * (0.35 + Math.random() * 0.65)
+}
+/** Snow's drift along the bottom: columns across, its tallest (a share of
+ * the height), and how fast it melts (shares a second, more when quiet). */
+const DRIFT_COLS = 96
+const DRIFT_MOST = 0.1
+const MELT = 0.001
+const MELT_QUIET = 0.006
+
 /** How long rainbow colors take to go all the way around. */
 const RAINBOW_MS = 30_000
 
@@ -212,6 +275,43 @@ interface Spark {
   size: number
 }
 
+interface Drop {
+  x: number
+  y: number
+  speed: number
+  length: number
+  width: number
+  /** Where it lands: near drops lower on the screen. */
+  ground: number
+  color: string
+}
+
+interface Splash {
+  x: number
+  y: number
+  age: number
+  size: number
+  color: string
+}
+
+interface Flake {
+  x: number
+  y: number
+  speed: number
+  size: number
+  /** Near flakes (1) are bigger, faster and blown further than far ones. */
+  depth: number
+  /** Where it is in its own side to side swing, how fast and how far it
+   * swings, how much the wind moves it, and its own wandering about. */
+  phase: number
+  sway: number
+  reach: number
+  catches: number
+  wander: number
+  color: string
+  alpha: number
+}
+
 /** Draws the shape styles on a 2D canvas, keeping what some need between
  * frames (the spectrogram's picture, the sparks). */
 export class ShapeVisual {
@@ -234,6 +334,38 @@ export class ShapeVisual {
    * turn). Beats' ripples are shared with Terrain. */
   private pillars: number[] = []
   private orbit = 0
+  /** Rain's lightning (a look's setting). */
+  lightning: Lightning = 'hard'
+  /** Rain's and Snow's gusts: bars between them (0 for none) and how hard
+   * they blow (looks' settings). */
+  gustEvery = 1
+  gustStrength = 1
+  /** Rain and Snow: the drops and flakes falling, rain's splashes, snow's
+   * drift, how many are owed since the last frame, and the weights for
+   * where they start. */
+  private drops: Drop[] = []
+  private splashes: Splash[] = []
+  private flakes: Flake[] = []
+  private drift: number[] = new Array(DRIFT_COLS).fill(0)
+  private owed = 0
+  private weights: number[] = []
+  /** Beats: whether this one was counted, when the last came, and the time
+   * between them (the tempo); Rain's last gust and its push; Snow's gust
+   * (signed: its side and strength) and how far the wind has followed it. */
+  private beatHeld = false
+  private beatCount = 0
+  private rainGustAt = -Infinity
+  private rainPush = 0
+  private beatAt = -Infinity
+  private beatMs = 500
+  private gust = 0
+  private gustNow = 0
+  /** Lightning: the hardest beat lately, how much flash is left, when it
+   * struck, and the bolt's lines as x, y pairs. */
+  private beatPeak = 0
+  private flash = 0
+  private struckAt = -Infinity
+  private bolt: number[][] = []
 
   constructor(
     private ctx: CanvasRenderingContext2D,
@@ -266,6 +398,8 @@ export class ShapeVisual {
     if (this.style === 'circle') return this.circle(sound, now)
     if (this.style === 'terrain') return this.terrain(sound, elapsed)
     if (this.style === 'flyover') return this.flyover(sound, elapsed)
+    if (this.style === 'rain') return this.rain(sound, elapsed)
+    if (this.style === 'snow') return this.snow(sound, elapsed)
     if (this.style === 'ring') return this.ring(sound)
     this.bars(sound)
   }
@@ -757,6 +891,305 @@ export class ShapeVisual {
     }
   }
 
+  /** The beat, for Rain and Snow: whether one just came and whether it
+   * starts a bar that gusts (as often as the look says), keeping the tempo
+   * for the gusts. */
+  private weather(sound: Smoother): { beat: boolean; bar: boolean } {
+    const beat = sound.beat > 0.95 && !this.beatHeld
+    this.beatHeld = sound.beat > 0.95
+    let bar = false
+    if (beat) {
+      const every = Math.round(this.gustEvery)
+      bar = every > 0 && this.beatCount % (BAR_BEATS * every) === 0
+      this.beatCount++
+      const gap = this.now - this.beatAt
+      if (gap >= TEMPO_FASTEST_MS && gap <= TEMPO_SLOWEST_MS) this.beatMs += (gap - this.beatMs) * 0.25
+      this.beatAt = this.now
+    }
+    return { beat, bar }
+  }
+
+  /** Overall loudness, 0 to 1, from the two meters. */
+  private volume(sound: Smoother): number {
+    return Math.min(1, ((sound.needles[0] ?? 0) + (sound.needles[1] ?? 0)) / 2)
+  }
+
+  /** Picks where drops or flakes start (0 to 1, low notes on the left) and
+   * how busy the sound is there (0 to 1): mostly where it's strongest
+   * against the rest, hardly any where it's quiet. */
+  private placer(bands: number[]): () => { position: number; busy: number } {
+    const count = bands.length
+    if (!count) return () => ({ position: Math.random(), busy: 0 })
+    let low = Infinity
+    let high = 0
+    for (const b of bands) {
+      low = Math.min(low, b)
+      high = Math.max(high, b)
+    }
+    const spread = Math.max(0.05, high - low)
+    const weights = this.weights
+    weights.length = count
+    let total = 0
+    for (let i = 0; i < count; i++) {
+      const busy = (bands[i] - low) / spread
+      weights[i] = 0.03 + busy * busy * busy
+      total += weights[i]
+    }
+    return () => {
+      let pick = Math.random() * total
+      let i = 0
+      for (; i < count - 1; i++) {
+        pick -= weights[i]
+        if (pick <= 0) break
+      }
+      return { position: (i + Math.random()) / count, busy: (bands[i] - low) / spread }
+    }
+  }
+
+  /** Rain's lightning: on the hardest beats, as often as the look allows,
+   * a flash of the sky with two flickers and a jagged bolt. */
+  private lightningFor(sound: Smoother, beat: boolean, elapsed: number) {
+    const ctx = this.ctx
+    const { width, height } = ctx.canvas
+    const scale = Math.min(width, height)
+    this.beatPeak = Math.max(0, this.beatPeak - STRIKE_FADE * elapsed)
+    if (beat) {
+      if (this.lightning !== 'off') {
+        const [gap, harderGap] = STRIKE_GAPS[this.lightning]
+        const since = this.now - this.struckAt
+        const top = sound.bass >= this.beatPeak - STRIKE_NEAR && since > gap
+        const harder = sound.bass > this.beatPeak + STRIKE_RISE && since > harderGap
+        if (top || harder) {
+          this.flash = 1
+          this.struckAt = this.now
+          this.bolt = makeBolt(width, height)
+        }
+      }
+      this.beatPeak = Math.max(this.beatPeak, sound.bass)
+    }
+    this.flash = Math.max(0, this.flash - elapsed / FLASH_SECS)
+    if (this.flash <= 0) return
+    // A bright strike, a dip, a second flicker, then it fades.
+    const t = 1 - this.flash
+    const flicker = t < 0.12 ? 1 : t < 0.22 ? 0.3 : t < 0.32 ? 0.85 : (1 - t) * 0.9
+    ctx.fillStyle = `rgb(200 215 255 / ${0.35 * flicker})`
+    ctx.fillRect(0, 0, width, height)
+    ctx.lineJoin = 'round'
+    ctx.lineCap = 'round'
+    for (const [wide, light] of [
+      [scale * 0.012, 0.25],
+      [scale * 0.004, 1],
+    ]) {
+      ctx.strokeStyle = `rgb(235 240 255 / ${light * flicker})`
+      ctx.lineWidth = wide
+      for (const line of this.bolt) {
+        ctx.beginPath()
+        ctx.moveTo(line[0], line[1])
+        for (let i = 2; i < line.length; i += 2) ctx.lineTo(line[i], line[i + 1])
+        ctx.stroke()
+      }
+    }
+  }
+
+  /** A drop's color: blue grey, or the rainbow by pitch when colors turn;
+   * brighter where the sound is busy. */
+  private rainColor(position: number, depth: number, busy: number): string {
+    const alpha = (0.25 + depth * 0.5) * (0.55 + 0.45 * busy)
+    if (this.rainbow) return this.hue(position * 0.8 + 0.55, 50 + depth * 15 + busy * 15, alpha)
+    return `hsl(${Math.round(200 + position * 40)} 35% ${Math.round(50 + depth * 20 + busy * 15)}% / ${alpha})`
+  }
+
+  /** Rain falling harder as the music gets louder, mostly where the sound
+   * is busiest (low notes on the left, high on the right), heavier drops
+   * when loud, always leaning one way with a gust on each bar that leans it
+   * further for a moment, splashing along the bottom, and lightning on the
+   * hardest beats. */
+  private rain(sound: Smoother, elapsed: number) {
+    const ctx = this.ctx
+    const { width, height } = ctx.canvas
+    const scale = Math.min(width, height)
+    const { beat, bar } = this.weather(sound)
+    if (bar) {
+      this.rainGustAt = this.now
+      this.rainPush = gustPush()
+    }
+    const gustAge = (this.now - this.rainGustAt) / (this.beatMs * GUST_BEATS)
+    const wind = RAIN_LEAN + (gustAge < 1 ? RAIN_GUST * this.gustStrength * this.rainPush * Math.sin(Math.PI * gustAge) : 0)
+    this.lightningFor(sound, beat, elapsed)
+
+    // A drizzle when quiet, a downpour when loud, a burst on each beat.
+    const loud = average(sound.bands)
+    const size = 0.55 + this.volume(sound) * 1.3
+    const place = this.placer(sound.bands)
+    this.owed += elapsed * (30 + loud * loud * 1400) + (beat ? 40 : 0)
+    while (this.owed >= 1 && this.drops.length < RAIN_MOST) {
+      this.owed -= 1
+      const { position, busy } = place()
+      const depth = 0.35 + Math.random() * 0.65
+      const length = height * (0.025 + Math.random() * 0.03) * (0.5 + depth) * size * (0.8 + 0.4 * busy)
+      const ground = height * (0.86 + depth * 0.12)
+      this.drops.push({
+        // Started upwind, so it lands near its place.
+        x: position * width - wind * (ground + length),
+        y: -length,
+        speed: height * (0.9 + Math.random() * 0.4) * (0.6 + depth * 0.6) * (1 + sound.slowBass * 0.5),
+        length,
+        width: Math.max(1, scale * 0.0012 * (0.5 + depth) * size),
+        ground,
+        color: this.rainColor(position, depth, busy),
+      })
+    }
+    if (this.drops.length >= RAIN_MOST) this.owed = 0
+
+    ctx.lineCap = 'round'
+    this.drops = this.drops.filter((drop) => {
+      drop.y += drop.speed * elapsed
+      drop.x += drop.speed * elapsed * wind
+      if (drop.y >= drop.ground) {
+        if (this.splashes.length < 400) {
+          this.splashes.push({ x: drop.x, y: drop.ground, age: 0, size: drop.width * 12, color: drop.color })
+        }
+        return false
+      }
+      ctx.strokeStyle = drop.color
+      ctx.lineWidth = drop.width
+      ctx.beginPath()
+      ctx.moveTo(drop.x - wind * drop.length, drop.y - drop.length)
+      ctx.lineTo(drop.x, drop.y)
+      ctx.stroke()
+      return true
+    })
+
+    // Splashes: a ring spreading out flat, fading as it goes.
+    ctx.lineWidth = Math.max(1, scale * 0.0015)
+    this.splashes = this.splashes.filter((splash) => {
+      splash.age += elapsed
+      const t = splash.age / SPLASH_SECS
+      if (t >= 1) return false
+      const across = splash.size * (0.3 + t)
+      ctx.globalAlpha = (1 - t) * 0.8
+      ctx.strokeStyle = splash.color
+      ctx.beginPath()
+      ctx.ellipse(splash.x, splash.y, across, across * 0.28, 0, 0, 2 * Math.PI)
+      ctx.stroke()
+      return true
+    })
+    ctx.globalAlpha = 1
+  }
+
+  /** A flake's color: white with a touch of blue, or soft rainbow tints by
+   * pitch when colors turn. */
+  private snowColor(position: number, depth: number): string {
+    if (this.rainbow) return this.hue(position * 0.8 + 0.55, 78 + depth * 10)
+    return `hsl(210 40% ${Math.round(86 + depth * 12)}%)`
+  }
+
+  /** Snow drifting down, more as the music gets louder and mostly where
+   * the sound is busiest, bigger flakes when loud, always drifting one way
+   * with a gust from a random side on each bar, each flake swinging and
+   * wandering in its own way, twinkling with the high notes, and building a drift along the
+   * bottom that melts when it's quiet. */
+  private snow(sound: Smoother, elapsed: number) {
+    const ctx = this.ctx
+    const { width, height } = ctx.canvas
+    const scale = Math.min(width, height)
+    const { bar } = this.weather(sound)
+    if (bar) this.gust = gustPush() * Math.min(1, 0.4 + sound.bass)
+    this.gust *= Math.exp(-elapsed * 1.2)
+    // The wind follows the gust smoothly, so the snow turns rather than
+    // jumps.
+    this.gustNow += (this.gust - this.gustNow) * Math.min(1, elapsed * 3)
+    const loud = average(sound.bands)
+    const size = 0.55 + this.volume(sound) * 1.3
+    const place = this.placer(sound.bands)
+
+    this.owed += elapsed * (6 + loud * loud * 320)
+    while (this.owed >= 1 && this.flakes.length < SNOW_MOST) {
+      this.owed -= 1
+      const { position, busy } = place()
+      const depth = 0.3 + Math.random() * 0.7
+      const radius = scale * (0.0025 + Math.random() * 0.004) * (0.5 + depth) * size * (0.8 + 0.4 * busy)
+      this.flakes.push({
+        x: position * width,
+        y: -radius,
+        speed: height * (0.05 + Math.random() * 0.05) * (0.5 + depth),
+        size: radius,
+        depth,
+        phase: Math.random() * 2 * Math.PI,
+        sway: 0.4 + Math.random() * 1.6,
+        reach: scale * (0.01 + Math.random() * 0.04) * depth,
+        catches: 0.5 + Math.random(),
+        wander: 0,
+        color: this.snowColor(position, depth),
+        alpha: (0.35 + depth * 0.55) * (0.6 + 0.4 * busy),
+      })
+    }
+    if (this.flakes.length >= SNOW_MOST) this.owed = 0
+
+    // The drift melts, faster when it's quiet, and settles into a smooth
+    // bank.
+    const drift = this.drift
+    const melt = elapsed * (MELT + MELT_QUIET * (1 - loud))
+    for (let i = 0; i < DRIFT_COLS; i++) drift[i] = Math.max(0, drift[i] - melt)
+    const settle = Math.min(1, elapsed * 2)
+    for (let i = 1; i < DRIFT_COLS - 1; i++) drift[i] += ((drift[i - 1] + drift[i + 1]) / 2 - drift[i]) * settle
+    const surface = (x: number) => {
+      const col = Math.min(DRIFT_COLS - 1, Math.max(0, Math.floor((x / width) * DRIFT_COLS)))
+      return { col, y: height * (1 - drift[col]) }
+    }
+
+    const blow = height * (SNOW_LEAN + this.gustNow * SNOW_GUST * this.gustStrength)
+    const twinkle = Math.min(1, sound.treble * 1.2)
+    this.flakes = this.flakes.filter((flake) => {
+      flake.y += flake.speed * elapsed
+      flake.phase += flake.sway * elapsed
+      // Each wanders a little of its own accord, easing back to the wind
+      // (steps by the square root of the time, so any frame rate wanders
+      // alike).
+      flake.wander = (flake.wander + (Math.random() - 0.5) * scale * 0.8 * Math.sqrt(elapsed)) * Math.exp(-elapsed)
+      const blown = blow * flake.catches * (0.4 + flake.depth * 0.6)
+      flake.x += (blown + flake.wander + Math.cos(flake.phase) * flake.reach) * elapsed
+      // Blown off one side, it comes back on the other.
+      if (flake.x < -flake.size) flake.x += width + flake.size * 2
+      else if (flake.x > width + flake.size) flake.x -= width + flake.size * 2
+      // Near flakes settle on the drift; far ones melt before the bottom.
+      if (flake.depth > 0.6) {
+        const { col, y } = surface(flake.x)
+        if (flake.y >= y) {
+          const add = (flake.size / height) * 1.5
+          for (const at of [col - 1, col, col + 1]) {
+            if (at >= 0 && at < DRIFT_COLS) drift[at] = Math.min(DRIFT_MOST, drift[at] + add)
+          }
+          return false
+        }
+      } else if (flake.y >= height * (0.8 + flake.depth * 0.25)) {
+        return false
+      }
+      const shine = 1 - twinkle * 0.5 + twinkle * 0.5 * Math.sin(this.now / 90 + flake.phase * 7)
+      ctx.globalAlpha = Math.min(1, flake.alpha * shine)
+      ctx.fillStyle = flake.color
+      ctx.beginPath()
+      ctx.arc(flake.x, flake.y, flake.size, 0, 2 * Math.PI)
+      ctx.fill()
+      return true
+    })
+
+    // The drift: a soft white bank along the bottom.
+    ctx.globalAlpha = 0.9
+    const bank = ctx.createLinearGradient(0, height * (1 - DRIFT_MOST), 0, height)
+    bank.addColorStop(0, this.rainbow ? this.hue(0.6, 88) : 'hsl(210 40% 96%)')
+    bank.addColorStop(1, this.rainbow ? this.hue(0.7, 70) : 'hsl(215 30% 78%)')
+    ctx.fillStyle = bank
+    ctx.beginPath()
+    ctx.moveTo(0, height)
+    for (let i = 0; i < DRIFT_COLS; i++) ctx.lineTo(((i + 0.5) / DRIFT_COLS) * width, height * (1 - drift[i]))
+    ctx.lineTo(width, height * (1 - drift[DRIFT_COLS - 1]))
+    ctx.lineTo(width, height)
+    ctx.closePath()
+    ctx.fill()
+    ctx.globalAlpha = 1
+  }
+
   /** Sparks thrown out from the middle, a burst on every beat, colored by
    * pitch. */
   private particles(sound: Smoother, elapsed: number) {
@@ -797,6 +1230,38 @@ export class ShapeVisual {
     })
     ctx.globalAlpha = 1
   }
+}
+
+/** A jagged bolt from somewhere along the top, with a branch or two, each
+ * line as x, y pairs. */
+function makeBolt(width: number, height: number): number[][] {
+  const step = height * 0.05
+  const main: number[] = []
+  let x = width * (0.15 + Math.random() * 0.7)
+  let y = 0
+  const bottom = height * (0.55 + Math.random() * 0.3)
+  while (y < bottom) {
+    main.push(x, y)
+    x += (Math.random() - 0.5) * width * 0.06
+    y += step * (0.6 + Math.random() * 0.8)
+  }
+  main.push(x, y)
+  const lines = [main]
+  const branches = 1 + Math.floor(Math.random() * 2)
+  for (let b = 0; b < branches && main.length > 6; b++) {
+    const at = 2 + Math.floor(Math.random() * (main.length / 2 - 3))
+    let bx = main[at * 2]
+    let by = main[at * 2 + 1]
+    const side = Math.random() < 0.5 ? -1 : 1
+    const branch = [bx, by]
+    for (let i = 0; i < 4 + Math.floor(Math.random() * 3); i++) {
+      bx += side * width * (0.01 + Math.random() * 0.03)
+      by += step * (0.4 + Math.random() * 0.6)
+      branch.push(bx, by)
+    }
+    lines.push(branch)
+  }
+  return lines
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

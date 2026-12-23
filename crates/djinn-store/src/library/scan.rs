@@ -14,6 +14,15 @@ impl Store {
         Ok(files)
     }
 
+    /// Songs whose tags couldn't be read last time, which every library
+    /// check reads again (a newer DJINN may manage what an older one didn't).
+    pub async fn unreadable_tag_paths(&self) -> Result<Vec<String>> {
+        let paths = sqlx::query_scalar("SELECT path FROM scan_problems WHERE kind = 'tags'")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(paths)
+    }
+
     /// Inserts or updates scanned files in one transaction.
     pub async fn save_scanned(&self, tracks: &[ScannedTrack]) -> Result<()> {
         let mut tx = self.write().await?;

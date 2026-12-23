@@ -481,7 +481,7 @@ pub fn local(song: &Path) -> Option<Found> {
         }
         promo = Some(found);
     }
-    let file = std::panic::catch_unwind(|| lofty::read_from_path(song))
+    let file = std::panic::catch_unwind(|| crate::tag_repair::read(song))
         .ok()?
         .ok()?;
     let mut texts: Vec<String> = Vec::new();

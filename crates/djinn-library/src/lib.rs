@@ -21,6 +21,7 @@ pub mod playlist_match;
 pub mod radio;
 pub mod releases;
 pub mod sound;
+mod tag_repair;
 mod tags;
 pub use tags::{basics, Basics};
 pub mod vibe;
@@ -159,12 +160,14 @@ pub async fn scan(
         != Some(SCAN_VERSION);
     let known_by_path: HashMap<&str, &djinn_store::KnownFile> =
         known.iter().map(|k| (k.path.as_str(), k)).collect();
+    let unreadable: HashSet<String> = store.unreadable_tag_paths().await?.into_iter().collect();
     let to_read: Vec<FoundFile> = found
         .iter()
         .filter(|f| {
             known_by_path
                 .get(f.path_str.as_str())
                 .is_none_or(|k| rescan_all || k.removed || k.size != f.size || k.mtime != f.mtime)
+                || unreadable.contains(&f.path_str)
         })
         .cloned()
         .collect();
@@ -600,6 +603,36 @@ mod tests {
         assert_eq!(fourth.removed, 1);
         assert_eq!(store.track_count().await.unwrap(), 0);
 
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[tokio::test]
+    async fn songs_with_unreadable_tags_are_read_again() {
+        let tmp = std::env::temp_dir().join(format!("djinn-unreadable-{}", std::process::id()));
+        let root = tmp.join("music");
+        std::fs::create_dir_all(&root).unwrap();
+        let song = root.join("01 Song.mp3");
+        std::fs::copy(fixture("gapless_a.mp3"), &song).unwrap();
+        let art_dir = tmp.join("art");
+        let store = Store::open_in_memory().await.unwrap();
+        let roots = [root.clone()];
+        scan(&store, &roots, &art_dir, |_| {}).await.unwrap();
+        // As an older DJINN left it: the file unchanged, its tags noted as
+        // unreadable.
+        sqlx::query(
+            "INSERT INTO scan_problems (path, kind, detail, noticed_at) VALUES (?, 'tags', 'bad frame', 0)",
+        )
+        .bind(song.to_string_lossy().as_ref())
+        .execute(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(store.unreadable_tag_paths().await.unwrap().len(), 1);
+
+        scan(&store, &roots, &art_dir, |_| {}).await.unwrap();
+        assert!(
+            store.unreadable_tag_paths().await.unwrap().is_empty(),
+            "read again, and readable now"
+        );
         std::fs::remove_dir_all(tmp).unwrap();
     }
 

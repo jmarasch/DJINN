@@ -226,7 +226,7 @@ pub fn write_tags(path: &Path, changes: &[FieldValue]) -> Result<(), String> {
 /// [`write_tags`] without checking the values, to put back what a file said
 /// before, odd or not.
 pub fn restore_tags(path: &Path, changes: &[FieldValue]) -> Result<(), String> {
-    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let file = crate::tag_repair::read(path).map_err(|e| e.to_string())?;
     let mut tag = file
         .primary_tag()
         .cloned()
@@ -313,7 +313,7 @@ pub fn restore_tags(path: &Path, changes: &[FieldValue]) -> Result<(), String> {
 /// Returns false, writing nothing, when the file already says just that.
 pub fn replace_genre(path: &Path, genre: Option<&str>) -> Result<bool, String> {
     let genre = genre.map(str::trim).filter(|g| !g.is_empty());
-    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let file = crate::tag_repair::read(path).map_err(|e| e.to_string())?;
     let main_type = file.primary_tag_type();
     let genres_in = |tag: &Tag| -> Vec<String> {
         tag.get_strings(ItemKey::Genre)
@@ -358,7 +358,7 @@ pub fn replace_genre(path: &Path, genre: Option<&str>) -> Result<bool, String> {
 /// The lyrics stored in the file's main tag (the timed form when there is
 /// one), None when it has none: the original to keep before a clean, to undo.
 pub fn read_lyrics_raw(path: &Path) -> Result<Option<String>, String> {
-    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let file = crate::tag_repair::read(path).map_err(|e| e.to_string())?;
     let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else {
         return Ok(None);
     };
@@ -374,7 +374,7 @@ pub fn read_lyrics_raw(path: &Path) -> Result<Option<String>, String> {
 /// song's own words. Returns whether anything changed.
 pub fn replace_lyrics(path: &Path, lyrics: Option<&str>) -> Result<bool, String> {
     let lyrics = lyrics.map(str::trim).filter(|l| !l.is_empty());
-    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let file = crate::tag_repair::read(path).map_err(|e| e.to_string())?;
     let main_type = file.primary_tag_type();
     let lyrics_in = |tag: &Tag| -> Option<String> {
         tag.get_string(ItemKey::Lyrics)
@@ -419,7 +419,7 @@ pub fn replace_lyrics(path: &Path, lyrics: Option<&str>) -> Result<bool, String>
 
 /// The front cover embedded in a file, as (bytes, MIME type), if it has one.
 pub fn read_cover(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
-    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let file = crate::tag_repair::read(path).map_err(|e| e.to_string())?;
     let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else {
         return Ok(None);
     };
@@ -441,7 +441,7 @@ pub fn read_cover(path: &Path) -> Result<Option<(Vec<u8>, String)>, String> {
 /// Puts `image` (JPEG or PNG) in the file as its front cover, replacing any
 /// cover it had; None takes the cover out.
 pub fn write_cover(path: &Path, image: Option<&[u8]>) -> Result<(), String> {
-    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let file = crate::tag_repair::read(path).map_err(|e| e.to_string())?;
     let mut tag = file
         .primary_tag()
         .cloned()

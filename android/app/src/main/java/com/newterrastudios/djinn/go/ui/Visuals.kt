@@ -105,6 +105,8 @@ enum class VisualStyle {
     Particles,
     Terrain,
     Flyover,
+    Rain,
+    Snow,
     ;
 
     /** The style's name in the phone's language. */
@@ -243,6 +245,10 @@ private fun ShapeVisual(style: VisualStyle, onBlack: Boolean, modifier: Modifier
         }
         memory.tick(frame)
         memory.turn = if (look.colors == COLORS_ROTATE) (seconds / look.rotateSeconds.coerceAtLeast(1f)).toFloat() % 1f else 0f
+        memory.rainbow = look.colors == COLORS_ROTATE
+        memory.lightning = look.lightning
+        memory.gustEvery = look.gusts
+        memory.gustStrength = look.gustStrength
         if (drawMore(style, sound, memory)) return@Canvas
         val corner = { width: Float -> CornerRadius(if (look.rounded) width / 2 else 0f) }
         val gapShare = look.gap.coerceIn(0f, 0.9f)

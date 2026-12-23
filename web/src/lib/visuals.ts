@@ -3,7 +3,15 @@
 // for previews, and thumbnails drawn from it.
 
 import { GlVisual } from './nodeGlVisual'
-import { isGlStyle, ShapeVisual, Smoother, type ShapeStyle, type SoundFrame, type VisualStyle } from './nodeVisual'
+import {
+  isGlStyle,
+  ShapeVisual,
+  Smoother,
+  type Lightning,
+  type ShapeStyle,
+  type SoundFrame,
+  type VisualStyle,
+} from './nodeVisual'
 import { t } from './i18n.svelte'
 import { ADDED, milkId, milkThumbs, OWN_PRESETS } from './milkVisual'
 import type { Textures } from '../milkdrop/protocol'
@@ -12,6 +20,13 @@ export interface Look {
   /** How strongly it reacts, 0.25 to 3. */
   intensity: number
   colors: 'default' | 'rainbow'
+  /** Rain's lightning; `hard` (the hardest beats) when not set. */
+  lightning?: Lightning
+  /** Rain's and Snow's gusts: bars between them, 0 for none; every bar
+   * when not set. */
+  gusts?: number
+  /** How hard they blow, 0.25 to 3; 1 when not set. */
+  gust_strength?: number
 }
 
 export interface Visuals {
@@ -73,6 +88,8 @@ export const STYLES: StyleInfo[] = [
   info('particles', false),
   info('terrain', false),
   info('flyover', false),
+  info('rain', false),
+  info('snow', false),
   info('warp', true),
   info('tunnel', true),
   info('plasma', true),
@@ -176,6 +193,9 @@ export class Preview {
       if (!ctx) throw new Error('no 2D canvas')
       this.shape = new ShapeVisual(ctx, style as ShapeStyle)
       this.shape.rainbow = look.colors === 'rainbow'
+      this.shape.lightning = look.lightning ?? 'hard'
+      this.shape.gustEvery = look.gusts ?? 1
+      this.shape.gustStrength = look.gust_strength ?? 1
     }
   }
 
