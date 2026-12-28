@@ -53,17 +53,19 @@ like **Admin > Library > Online Info**.
     albums up, and bring in new music.
 17. [Lyrics](lyrics.md): where lyrics come from, importing them, and making
     them with AI.
+18. [Linked servers](linked-servers.md): see and play a friend's music, and
+    keep copies of it.
 
 ## Looking after DJINN
 
-18. [Stats and history](stats-and-history.md): what got played and asked
+19. [Stats and history](stats-and-history.md): what got played and asked
     for, searches, and the wishlist.
-19. [Updates](updates.md): keeping DJINN up to date.
-20. [Back up and restore](backup-and-restore.md): save everything DJINN knows
+20. [Updates](updates.md): keeping DJINN up to date.
+21. [Back up and restore](backup-and-restore.md): save everything DJINN knows
     to one file, and move it to another computer.
-21. [System tools](system.md): status, the log, language, and clearing
+22. [System tools](system.md): status, the log, language, and clearing
     things out.
-22. [Troubleshooting](troubleshooting.md): no sound, phones can't connect,
+23. [Troubleshooting](troubleshooting.md): no sound, phones can't connect,
     and other common problems.
 
 ## Who can do what

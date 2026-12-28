@@ -5,6 +5,7 @@
 //! consecutive tracks join without a gap.
 
 use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use symphonia::core::audio::Channels;
@@ -12,7 +13,7 @@ use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::units::Time;
 
@@ -36,13 +37,95 @@ pub struct TrackDecoder {
     skip_frames: u64,
 }
 
+/// An MP3 file read as if its Xing header's frame count (0 in the file)
+/// were an upper bound for its size. The file isn't changed.
+struct ZeroLengthFix {
+    file: File,
+    len: u64,
+    pos: u64,
+    /// Where the frame count is, and what to read there instead.
+    at: u64,
+    count: [u8; 4],
+}
+
+/// The smallest MPEG audio frame, in bytes.
+const SMALLEST_FRAME: u64 = 24;
+/// How far past the ID3 tag the header is looked for.
+const HEADER_WINDOW: u64 = 64 * 1024;
+
+impl ZeroLengthFix {
+    /// `None` if the file has no Xing header with a frame count of 0.
+    fn open(path: &Path) -> std::io::Result<Option<Self>> {
+        let mut file = File::open(path)?;
+        let len = file.metadata()?.len();
+        let mut head = [0u8; 10];
+        file.read_exact(&mut head)?;
+        let tag_end = if head.starts_with(b"ID3") {
+            10 + head[6..]
+                .iter()
+                .fold(0u64, |n, b| (n << 7) | u64::from(b & 0x7f))
+        } else {
+            0
+        };
+        file.seek(SeekFrom::Start(tag_end))?;
+        let mut window = Vec::new();
+        (&mut file).take(HEADER_WINDOW).read_to_end(&mut window)?;
+        file.rewind()?;
+        // "Xing" or "Info", flags with the frame count's bit, a count of 0.
+        let found = window.windows(12).position(|w| {
+            (w.starts_with(b"Xing") || w.starts_with(b"Info"))
+                && w[4..7] == [0; 3]
+                && w[7] & 1 == 1
+                && w[8..12] == [0; 4]
+        });
+        Ok(found.map(|i| Self {
+            file,
+            len,
+            pos: 0,
+            at: tag_end + i as u64 + 8,
+            count: u32::try_from(len / SMALLEST_FRAME + 1)
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        }))
+    }
+}
+
+impl Read for ZeroLengthFix {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        for (at, byte) in (self.at..).zip(self.count) {
+            if let Some(i) = at.checked_sub(self.pos).filter(|&i| i < n as u64) {
+                buf[i as usize] = byte;
+            }
+        }
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl Seek for ZeroLengthFix {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        self.pos = self.file.seek(to)?;
+        Ok(self.pos)
+    }
+}
+
+impl MediaSource for ZeroLengthFix {
+    fn is_seekable(&self) -> bool {
+        true
+    }
+
+    fn byte_len(&self) -> Option<u64> {
+        Some(self.len)
+    }
+}
+
 impl TrackDecoder {
     pub fn open(path: &Path) -> Result<Self, EngineError> {
         let file = File::open(path).map_err(|source| EngineError::Open {
             path: path.to_path_buf(),
             source,
         })?;
-        let mss = MediaSourceStream::new(Box::new(file), Default::default());
         let mut hint = Hint::new();
         if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             hint.with_extension(ext);
@@ -56,14 +139,27 @@ impl TrackDecoder {
             reason: reason.to_owned(),
         };
 
-        let format = symphonia::default::get_probe()
-            .probe(
-                &hint,
-                mss,
-                FormatOptions::default(),
-                MetadataOptions::default(),
-            )
-            .map_err(probe_err)?;
+        let probe = |source: Box<dyn MediaSource>| {
+            symphonia::default::get_probe()
+                .probe(
+                    &hint,
+                    MediaSourceStream::new(source, Default::default()),
+                    FormatOptions::default(),
+                    MetadataOptions::default(),
+                )
+                .map_err(probe_err)
+        };
+        let mut format = probe(Box::new(file))?;
+        // An MP3 whose length header says it has no frames would be trimmed
+        // to nothing: read it with a count that can't be too small.
+        if format
+            .default_track(TrackType::Audio)
+            .is_some_and(|t| t.num_frames == Some(0))
+        {
+            if let Ok(Some(fixed)) = ZeroLengthFix::open(path) {
+                format = probe(Box::new(fixed))?;
+            }
+        }
         let track = format
             .default_track(TrackType::Audio)
             .ok_or_else(|| track_err("no audio track"))?;
@@ -72,14 +168,18 @@ impl TrackDecoder {
             .as_ref()
             .and_then(|p| p.audio())
             .ok_or_else(|| track_err("missing codec parameters"))?;
-        let sample_rate = params
-            .sample_rate
-            .filter(|&r| r > 0)
-            .ok_or_else(|| track_err("unknown sample rate"))?;
         let track_id = track.id;
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(params, &AudioDecoderOptions::default())
             .map_err(probe_err)?;
+        // MP4's own field for the rate is 16 bits, so files over 65 kHz
+        // leave it 0; the decoder reads the real one from the AAC setup.
+        let sample_rate = params
+            .sample_rate
+            .filter(|&r| r > 0)
+            .or(decoder.codec_params().sample_rate)
+            .filter(|&r| r > 0)
+            .ok_or_else(|| track_err("unknown sample rate"))?;
 
         Ok(Self {
             path: path.to_path_buf(),
@@ -194,5 +294,38 @@ impl TrackDecoder {
             }
             return Ok(true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::player::tests::temp_dir;
+
+    fn decoded(path: &Path) -> usize {
+        let mut decoder = TrackDecoder::open(path).unwrap();
+        let mut out = Vec::new();
+        while decoder.decode_next(&mut out).unwrap() {}
+        out.len()
+    }
+
+    #[test]
+    fn an_mp3_whose_header_says_no_frames_still_plays() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gapless_a.mp3");
+        let whole = decoded(&fixture);
+        let mut bytes = std::fs::read(&fixture).unwrap();
+        let at = bytes
+            .windows(4)
+            .position(|w| w == b"Xing" || w == b"Info")
+            .unwrap();
+        bytes[at + 8..at + 12].fill(0);
+        let dir = temp_dir("zero-frames");
+        let path = dir.join("zero.mp3");
+        std::fs::write(&path, bytes).unwrap();
+        // The padding at the end isn't trimmed without the real count.
+        assert!(decoded(&path) >= whole, "{} of {whole}", decoded(&path));
+        let mut decoder = TrackDecoder::open(&path).unwrap();
+        assert!(decoder.seek_ms(200));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

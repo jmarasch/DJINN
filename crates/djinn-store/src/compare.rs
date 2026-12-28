@@ -28,7 +28,7 @@ impl Store {
     pub async fn compare_rows(&self) -> Result<Vec<CompareRow>> {
         Ok(sqlx::query_as(
             "SELECT id, path, title, artist, album, album_artist, track_no, disc_no, year, genre
-             FROM tracks WHERE removed_at IS NULL ORDER BY path",
+             FROM tracks WHERE removed_at IS NULL AND linked = 0 ORDER BY path",
         )
         .fetch_all(&self.pool)
         .await?)

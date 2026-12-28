@@ -87,7 +87,11 @@
           </p>
           <progress max={total} value={progress.analyzed}></progress>
         {:else}
-          <p class="small muted">{t('rg.all', { n: total })}</p>
+          <p class="small muted">
+            {progress.unmeasured
+              ? t('rg.all_but', { done: total - progress.unmeasured, n: progress.unmeasured })
+              : t('rg.all', { n: total })}
+          </p>
         {/if}
       {/if}
     {/if}

@@ -228,9 +228,11 @@ pub async fn apply(state: &AppState) -> anyhow::Result<()> {
 /// connection, on both ports, so nothing has to restart.
 pub async fn apply_encryption(state: &AppState) -> anyhow::Result<()> {
     let encryption = &state.go.encryption;
-    // Nodes always connect encrypted, so it stays on while they can join.
+    // Nodes and linked servers always connect encrypted, so it stays on
+    // while they can join or exist.
     if !settings::flag(&state.store, ENCRYPTION, true).await?
         && !crate::nodes::wants_encryption(state).await?
+        && !crate::links::wants_encryption(state).await?
     {
         encryption.set(None);
     } else if !encryption.is_on() {
@@ -450,6 +452,7 @@ const ROUTES: &[(Method, &str, Access)] = &[
     (Method::GET, "/api/go/play/*", Access::Listener),
     (Method::GET, "/api/go/offline/*", Access::Listener),
     (Method::POST, "/api/go/offline/versions", Access::Listener),
+    (Method::POST, "/api/go/offline/withdrawn", Access::Listener),
     (Method::GET, "/api/go/offline-suggested", Access::Listener),
     (Method::GET, "/api/go/home", Access::Listener),
     (Method::GET, "/api/go/address", Access::Setup),
@@ -704,13 +707,10 @@ async fn play(
         .track(id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let path = state
-        .store
-        .track_path(id)
+    let path = crate::link_files::song_file(&state, id)
         .await?
         .ok_or_else(ApiError::not_found)?;
     let permissions = state.store.permissions(&me.user).await?;
-    let path = PathBuf::from(path);
     let mime = if convert {
         "audio/mpeg"
     } else {
@@ -807,13 +807,13 @@ async fn offline_link(
         .track(id)
         .await?
         .ok_or_else(ApiError::not_found)?;
-    let path = PathBuf::from(
-        state
-            .store
-            .track_path(id)
-            .await?
-            .ok_or_else(ApiError::not_found)?,
-    );
+    // A linked server's song only while its owner allows copies.
+    if !state.store.may_keep_on_device(id).await? {
+        return Err(ApiError::forbidden());
+    }
+    let path = crate::link_files::song_file(&state, id)
+        .await?
+        .ok_or_else(ApiError::not_found)?;
     let version = state
         .store
         .track_versions(&[id])

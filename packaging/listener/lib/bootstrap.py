@@ -154,6 +154,28 @@ def prepend_ld_library_path(
     return venv_missing
 
 
+def use_windows_nvidia_libs(site_packages: Optional[Path] = None) -> list[str]:
+    """On Windows, let programs find the CUDA DLLs that pip installed
+    (nvidia/cublas/bin and the like): Windows doesn't look there by itself.
+    Returns the folders added; nothing on other systems."""
+    if os.name != "nt":
+        return []
+    root = site_packages or Path(sys.prefix) / "Lib" / "site-packages"
+    added: list[str] = []
+    for folder in sorted((root / "nvidia").glob("*/bin")):
+        if not folder.is_dir():
+            continue
+        added.append(str(folder))
+        try:
+            os.add_dll_directory(str(folder))
+        except OSError:
+            pass
+    if added:
+        # CTranslate2 loads them by name while it runs, which goes by PATH.
+        os.environ["PATH"] = os.pathsep.join(added + [os.environ.get("PATH", "")])
+    return added
+
+
 def _requirements_digest(requirements_path: Path) -> str:
     if not requirements_path.is_file():
         return ""
@@ -231,7 +253,10 @@ def ensure_environment(
             check=True,
         )
 
-    if gpu_info is not None and platform.system() == "Linux" and platform.machine() == "x86_64":
+    if gpu_info is not None and (platform.system(), platform.machine()) in (
+        ("Linux", "x86_64"),
+        ("Windows", "AMD64"),
+    ):
         print(
             f"[bootstrap] Verifying CUDA runtime packages for {gpu_info[0]} ({gpu_info[1]} MiB)..."
         )

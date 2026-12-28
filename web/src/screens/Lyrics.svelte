@@ -12,6 +12,7 @@
   import {
     announce,
     choose,
+    linedUp,
     onNodeScreen,
     order,
     pageUrl,
@@ -102,7 +103,7 @@
   /** What this screen shows: always lyrics, unless it's a node's screen with
    * an order to follow. */
   const page = $derived<ScreenPage>(
-    order.length && settled ? choose({ playing: !!current, timed: hasTimed }) : (order[0] ?? 'lyrics'),
+    order.length && settled ? choose({ playing: !!current, timed: hasTimed, lined: linedUp(nowPlaying) }) : (order[0] ?? 'lyrics'),
   )
   const visual = $derived(page === 'visual' || page === 'visual_lyrics')
   /** The lyrics box beside the visual: only for timed words. A screen set to

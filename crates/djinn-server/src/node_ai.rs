@@ -266,6 +266,7 @@ fn start(node: &Node, helper: &Helper, model: &str) -> std::io::Result<Child> {
         .args(["--model", model, "--vocals", "off", "--device", "cpu"])
         .env("DJINN_WORKER_KEY", &helper.key)
         .env("PYTHONUNBUFFERED", "1")
+        .env("PYTHONUTF8", "1")
         .env("HF_HUB_OFFLINE", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

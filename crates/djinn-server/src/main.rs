@@ -60,9 +60,15 @@ mod jukebox;
 mod language;
 mod library_api;
 mod likes_api;
+mod link_catalog;
+mod link_copies;
+mod link_files;
+mod link_reports;
+mod links;
 mod logs;
 mod lyrics;
 mod lyrics_import;
+mod lyrics_verify;
 mod milkdrop;
 mod mood_api;
 mod mp3_check;
@@ -74,10 +80,12 @@ mod node_mode;
 mod node_offline;
 mod nodes;
 mod party_api;
+mod pinned;
 mod player_api;
 mod playlist_api;
 mod playlist_import;
 mod presence;
+mod problem_look;
 mod problems_api;
 mod protected;
 mod quarantine;
@@ -391,6 +399,13 @@ async fn run() -> anyhow::Result<()> {
         .lock()
         .await
         .set_copies(std::sync::Arc::new(duplicates::KnownCopies::new(&state)));
+    state
+        .jukebox
+        .lock()
+        .await
+        .set_linked_files(state.link_files.clone());
+    link_files::start(state.clone());
+    link_copies::start(state.clone());
     duplicates::refresh(&state);
     // A player for each room playing its own music.
     if let Err(e) = rooms_rt::sync(&state).await {
@@ -398,6 +413,7 @@ async fn run() -> anyhow::Result<()> {
     }
     rooms_rt::watch_quiet(state.clone());
     nodes::watch_joining(state.clone(), config.server.listen.port());
+    links::start(state.clone(), config.server.listen.port());
     node_mode::find_mains_during_setup(state.clone());
 
     let guest_mode = settings::flag(&store, settings::GUEST_MODE, false).await?;

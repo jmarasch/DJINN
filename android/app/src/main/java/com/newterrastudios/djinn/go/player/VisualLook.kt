@@ -8,6 +8,15 @@ const val COLORS_APP = "app"
 const val COLORS_CUSTOM = "custom"
 const val COLORS_ROTATE = "rotate"
 
+/** How often Rain's lightning may strike: never, now and then, on the hardest beats, or often. */
+const val LIGHTNING_OFF = "off"
+const val LIGHTNING_RARE = "rare"
+const val LIGHTNING_HARD = "hard"
+const val LIGHTNING_OFTEN = "often"
+
+/** Bars between Rain's and Snow's gusts, 0 for none. */
+val GUST_EVERY = listOf(0, 1, 2, 4, 8)
+
 /** How the visuals look, from Settings. Read each frame, so changes show at once. */
 @Serializable
 data class VisualLook(
@@ -25,6 +34,12 @@ data class VisualLook(
     val lineWidth: Float = 4f,
     /** 0 reacts instantly; 1 is the smoothest. */
     val calm: Float = 0.25f,
+    /** How often Rain's lightning strikes. */
+    val lightning: String = LIGHTNING_HARD,
+    /** Bars between Rain's and Snow's gusts, 0 for none. */
+    val gusts: Int = 1,
+    /** How hard the gusts blow, 0.25 to 3. */
+    val gustStrength: Float = 1f,
 )
 
 /** Where RGB rotation has got to, from 0 up to 1. `position` spreads it across a style. */

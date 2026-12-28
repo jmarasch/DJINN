@@ -94,6 +94,7 @@ pub fn start(state: &AppState) {
         set_phase("");
         RUNNING.store(false, Ordering::Release);
         tell(&state, true).await;
+        crate::lyrics_verify::look_for_signs(&state);
     });
 }
 
@@ -690,7 +691,7 @@ async fn recheck(_: AdminUser, State(state): State<AppState>) -> ApiResult<Statu
 
 /// Where a song's `.lrc` goes in the export: under its music folder's name,
 /// at the same place as the song, named like it.
-fn export_name(song: &Path, roots: &[PathBuf]) -> String {
+pub(crate) fn export_name(song: &Path, roots: &[PathBuf]) -> String {
     let lrc = song.with_extension("lrc");
     let relative = roots
         .iter()

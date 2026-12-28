@@ -74,6 +74,18 @@ on the end, for example `http://<server>:8066/visualizer?lyrics=side`.
 - **Terrain:** a checkerboard of glowing pillars, bass in the middle, treble
   at the edges.
 - **Flyover:** the same pillars seen from a helicopter circling slowly.
+- **Rain:** rain pouring where the music is busiest (bass on the left,
+  treble on the right), heavier drops as it gets louder, leaning one way,
+  with a gust on each bar that turns the fall for a moment before it settles
+  back, and lightning on the hardest beats. Its **Lightning** setting is
+  **Off**, **Now and then**, **On the hardest beats** or **Often**.
+- **Snow:** snowflakes falling where the music is busiest, bigger as it gets
+  louder, drifting one way with the same kind of gusts, each flake wandering
+  a little on its own, twinkling with the high notes, and a drift along the
+  bottom that builds while the music is loud and melts when it goes quiet.
+  Rain and Snow both have **Wind gusts** (**Off** for a steady lean, or a
+  gust every 1, 2, 4 or 8 bars) and **Gust strength** (how far a gust turns
+  the fall).
 - **Warp, Tunnel, Plasma, Kaleidoscope, Nebula, Stars:** drawn on the
   graphics chip. A box that can't keep up skips them and moves on to the
   next.

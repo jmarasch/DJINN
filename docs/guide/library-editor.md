@@ -257,7 +257,7 @@ library. They wait in DJINN's own folder until you approve or throw them away.
    `01 song.flac`.
 3. Each file is checked to make sure it plays. A window shows how far it has
    got (**Hide** closes the window and the work carries on). The imports are
-   listed on the left; choose one.
+   listed on the left by artist, then album; choose one.
 4. **Opening an import** looks it up once, asking the sources in the
    [Album Info Sources](your-library.md#album-info-sources) order. When one knows the
    album exactly (same number of songs, every song on a track, album and
@@ -273,6 +273,10 @@ library. They wait in DJINN's own folder until you approve or throw them away.
    library, with a window showing it at work (approving several picked
    imports counts the albums). The editor stays on Import with the next album. When every import
    is in, it says "Every import is in the library."
+
+Changes you haven't approved yet, and what the look-up found, are kept in this
+browser: go to another tab, to Library or Database, or close the window, and
+the import is as you left it.
 
 **Take Picked Out** removes songs from an import (their files are deleted),
 and **Throw This Import Away** discards a whole import. Undoing an approved

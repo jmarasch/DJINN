@@ -33,6 +33,8 @@ pub const STYLES: &[&str] = &[
     "particles",
     "terrain",
     "flyover",
+    "rain",
+    "snow",
     "warp",
     "tunnel",
     "plasma",
@@ -64,6 +66,10 @@ fn default_blend() -> f32 {
 /// How the styles in the rotation take turns.
 const CHANGES: &[&str] = &["song", "time", "never"];
 const COLORS: &[&str] = &["default", "rainbow"];
+/// How often Rain's lightning may strike; unset is "hard" (the hardest beats).
+const LIGHTNINGS: &[&str] = &["off", "rare", "hard", "often"];
+/// Bars between Rain's and Snow's gusts, 0 for none; unset is every bar.
+const GUST_EVERY: &[u8] = &[0, 1, 2, 4, 8];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Visuals {
@@ -90,6 +96,17 @@ pub struct Look {
     pub intensity: f32,
     /// "default" or "rainbow" (colors turning slowly).
     pub colors: String,
+    /// Rain's lightning: "off", "rare", "hard" (the hardest beats, when
+    /// unset) or "often".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lightning: Option<String>,
+    /// Rain's and Snow's gusts: bars between them, 0 for none (every bar
+    /// when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gusts: Option<u8>,
+    /// How hard the gusts blow, 0.25 to 3 (1 when unset).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gust_strength: Option<f32>,
 }
 
 impl Default for Visuals {
@@ -136,6 +153,14 @@ impl Visuals {
             if !known(style)
                 || !(0.25..=3.0).contains(&look.intensity)
                 || !COLORS.contains(&look.colors.as_str())
+                || look
+                    .lightning
+                    .as_deref()
+                    .is_some_and(|l| !LIGHTNINGS.contains(&l))
+                || look.gusts.is_some_and(|g| !GUST_EVERY.contains(&g))
+                || look
+                    .gust_strength
+                    .is_some_and(|g| !(0.25..=3.0).contains(&g))
             {
                 return Err(ApiError::bad_request("a visualizer's look is out of range"));
             }
@@ -223,6 +248,9 @@ mod tests {
                 Look {
                     intensity: 9.0,
                     colors: "default".into(),
+                    lightning: None,
+                    gusts: None,
+                    gust_strength: None,
                 },
             );
         }));
@@ -232,9 +260,51 @@ mod tests {
                 Look {
                     intensity: 1.5,
                     colors: "rainbow".into(),
+                    lightning: None,
+                    gusts: None,
+                    gust_strength: None,
                 },
             );
         }));
+        let rain = |lightning: &str| {
+            let mut visuals = Visuals::default();
+            visuals.looks.insert(
+                "rain".into(),
+                Look {
+                    intensity: 1.0,
+                    colors: "default".into(),
+                    lightning: Some(lightning.into()),
+                    gusts: None,
+                    gust_strength: None,
+                },
+            );
+            visuals.check().is_ok()
+        };
+        assert!(rain("often"));
+        assert!(rain("off"));
+        assert!(!rain("always"));
+        // Saved before lightning could be set: none kept, so the default.
+        let look: Look = serde_json::from_str(r#"{"intensity":1,"colors":"default"}"#).unwrap();
+        assert_eq!(look.lightning, None);
+        assert_eq!(look.gusts, None);
+        let snow = |gusts: u8, strength: f32| {
+            let mut visuals = Visuals::default();
+            visuals.looks.insert(
+                "snow".into(),
+                Look {
+                    intensity: 1.0,
+                    colors: "default".into(),
+                    lightning: None,
+                    gusts: Some(gusts),
+                    gust_strength: Some(strength),
+                },
+            );
+            visuals.check().is_ok()
+        };
+        assert!(snow(0, 1.0));
+        assert!(snow(4, 3.0));
+        assert!(!snow(3, 1.0));
+        assert!(!snow(1, 5.0));
     }
 
     #[tokio::test]

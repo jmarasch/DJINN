@@ -834,11 +834,12 @@ impl Store {
         Ok(())
     }
 
-    /// Every song in the library that's still on disk, for matching.
+    /// Every song in the library that's still on disk (not linked
+    /// servers'), for matching.
     pub async fn song_facts(&self) -> Result<Vec<SongFacts>> {
         let songs = sqlx::query_as(
             "SELECT id, path, title, artist, album_artist, duration_ms FROM tracks
-             WHERE removed_at IS NULL",
+             WHERE removed_at IS NULL AND linked = 0",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -847,10 +848,11 @@ impl Store {
 
     /// A song's file, whether or not it's playable.
     pub async fn song_file(&self, id: i64) -> Result<Option<SongFile>> {
-        let file = sqlx::query_as("SELECT id, path, duration_ms FROM tracks WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?;
+        let file =
+            sqlx::query_as("SELECT id, path, duration_ms FROM tracks WHERE id = ? AND linked = 0")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
         Ok(file)
     }
 
@@ -858,7 +860,7 @@ impl Store {
     pub async fn playlist_files(&self, id: i64) -> Result<Vec<SongFile>> {
         let files: Vec<SongFile> = sqlx::query_as(expanded_tracks!(
             "t.id, t.path, t.duration_ms",
-            "t.removed_at IS NULL"
+            "t.removed_at IS NULL AND t.linked = 0"
         ))
         .bind(id)
         .fetch_all(&self.pool)
@@ -870,7 +872,7 @@ impl Store {
     pub async fn problem_files(&self) -> Result<Vec<SongFile>> {
         let files = sqlx::query_as(
             "SELECT t.id, t.path, t.duration_ms FROM track_problems tp
-             JOIN tracks t ON t.id = tp.track_id WHERE t.removed_at IS NULL",
+             JOIN tracks t ON t.id = tp.track_id WHERE t.removed_at IS NULL AND t.linked = 0",
         )
         .fetch_all(&self.pool)
         .await?;

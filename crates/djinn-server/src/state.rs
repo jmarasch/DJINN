@@ -76,6 +76,9 @@ pub struct AppState {
     /// Copies of songs, worked out when asked and kept until the library
     /// changes.
     pub duplicates: Arc<tokio::sync::Mutex<Option<Arc<crate::duplicates::Duplicates>>>>,
+    /// Which songs sound the same, kept so an edit doesn't compare them all
+    /// again.
+    pub sound_pairs: Arc<std::sync::Mutex<djinn_library::duplicates::SoundPairs>>,
     /// The Problems page's counts and when they were counted (Unix ms).
     /// Held while counting, so requests that come in meanwhile wait and
     /// share the answer instead of each starting the slow count again.
@@ -88,6 +91,8 @@ pub struct AppState {
     pub presence: Arc<crate::presence::Presence>,
     /// First-time setup without the setup link (`server.open_setup`).
     pub open_setup: Arc<AtomicBool>,
+    /// Linked servers' songs, fetched to play.
+    pub link_files: Arc<crate::link_files::LinkFiles>,
 }
 
 #[derive(Default)]
@@ -127,6 +132,10 @@ impl AppState {
         let art_dir_for_models = art_dir
             .parent()
             .map_or_else(|| PathBuf::from("models"), |dir| dir.join("models"));
+        let linked_files = art_dir.parent().map_or_else(
+            || PathBuf::from("linked-files"),
+            |dir| dir.join("linked-files"),
+        );
         Self {
             store,
             art_dir: Arc::new(art_dir),
@@ -159,10 +168,12 @@ impl AppState {
             elevations: Arc::default(),
             converter: Arc::default(),
             duplicates: Arc::default(),
+            sound_pairs: Arc::default(),
             problem_counts: Arc::default(),
             node_audio: Arc::default(),
             rooms: Arc::default(),
             open_setup: Arc::new(AtomicBool::new(false)),
+            link_files: Arc::new(crate::link_files::LinkFiles::new(linked_files)),
         }
     }
 
@@ -231,7 +242,7 @@ impl AppState {
     }
 
     #[cfg(test)]
-    async fn for_tests_with(store: Store, art_dir: PathBuf) -> Self {
+    pub(crate) async fn for_tests_with(store: Store, art_dir: PathBuf) -> Self {
         let (events, _) = broadcast::channel(64);
         let jukebox = Jukebox::new(store.clone(), Box::new(|_| {}), events.clone())
             .await

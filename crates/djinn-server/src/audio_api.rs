@@ -351,6 +351,19 @@ pub async fn start_analysis(state: &AppState) {
                         Err(e) => {
                             tracing::debug!(path = %path.display(), error = %e, "cannot analyze song");
                             unreadable += 1;
+                            // On Library Problems' list of songs that won't play.
+                            let file = djinn_store::SongFile {
+                                id,
+                                path: path.to_string_lossy().into_owned(),
+                                duration_ms: None,
+                            };
+                            let reason = e.to_string();
+                            if let Err(e) =
+                                crate::playlist_import::note_failure(&state.store, &file, &reason)
+                                    .await
+                            {
+                                tracing::error!(error = %e, "noting a song that won't play failed");
+                            }
                             (None, None, None)
                         }
                     };

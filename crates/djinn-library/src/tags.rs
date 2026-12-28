@@ -93,7 +93,7 @@ pub fn read(
     let mut embedded_art = None;
     let mut artists = Vec::new();
     let mut album_artists = Vec::new();
-    match lofty::read_from_path(path) {
+    match crate::tag_repair::read(path) {
         Ok(file) => {
             (artists, album_artists) = fill_from_tags(&mut track, &file, original_years);
             embedded_art = cover_picture(&file);
@@ -180,7 +180,7 @@ pub struct Basics {
 /// The file's title, artists, album and length; None if its tags can't be
 /// read at all.
 pub fn basics(path: &Path) -> Option<Basics> {
-    let file = lofty::read_from_path(path).ok()?;
+    let file = crate::tag_repair::read(path).ok()?;
     let mut track = ScannedTrack::default();
     let (artists, album_artists) = fill_from_tags(&mut track, &file, true);
     fix_mpeg_length(&mut track, path);

@@ -900,6 +900,8 @@ export type ProblemKind =
   | 'junk_lyrics'
   | 'no_length_header'
   | 'messy_genres'
+  | 'wrong_lyrics'
+  | 'odd_lyrics'
 
 /** A genre and how many songs have it (Admin > Genres > Containers). */
 export interface GenreCountRow {
@@ -985,6 +987,8 @@ export interface ProblemCount {
   hidden: boolean
   /** Its songs can be quarantined (moved or copied to another library folder). */
   songs: boolean
+  /** Left out because the admin said they're fine as they are. */
+  fine: number
 }
 
 export interface ProblemSummary {
@@ -1002,6 +1006,79 @@ export interface ProblemItem {
   artist: string | null
   album: string | null
   noticed_at: number | null
+  /** The other album or song of a pair (of a copy, the one to keep). */
+  other_id: number | null
+  /** An album's different covers are one picture saved more than once. */
+  same_picture: boolean
+  /** What "this is fine" keeps it under. */
+  key: string
+}
+
+/** A song of a problem, with what its file is. */
+export interface ProblemSong extends EditorSong {
+  size: number
+  codec: string | null
+  /** The cover its file or folder gave it. */
+  own_art: string | null
+  /** The genre tag as written, not the genre DJINN chose. */
+  tag_genre: string | null
+  embedded: string | null
+}
+
+/** One of the covers an album's songs show. */
+export interface ProblemCover {
+  hash: string
+  width: number | null
+  height: number | null
+  bytes: number | null
+  songs: number[]
+  in_files: number
+  folder_files: string[]
+  same_as_first: boolean
+}
+
+/** One problem up close. */
+export interface ProblemLook {
+  songs: ProblemSong[]
+  /** More songs than are shown. */
+  more: boolean
+  covers: ProblemCover[]
+  gaps: { disc: number; missing: number[]; repeated: number[] }[]
+}
+
+/** What the listener made of a song's lyrics. */
+export interface LyricsCheck {
+  verdict: 'right' | 'unsure' | 'wrong' | 'no_singing' | null
+  reviewed: 'right' | 'wrong' | null
+  status: 'new' | 'working' | 'done' | 'failed'
+  error: string | null
+  heard: string | null
+  shared_pct: number | null
+  sure_pct: number | null
+}
+
+/** Checking lyrics by listening (Admin > AI > Lyrics). */
+export interface LyricsVerify {
+  on: boolean
+  /** Every song, not only the ones that look odd. */
+  all: boolean
+  /** There's a listener to do it. */
+  ready: boolean
+  running: boolean
+  held: Held | null
+  counts: {
+    total: number
+    right: number
+    wrong: number
+    no_singing: number
+    unsure: number
+    failed: number
+    odd: number
+    waiting: number
+  }
+  secs_per_song: number | null
+  now: { track_id: number; title: string; artist: string | null }[]
+  signs: { sign: string; waiting: number; checked: number; wrong: number; chance: number }[]
 }
 
 export type DuplicateReason = 'name' | 'recording' | 'sound'
@@ -1157,6 +1234,8 @@ export interface LoudnessStatus {
   waiting: number
   /** Songs analyzed (loudness and sound). */
   analyzed: number
+  /** Analyzed songs with no loudness: silent, or files that won't play. */
+  unmeasured: number
   running: boolean
   /** Sound analysis is switched on. */
   on: boolean
@@ -1883,7 +1962,7 @@ export interface AiWorkStatus {
   /** Every node switched on to help, and what it's doing. */
   helpers: AiHelper[]
   /** What this computer is working on: vocals it's separating, and what it listens to. */
-  this_computer: (AiHeldSong & { what: 'strip' | 'listen' | 'second' })[]
+  this_computer: (AiHeldSong & { what: 'strip' | 'listen' | 'second' | 'check' })[]
   /** Songs lined up for a listener: second opinions first, then separated vocals (up to 50). */
   lined_up: { track_id: number; kind: string; artist: string | null; title: string; second: boolean; since: number | null }[]
 }
@@ -2070,6 +2149,80 @@ export interface NodeSpeaker {
   id: string
   name: string
   is_default: boolean
+}
+
+/** Another DJINN whose music shows in this library, and the other way round. */
+export interface LinkedServer {
+  id: number
+  server_id: string
+  name: string
+  address: string
+  /** asking: this server asked. waiting: it asked this one. declined: it said no. */
+  status: 'asking' | 'waiting' | 'linked' | 'declined'
+  /** The code both screens show, while asking or waiting. */
+  code: string | null
+  /** Short form of the other server's certificate. */
+  security_code: string
+  /** Library folders this server shares with it. */
+  shared: string[]
+  their_folders: number
+  their_songs: number
+  version: string | null
+  requested_at: number
+  linked_at: number | null
+  last_contact: number | null
+  last_heard: number | null
+  reachable: boolean
+  problem: string | null
+  /** Their songs showing in this library. */
+  in_library: number
+  /** Their songs left out because this library has its own copy. */
+  already_yours: number
+  /** This server lets them keep copies, and for how many hours once it can't be reached (null: no end). */
+  copies_allowed: boolean
+  lease_hours: number | null
+  /** They let this server keep copies, and their lease. */
+  their_copies: boolean
+  their_lease_hours: number | null
+  /** What this server keeps of their music. */
+  keep: LinkKeep
+  /** Copies kept of their songs, and their size in bytes. */
+  kept: number
+  kept_bytes: number
+}
+
+export type LinkKeep = 'never' | 'played' | 'chosen' | 'everything'
+
+export interface CopyPatterns {
+  regular: string
+  various: string
+  soundtracks: string
+  genres: string[]
+  genre_pattern: string
+  number_letter: string
+}
+
+export interface CopySettings {
+  /** Where copies go; empty until chosen. */
+  folder: string
+  /** The most kept in all, in GB; 0 for no limit. */
+  max_gb: number
+  patterns: CopyPatterns
+}
+
+export interface CopySettingsAnswer extends CopySettings {
+  kept_bytes: number
+  free: number | null
+}
+
+export interface LinkList {
+  join_open: boolean
+  /** The most linked servers may download from here, kilobits a second (0 for no limit). */
+  upload_kbps: number
+  security_code: string | null
+  /** The library's folders, to pick what to share. */
+  folders: string[]
+  links: LinkedServer[]
 }
 
 export interface NodeList {

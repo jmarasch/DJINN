@@ -5,6 +5,7 @@
   import type { Snippet } from 'svelte'
   import LibraryProgress from '../lib/LibraryProgress.svelte'
   import { api } from '../lib/api'
+  import { isAdmin } from '../lib/state.svelte'
   import Art from '../lib/Art.svelte'
   import GenreCloud from '../lib/GenreCloud.svelte'
   import GenreTags from '../lib/GenreTags.svelte'
@@ -56,6 +57,22 @@
   let albumFilter = $state<AlbumFilter>('all')
   let lyricsFilter = $state<LyricsFilter>((sessionStorage.getItem('djinn-browse-lyrics') as LyricsFilter) || 'all')
   $effect(() => sessionStorage.setItem('djinn-browse-lyrics', lyricsFilter))
+  // Admins with linked servers can pick whose songs the list shows:
+  // '' everyone's, 'here' this library's, else a linked server's id.
+  let fromFilter = $state(sessionStorage.getItem('djinn-browse-from') || '')
+  $effect(() => sessionStorage.setItem('djinn-browse-from', fromFilter))
+  let linkedServers = $state<{ server_id: string; name: string }[]>([])
+  $effect(() => {
+    if (!isAdmin()) return
+    api
+      .links()
+      .then((list) => {
+        linkedServers = list.links.filter((l) => l.status === 'linked')
+        if (fromFilter && fromFilter !== 'here' && !linkedServers.some((l) => l.server_id === fromFilter)) fromFilter = ''
+      })
+      .catch(() => {})
+  })
+  const shownFrom = $derived(linkedServers.length ? fromFilter : '')
   let artistSort = $state((sessionStorage.getItem('djinn-browse-artist-sort') as ArtistSort) || 'name')
   let view = $state<View>(readView())
   let genreView = $state<GenreView>(readStored('djinn-genre-view') === 'cloud' ? 'cloud' : 'tags')
@@ -102,7 +119,7 @@
     tab === 'albums'
       ? `albums-${albumSort}-${albumFilter}`
       : tab === 'songs'
-        ? `songs-${sort}-${lyricsFilter}`
+        ? `songs-${sort}-${lyricsFilter}-${shownFrom}`
         : tab === 'artists'
           ? `artists-${artistSort}`
           : tab,
@@ -127,7 +144,7 @@
     jumps = cached ?? []
     if (cached || tab === 'genres') return
     const loading =
-      tab === 'artists' ? api.artistJumps(artistSort) : tab === 'albums' ? api.albumJumps(albumSort, albumFilter) : api.trackJumps(sort, lyricsFilter)
+      tab === 'artists' ? api.artistJumps(artistSort) : tab === 'albums' ? api.albumJumps(albumSort, albumFilter) : api.trackJumps(sort, lyricsFilter, shownFrom)
     loading
       .then((found) => {
         jumpCache.set(k, found)
@@ -260,6 +277,18 @@
           <option value="timed">{t('library.with_timed_lyrics')}</option>
         </select>
       </label>
+      {#if linkedServers.length}
+        <label class="sort">
+          <span class="muted small">{t('library.from')}</span>
+          <select bind:value={fromFilter}>
+            <option value="">{t('library.from_everyone')}</option>
+            <option value="here">{t('library.from_here')}</option>
+            {#each linkedServers as server (server.server_id)}
+              <option value={server.server_id}>{server.name}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
     <label class="sort">
         <span class="muted small">{t('library.sort_by')}</span>
         <select bind:value={sort}>
@@ -429,8 +458,8 @@
         <InfiniteList
       bind:this={list}
       inset={stuckTop}
-      cacheKey="songs-{sort}-{lyricsFilter}"
-      load={(offset) => api.tracks(sort, offset, lyricsFilter)}
+      cacheKey="songs-{sort}-{lyricsFilter}-{shownFrom}"
+      load={(offset) => api.tracks(sort, offset, lyricsFilter, shownFrom)}
       key={(t) => t.id}
       count={(n) => plural(n, 'songs')}
       {grid}

@@ -248,6 +248,9 @@ pub async fn find_python() -> Option<String> {
         "python3.10",
         "python3",
         "python",
+        // The launcher that comes with Python on Windows, there even when
+        // Python itself isn't on the PATH.
+        "py",
     ] {
         let ok = command(name)
             .arg("--version")
@@ -521,18 +524,26 @@ pub async fn mark_installed(d: &Path) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// How to get a program the listener needs, on this system.
+const GET_FFMPEG: &str = if cfg!(windows) {
+    "in PowerShell: winget install Gyan.FFmpeg, then restart DJINN"
+} else {
+    "Debian: sudo apt install ffmpeg"
+};
+const GET_PYTHON: &str = if cfg!(windows) {
+    "in PowerShell: winget install Python.Python.3.12, then restart DJINN"
+} else {
+    "Debian: sudo apt install python3 python3-venv"
+};
+
 /// Makes the listener's private Python environment in `d` if it has none.
-/// This computer's listener needs ffmpeg (it prepares vocals for nodes);
-/// a node's doesn't (`need_ffmpeg` false), and a node without Debian's
-/// python3-venv gets an environment without pip, which it fills from
-/// Main's kit (`has_pip` tells).
-pub async fn make_venv(d: &Path, log: impl Fn(&str), need_ffmpeg: bool) -> Result<(), String> {
-    if need_ffmpeg && !has_ffmpeg().await {
-        return Err("ffmpeg isn't installed on this computer; install it (Debian: sudo apt install ffmpeg) and try again".into());
-    }
-    let python = find_python().await.ok_or(
-        "Python 3 isn't installed on this computer (Debian: sudo apt install python3 python3-venv)",
-    )?;
+/// This computer's own (`needs_pip`) is filled by pip; a node without
+/// Debian's python3-venv gets an environment without pip, which it fills
+/// from Main's kit (`has_pip` tells).
+pub async fn make_venv(d: &Path, log: impl Fn(&str), needs_pip: bool) -> Result<(), String> {
+    let python = find_python()
+        .await
+        .ok_or_else(|| format!("Python 3 isn't installed on this computer ({GET_PYTHON})"))?;
     if !venv_python(d).exists() {
         log("Making a private Python environment...");
         let ok = command(&python)
@@ -543,8 +554,10 @@ pub async fn make_venv(d: &Path, log: impl Fn(&str), need_ffmpeg: bool) -> Resul
             .status()
             .await
             .is_ok_and(|s| s.success());
-        if !ok && need_ffmpeg {
-            return Err("couldn't make the Python environment (Debian needs python3-venv)".into());
+        if !ok && needs_pip {
+            return Err(format!(
+                "couldn't make the Python environment ({GET_PYTHON})"
+            ));
         }
         if !ok {
             // Debian without python3-venv: no pip in it, but it can be made.
@@ -577,6 +590,12 @@ pub async fn has_pip(d: &Path) -> bool {
 }
 
 async fn install_into(d: &Path, model: &str, vocals: bool) -> Result<(), String> {
+    // Separating vocals needs ffmpeg; listening alone reads songs without it.
+    if vocals && !has_ffmpeg().await {
+        return Err(format!(
+            "separating vocals needs ffmpeg, which isn't installed on this computer ({GET_FFMPEG}); install it, or untick vocal separation, and try again"
+        ));
+    }
     write_pack(d).await?;
     note("Listener files written.");
     make_venv(d, |line| note(line), true).await?;
@@ -628,6 +647,26 @@ async fn install_into(d: &Path, model: &str, vocals: bool) -> Result<(), String>
     if vocals {
         note("Installing vocal isolation (large)...");
         let nvidia = has_nvidia().await;
+        // The ordinary PyTorch for Windows can't use a graphics card; the
+        // one that can comes from PyTorch's own index, first, so the rest
+        // finds it there.
+        if nvidia && cfg!(windows) && keep.is_none() {
+            note("Installing PyTorch for the NVIDIA card (several GB)...");
+            let mut c = command(&py);
+            c.current_dir(d).args([
+                "-m",
+                "pip",
+                "install",
+                "--disable-pip-version-check",
+                "torch",
+                "torchaudio",
+                "--index-url",
+                "https://download.pytorch.org/whl/cu126",
+            ]);
+            if !run_logged(c).await {
+                note("That didn't install; vocals will be separated on the processor.");
+            }
+        }
         let extra: &[&str] = if nvidia {
             &[]
         } else {
@@ -752,6 +791,7 @@ pub async fn start_worker(state: &AppState) -> anyhow::Result<()> {
             .args(["--device", device])
             .env("DJINN_WORKER_KEY", &key)
             .env("PYTHONUNBUFFERED", "1")
+            .env("PYTHONUTF8", "1")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
@@ -807,9 +847,10 @@ pub async fn resume(state: &AppState) {
     let wanted = crate::settings::flag(&state.store, AUTO, true)
         .await
         .unwrap_or(false)
-        && crate::settings::flag(&state.store, crate::ai_work::WORK_ON, false)
+        && (crate::settings::flag(&state.store, crate::ai_work::WORK_ON, false)
             .await
-            .unwrap_or(false);
+            .unwrap_or(false)
+            || crate::lyrics_verify::is_on(state).await.unwrap_or(false));
     if !wanted {
         return;
     }

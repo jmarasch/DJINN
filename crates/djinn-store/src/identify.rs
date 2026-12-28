@@ -59,7 +59,7 @@ impl Store {
     pub async fn tracks_to_identify(&self, limit: i64) -> Result<Vec<ToIdentify>> {
         let rows = sqlx::query_as(
             "SELECT t.id, t.path, t.title, t.artist, t.duration_ms FROM tracks t \
-             WHERE t.removed_at IS NULL \
+             WHERE t.removed_at IS NULL AND t.linked = 0 \
                AND (t.album IS NULL OR t.artist IS NULL OR t.year IS NULL) \
                AND NOT EXISTS (SELECT 1 FROM track_ids ti WHERE ti.track_id = t.id) \
              ORDER BY t.id LIMIT ?",
@@ -107,7 +107,7 @@ impl Store {
                     t.title AS current_title, t.artist AS current_artist, t.album AS current_album, \
                     t.year AS current_year \
              FROM track_ids ti JOIN tracks t ON t.id = ti.track_id \
-             WHERE ti.status = ? AND t.removed_at IS NULL \
+             WHERE ti.status = ? AND t.removed_at IS NULL AND t.linked = 0 \
              ORDER BY ti.score DESC, t.title",
         )
         .bind(status)
@@ -141,7 +141,7 @@ impl Store {
     pub async fn identify_progress(&self) -> Result<IdentifyProgress> {
         let (waiting, found, applied) = sqlx::query_as(
             "SELECT \
-                (SELECT count(*) FROM tracks t WHERE t.removed_at IS NULL \
+                (SELECT count(*) FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0 \
                    AND (t.album IS NULL OR t.artist IS NULL OR t.year IS NULL) \
                    AND NOT EXISTS (SELECT 1 FROM track_ids ti WHERE ti.track_id = t.id)), \
                 (SELECT count(*) FROM track_ids WHERE status = 'found'), \

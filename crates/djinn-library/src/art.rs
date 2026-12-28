@@ -159,11 +159,16 @@ pub fn remove(art_dir: &Path, hash: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// The name the cache keeps a picture under.
+pub fn content_hash(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    digest[..16].iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Stores `bytes` in `art_dir` as `<content hash>.<ext>` and returns the
 /// hash. Identical images (one per album, usually) are stored once.
 pub fn store(art_dir: &Path, bytes: &[u8]) -> io::Result<String> {
-    let digest = Sha256::digest(bytes);
-    let hash: String = digest[..16].iter().map(|b| format!("{b:02x}")).collect();
+    let hash = content_hash(bytes);
     if path(art_dir, &hash).is_some() {
         return Ok(hash);
     }
@@ -258,6 +263,59 @@ pub fn thumbnail(art_dir: &Path, hash: &str, size: u32) -> io::Result<Option<Pat
     Ok(Some(if stored { thumb } else { original }))
 }
 
+/// A cached picture's size, and a small gray copy to compare it by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Glance {
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    gray: Vec<u8>,
+}
+
+/// The side of a [`Glance`]'s gray copy, in pixels.
+const GLANCE_SIDE: u32 = 16;
+/// Two copies of one picture (another size, saved again, faded a little)
+/// meet at least this closely; covers that only look alike don't.
+const SAME_PICTURE: f64 = 0.94;
+
+/// Looks at the cached image `hash`. None if it isn't there or can't be
+/// decoded.
+pub fn glance(art_dir: &Path, hash: &str) -> Option<Glance> {
+    let bytes = fs::read(path(art_dir, hash)?).ok()?;
+    let image = image::load_from_memory(&bytes).ok()?;
+    Some(glance_at(&image, bytes.len() as u64))
+}
+
+fn glance_at(image: &image::DynamicImage, bytes: u64) -> Glance {
+    Glance {
+        width: image.width(),
+        height: image.height(),
+        bytes,
+        gray: image
+            .thumbnail_exact(GLANCE_SIDE, GLANCE_SIDE)
+            .to_luma8()
+            .into_raw(),
+    }
+}
+
+/// Whether two images are the same picture, whatever their size and format.
+pub fn same_picture(a: &Glance, b: &Glance) -> bool {
+    let mean = |g: &[u8]| g.iter().map(|&v| f64::from(v)).sum::<f64>() / 256.0;
+    let (ma, mb) = (mean(&a.gray), mean(&b.gray));
+    let (mut both, mut left, mut right) = (0.0, 0.0, 0.0);
+    for (&x, &y) in a.gray.iter().zip(&b.gray) {
+        let (x, y) = (f64::from(x) - ma, f64::from(y) - mb);
+        both += x * y;
+        left += x * x;
+        right += y * y;
+    }
+    if left < 256.0 || right < 256.0 {
+        // Plain colors have no shapes to compare, only their brightness.
+        return left < 256.0 && right < 256.0 && (ma - mb).abs() < 8.0;
+    }
+    both / (left * right).sqrt() >= SAME_PICTURE
+}
+
 /// Gives cache files from before extensions were added one, so the folder
 /// is easy to browse. Returns how many were renamed.
 pub fn add_extensions(art_dir: &Path) -> usize {
@@ -342,6 +400,22 @@ fn find_named(dir: &Path, names: &[&str]) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_saved_smaller_is_the_same_picture() {
+        let draw = |side: u32, flip: bool| {
+            image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(side, side, |x, y| {
+                let (x, y) = (x * 100 / side, y * 100 / side);
+                let x = if flip { 99 - x } else { x };
+                let on = (x > 20 && x < 45 && y > 10) || (y > 70 && x > 60);
+                image::Rgb([if on { 220 } else { 30 }, (x * 2) as u8, 40])
+            }))
+        };
+        let big = glance_at(&draw(600, false), 1);
+        assert!(same_picture(&big, &glance_at(&draw(250, false), 1)));
+        assert!(!same_picture(&big, &glance_at(&draw(600, true), 1)));
+        assert_eq!((big.width, big.height), (600, 600));
+    }
 
     #[test]
     fn store_dedupes_and_paths_validate() {

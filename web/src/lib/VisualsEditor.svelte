@@ -9,7 +9,15 @@
   // one group at a time, from which presets are installed.
   import { t } from './i18n.svelte'
   import { onMount, tick } from 'svelte'
-  import { isMilkStyle, type VisualStyle } from './nodeVisual'
+  import {
+    GUST_EVERY,
+    GUST_STRENGTH_LEAST,
+    GUST_STRENGTH_MOST,
+    isMilkStyle,
+    LIGHTNINGS,
+    type Lightning,
+    type VisualStyle,
+  } from './nodeVisual'
   import {
     ADDED,
     addedName,
@@ -466,14 +474,25 @@
   function setLook(style: VisualStyle, change: Partial<Look>) {
     const look = { ...lookOf(value, style), ...change }
     const looks = { ...value.looks }
-    if (look.intensity === DEFAULT_LOOK.intensity && look.colors === DEFAULT_LOOK.colors) delete looks[style]
+    if ((look.lightning ?? 'hard') === 'hard') delete look.lightning
+    if ((look.gusts ?? 1) === 1) delete look.gusts
+    if ((look.gust_strength ?? 1) === 1) delete look.gust_strength
+    const plain =
+      look.intensity === DEFAULT_LOOK.intensity &&
+      look.colors === DEFAULT_LOOK.colors &&
+      !look.lightning &&
+      look.gusts === undefined &&
+      look.gust_strength === undefined
+    if (plain) delete looks[style]
     else looks[style] = look
     save({ looks })
   }
 
   // The open style, moving to the made-up song.
   const openLook = $derived(open ? lookOf(value, open) : DEFAULT_LOOK)
-  const lookKey = $derived(`${openLook.intensity}|${openLook.colors}`)
+  const lookKey = $derived(
+    `${openLook.intensity}|${openLook.colors}|${openLook.lightning ?? 'hard'}|${openLook.gusts ?? 1}|${openLook.gust_strength ?? 1}`,
+  )
   const openMilk = $derived(open !== null && isMilkStyle(open))
   // A preset's preview: its own sealed frame, fed the made-up song.
   $effect(() => {
@@ -840,6 +859,45 @@
             <option value="rainbow">{t('ve.rainbow')}</option>
           </select>
         </label>
+      {/if}
+      {#if style === 'rain'}
+        <label>
+          {t('visual.lightning')}
+          <select
+            value={openLook.lightning ?? 'hard'}
+            onchange={(e) => setLook(style, { lightning: e.currentTarget.value as Lightning })}
+          >
+            {#each LIGHTNINGS as often (often)}
+              <option value={often}>{t(`visual.lightning_${often}`)}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
+      {#if style === 'rain' || style === 'snow'}
+        <label>
+          {t('visual.gusts')}
+          <select
+            value={String(openLook.gusts ?? 1)}
+            onchange={(e) => setLook(style, { gusts: Number(e.currentTarget.value) })}
+          >
+            {#each GUST_EVERY as bars (bars)}
+              <option value={String(bars)}>{bars === 0 ? t('visual.gusts_off') : t('visual.gusts_every', { n: bars })}</option>
+            {/each}
+          </select>
+        </label>
+        {#if (openLook.gusts ?? 1) > 0}
+          <label>
+            {t('visual.gust_strength', { pct: Math.round((openLook.gust_strength ?? 1) * 100) })}
+            <input
+              type="range"
+              min={GUST_STRENGTH_LEAST}
+              max={GUST_STRENGTH_MOST}
+              step="0.05"
+              value={openLook.gust_strength ?? 1}
+              onchange={(e) => setLook(style, { gust_strength: Number(e.currentTarget.value) })}
+            />
+          </label>
+        {/if}
       {/if}
       {#if side && !onNode}
         <div class="row move">

@@ -205,6 +205,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         return try {
             app.offline.sync()
             app.offline.checkAccess()
+            app.offline.withdraw()
             if (app.api.me().permissions.downloads) {
                 DownloadWorker.enqueue(app, app.offline.changed(), app.prefs.wifiOnly)
             }

@@ -37,6 +37,11 @@ import com.newterrastudios.djinn.go.player.BANDS
 import com.newterrastudios.djinn.go.player.COLORS_APP
 import com.newterrastudios.djinn.go.player.COLORS_CUSTOM
 import com.newterrastudios.djinn.go.player.COLORS_ROTATE
+import com.newterrastudios.djinn.go.player.GUST_EVERY
+import com.newterrastudios.djinn.go.player.LIGHTNING_HARD
+import com.newterrastudios.djinn.go.player.LIGHTNING_OFF
+import com.newterrastudios.djinn.go.player.LIGHTNING_OFTEN
+import com.newterrastudios.djinn.go.player.LIGHTNING_RARE
 import com.newterrastudios.djinn.go.player.Spectrum
 import com.newterrastudios.djinn.go.player.VisualLook
 import com.newterrastudios.djinn.go.i18n.t
@@ -53,6 +58,8 @@ fun canShowVisuals(context: Context): Boolean {
 private val SWATCHES = listOf(
     0xB48CFF, 0x4F7BFF, 0x22D3EE, 0x34D399, 0xFACC15, 0xFB923C, 0xF43F5E, 0xF472B6, 0xFFFFFF,
 )
+
+private val LIGHTNINGS = listOf(LIGHTNING_OFF, LIGHTNING_RARE, LIGHTNING_HARD, LIGHTNING_OFTEN)
 
 private val MODES = listOf(
     COLORS_APP to "visual.app_colors",
@@ -133,6 +140,45 @@ fun VisualLookSettings(nav: Nav) {
                 look.rotateSeconds,
                 3f..60f,
             ) { change(look.copy(rotateSeconds = it)) }
+        }
+
+        if (style.milk == null && style.style == VisualStyle.Rain) {
+            Text(t("visual.lightning"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LIGHTNINGS.forEach { often ->
+                    FilterChip(
+                        selected = look.lightning == often,
+                        onClick = { change(look.copy(lightning = often)) },
+                        label = { Text(t("visual.lightning_$often")) },
+                    )
+                }
+            }
+        }
+
+        if (style.milk == null && (style.style == VisualStyle.Rain || style.style == VisualStyle.Snow)) {
+            Text(t("visual.gusts"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GUST_EVERY.forEach { bars ->
+                    FilterChip(
+                        selected = look.gusts == bars,
+                        onClick = { change(look.copy(gusts = bars)) },
+                        label = { Text(if (bars == 0) t("visual.gusts_off") else t("visual.gusts_every", "n" to bars)) },
+                    )
+                }
+            }
+            if (look.gusts > 0) {
+                Level(
+                    t("visual.gust_strength", "pct" to (look.gustStrength * 100).toInt()),
+                    look.gustStrength,
+                    0.25f..3f,
+                ) { change(look.copy(gustStrength = it)) }
+            }
         }
 
         Text(t("visual.bars_lines"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))

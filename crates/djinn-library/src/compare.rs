@@ -46,7 +46,7 @@ pub fn read_tidied(path: &Path, original_years: bool) -> Result<FileTags, String
 
 /// [`read`] and [`read_tidied`] in one go.
 pub fn read_both(path: &Path, original_years: bool) -> Result<(FileTags, FileTags), String> {
-    let file = lofty::read_from_path(path).map_err(|e| e.to_string())?;
+    let file = crate::tag_repair::read(path).map_err(|e| e.to_string())?;
     let mut track = ScannedTrack::default();
     fill_from_tags(&mut track, &file, original_years);
     let title = if track.title.is_empty() {
@@ -114,7 +114,7 @@ pub fn length_ms(path: &Path) -> Option<i64> {
             return Some(ms);
         }
     }
-    let file = lofty::read_from_path(path).ok()?;
+    let file = crate::tag_repair::read(path).ok()?;
     i64::try_from(
         lofty::file::AudioFile::properties(&file)
             .duration()

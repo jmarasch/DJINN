@@ -290,6 +290,18 @@ impl AlbumFilter {
     }
 }
 
+/// A song's file facts, for matching a file that moved.
+#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
+pub struct MovedFile {
+    pub id: i64,
+    pub path: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album_artist: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub size: i64,
+}
+
 /// Which songs the song list shows, by their lyrics.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -527,6 +539,7 @@ macro_rules! album_kind {
            THEN 'various' ELSE 'regular' END)"
     };
 }
+pub(crate) use album_kind;
 
 /// The order of each album sort.
 macro_rules! album_order {
@@ -649,10 +662,11 @@ impl Store {
     }
 
     /// Playable tracks by id, in the order given (missing ones skipped).
-    /// The files of the songs with these ids that are still in the library.
+    /// The files of the songs with these ids that are still in the library
+    /// (not linked servers' songs, which have no file here).
     pub async fn track_paths(&self, ids: &[i64]) -> Result<std::collections::HashMap<i64, String>> {
         let rows: Vec<(i64, String)> = sqlx::query_as(
-            "SELECT id, path FROM tracks WHERE id IN (SELECT value FROM json_each(?)) AND removed_at IS NULL",
+            "SELECT id, path FROM tracks WHERE id IN (SELECT value FROM json_each(?)) AND removed_at IS NULL AND linked = 0",
         )
         .bind(json_ids(ids))
         .fetch_all(&self.pool)
@@ -716,10 +730,11 @@ impl Store {
         Ok(rows)
     }
 
-    /// Filesystem path of a playable track, for the engine.
+    /// Filesystem path of a playable track, for the engine. None for a
+    /// linked server's song, which has no file here.
     pub async fn track_path(&self, id: i64) -> Result<Option<String>> {
         let path = sqlx::query_scalar(concat!(
-            "SELECT t.path FROM tracks t WHERE t.id = ? AND ",
+            "SELECT t.path FROM tracks t WHERE t.id = ? AND t.linked = 0 AND ",
             available!()
         ))
         .bind(id)
@@ -951,5 +966,6 @@ mod editions;
 mod info;
 mod scan;
 pub use editions::ALBUM_FOLDERS_KEY;
+pub(crate) use scan::save_track;
 #[cfg(test)]
 mod tests;

@@ -7,6 +7,7 @@
   import GenreChips from '../lib/GenreChips.svelte'
   import QueueAll from '../lib/QueueAll.svelte'
   import Heart from '../lib/Heart.svelte'
+  import KeepCopiesButton from '../lib/KeepCopiesButton.svelte'
   import SortChoice from '../lib/SortChoice.svelte'
   import TagEditor from '../lib/TagEditor.svelte'
   import TrackRow from '../lib/TrackRow.svelte'
@@ -76,6 +77,7 @@
           <AddToPlaylist kind="album" refId={album.id} label={album.title} />
           {#if isAdmin()}
             <button class="pill" onclick={() => (editing = true)}><Icon name="edit" size={18} /> {t('alv.edit')}</button>
+            <KeepCopiesButton kind="album" id={album.id} />
           {/if}
         </div>
       </div>

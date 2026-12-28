@@ -9,6 +9,12 @@ import type {
   Room,
   RoomList,
   NodeAudio,
+  LinkList,
+  LinkKeep,
+  CopyPatterns,
+  CopySettings,
+  CopySettingsAnswer,
+  LinkedServer,
   NodeList,
   Lyrics,
   LyricHit,
@@ -110,6 +116,7 @@ import type {
   DuplicateListing,
   ProblemItem,
   ProblemKind,
+  ProblemLook,
   ProblemSummary,
   PartyStyle,
   PlayerState,
@@ -146,7 +153,9 @@ import type {
   TrackTags,
   User,
   Mp3Check,
+  LyricsCheck,
   LyricsClean,
+  LyricsVerify,
   GenreGroups,
   WebTree,
   GenreGroupChoice,
@@ -390,6 +399,9 @@ export const api = {
     post<{ files: EditorRenamed[]; batch: number | null }>('/editor/mp3-length', { ids, preview, batch }),
   /** Starts measuring songs with no loudness data (with the sound analysis). */
   measureLoudness: () => post<{ started: boolean }>('/library/problems/measure'),
+  /** How many days songs that went missing are listed (0: not listed). */
+  vanishedDays: () => get<{ days: number }>('/library/problems/vanished-days'),
+  setVanishedDays: (days: number) => put<void>('/library/problems/vanished-days', { days }),
   mp3Check: () => get<Mp3Check>('/library/mp3-check'),
   genreFold: () => get<Record<string, string>>('/genre-groups/fold'),
   genreGroups: () => get<GenreGroups>('/genre-groups'),
@@ -551,6 +563,30 @@ export const api = {
   nudgeTiming: (id: number, kind: TimingSpeaker['kind'], speaker: number, output: number, ms: number) =>
     post<RoomTiming>(`/rooms/${id}/timing`, { kind, id: speaker, output, ms }),
   nodes: () => get<NodeList>('/nodes'),
+  links: () => get<LinkList>('/links'),
+  setLinkJoining: (joinOpen: boolean) => put<void>('/links/settings', { join_open: joinOpen }),
+  /** Kilobits a second for every linked server together; 0 for no limit. */
+  setLinkUpload: (kbps: number) => put<void>('/links/upload', { kbps }),
+  linkCopies: () => get<CopySettingsAnswer>('/links/copies'),
+  saveLinkCopies: (settings: CopySettings) => put<void>('/links/copies', settings),
+  previewLinkCopies: (patterns: CopyPatterns) => post<{ title: string; path: string }[]>('/links/copies/preview', patterns),
+  /** Lets a linked server keep copies of this server's music, for `leaseHours` once it can't be reached (null: no end). */
+  setLinkCopiesAllowed: (id: number, allowed: boolean, leaseHours: number | null) =>
+    put<void>(`/links/${id}/copies`, { allowed, lease_hours: leaseHours }),
+  setLinkKeep: (id: number, keep: LinkKeep) => put<void>(`/links/${id}/keep`, { keep }),
+  linkKeepSize: (id: number, keep: LinkKeep) =>
+    get<{ songs: number; bytes: number; free: number | null }>(`/links/${id}/keep-size?keep=${keep}`),
+  keepChoice: (kind: 'artist' | 'album', id: number) => get<{ linked: boolean; chosen: boolean }>(`/library/keep/${kind}/${id}`),
+  setKeepChoice: (kind: 'artist' | 'album', id: number, chosen: boolean) =>
+    put<void>(`/library/keep/${kind}/${id}`, { chosen }),
+  /** Asks another server to link, sharing `folders` with it. */
+  askLink: (address: string, password: string, folders: string[]) =>
+    post<LinkedServer>('/links', { address, password, folders }),
+  acceptLink: (id: number, password: string, folders: string[]) =>
+    post<void>(`/links/${id}/accept`, { password, folders }),
+  setLinkShared: (id: number, folders: string[]) => put<void>(`/links/${id}/shared`, { folders }),
+  /** Ends a link, declines or takes back a request, or forgets a declined one. */
+  removeLink: (id: number) => del<void>(`/links/${id}`),
   /** What a room's screens show unless a node has its own choice. */
   roomScreen: (room: number) => get<{ screen: string }>(`/rooms/${room}/screen`),
   setRoomScreen: (room: number, screen: string) => put<void>(`/rooms/${room}/screen`, { screen }),
@@ -572,8 +608,8 @@ export const api = {
   /** Where each letter (or year) starts in a list, for the jump strip. */
   artistJumps: (sort: ArtistSort) => get<Jump[]>(`/artists/jumps?sort=${sort}`),
   albumJumps: (sort: AlbumSort, filter: AlbumFilter) => get<Jump[]>(`/albums/jumps?sort=${sort}&filter=${filter}`),
-  trackJumps: (sort: TrackSort, lyrics: LyricsFilter = 'all') =>
-    get<Jump[]>(`/tracks/jumps?sort=${sort}&lyrics=${lyrics}`),
+  trackJumps: (sort: TrackSort, lyrics: LyricsFilter = 'all', from = '') =>
+    get<Jump[]>(`/tracks/jumps?sort=${sort}&lyrics=${lyrics}${from ? `&from=${encodeURIComponent(from)}` : ''}`),
   playWild: () => post<void>('/playlists/wild/play'),
   playRadio: (seed: RadioSeed) => post<void>('/playlists/radio/play', seed),
   trackTags: (id: number) => get<TrackTags>(`/tracks/${id}/tags`),
@@ -589,8 +625,11 @@ export const api = {
     get<GenreMap>(top && lines ? `/genres?top=${top}&lines=${lines}` : '/genres'),
   playlistFromSongs: (name: string, trackIds: number[]) =>
     post<PlaylistSummary>('/playlists/from-songs', { name, track_ids: trackIds }),
-  tracks: (sort: TrackSort, offset: number, lyrics: LyricsFilter = 'all') =>
-    get<Page<Track>>(`/tracks?sort=${sort}&offset=${offset}&lyrics=${lyrics}`),
+  /** `from` (admins): `here` for this library's own songs, or a linked server's id. */
+  tracks: (sort: TrackSort, offset: number, lyrics: LyricsFilter = 'all', from = '') =>
+    get<Page<Track>>(
+      `/tracks?sort=${sort}&offset=${offset}&lyrics=${lyrics}${from ? `&from=${encodeURIComponent(from)}` : ''}`,
+    ),
   track: (id: number) => get<Track>(`/tracks/${id}`),
   similarTracks: (id: number) =>
     get<{ tracks: Track[]; analyzed: boolean; analysis_on: boolean }>(`/tracks/${id}/similar`),
@@ -847,6 +886,25 @@ export const api = {
   cleanLyrics: (ids: number[] = []) =>
     post<{ started: boolean }>('/library/problems/clean-lyrics', { ids }),
   lyricsCleanStatus: () => get<LyricsClean>('/library/problems/clean-lyrics'),
+  /** One problem up close: its songs, covers and missing numbers. */
+  problemLook: (kind: ProblemKind, item: ProblemItem, names: string[]) => {
+    const ask = new URLSearchParams()
+    if (item.track_id !== null) ask.set('track', String(item.track_id))
+    else if (item.album_id !== null) ask.set('album', String(item.album_id))
+    if (item.other_id !== null) ask.set('other', String(item.other_id))
+    if (names.length) ask.set('names', names.join('\n'))
+    return get<ProblemLook>(`/library/problems/${kind}/look?${ask}`)
+  },
+  /** A row that's fine as it is isn't listed any more (or is again). */
+  setProblemFine: (kind: ProblemKind, key: string, fine: boolean) =>
+    put<void>(`/library/problems/${kind}/fine`, { key, fine }),
+  forgetProblemsFine: (kind: ProblemKind) => del<void>(`/library/problems/${kind}/fine`),
+  lyricsVerify: () => get<LyricsVerify>('/lyrics/verify'),
+  setLyricsVerify: (s: { on: boolean; all: boolean }) => put<void>('/lyrics/verify', s),
+  /** Has the listener check these songs' lyrics next. */
+  checkLyrics: (ids: number[]) => post<{ songs: number }>('/lyrics/verify/songs', { ids }),
+  lyricsCheck: (id: number) => get<LyricsCheck | null>(`/lyrics/verify/song/${id}`),
+  reviewLyrics: (id: number, said: 'right' | 'wrong' | null) => put<void>(`/lyrics/verify/song/${id}`, { said }),
   libraryProblemList: (kind: ProblemKind, offset = 0) =>
     get<ProblemItem[]>(`/library/problems/${kind}?offset=${offset}&limit=100`),
   setDuplicatesAcrossAlbums: (acrossAlbums: boolean) =>

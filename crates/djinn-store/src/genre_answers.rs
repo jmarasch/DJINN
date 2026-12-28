@@ -159,7 +159,7 @@ impl Store {
         let rows = sqlx::query_as(
             "SELECT al.id, al.title, ar.name AS artist FROM albums al
              JOIN artists ar ON ar.id = al.artist_id
-             WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.removed_at IS NULL)
+             WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id AND t.removed_at IS NULL AND t.linked = 0)
                AND NOT EXISTS (SELECT 1 FROM genre_answers g
                                WHERE g.album_id = al.id AND g.source = ?)
              ORDER BY ar.name COLLATE NOCASE, al.title COLLATE NOCASE",
@@ -170,10 +170,14 @@ impl Store {
         Ok(rows)
     }
 
-    /// Every playable song, for working out chosen genres.
+    /// Every playable song, for working out chosen genres. A linked
+    /// server's song comes with the genre its owner settled on, which
+    /// counts as set by hand here, so nothing asks about it again.
     pub async fn genre_choice_rows(&self) -> Result<Vec<GenreChoiceRow>> {
         let rows = sqlx::query_as(
-            "SELECT t.id, t.album_id, t.artist_id, t.genre, e.genre AS edit_genre, t.chosen_genre
+            "SELECT t.id, t.album_id, t.artist_id, t.genre,
+                    CASE WHEN t.linked = 1 THEN t.genre ELSE e.genre END AS edit_genre,
+                    t.chosen_genre
              FROM tracks t LEFT JOIN tag_edits e ON e.track_id = t.id
              WHERE t.removed_at IS NULL",
         )
@@ -187,7 +191,7 @@ impl Store {
     pub async fn albums_with_genre(&self) -> Result<Vec<(i64, bool)>> {
         let rows = sqlx::query_as(
             "SELECT album_id, max(coalesce(chosen_genre, genre, '') <> '')
-             FROM tracks WHERE removed_at IS NULL AND album_id IS NOT NULL
+             FROM tracks WHERE removed_at IS NULL AND linked = 0 AND album_id IS NOT NULL
              GROUP BY album_id",
         )
         .fetch_all(self.pool())
@@ -246,7 +250,7 @@ impl Store {
     pub async fn genre_counts(&self) -> Result<GenreCounts> {
         let counts = sqlx::query_as(
             "SELECT
-                (SELECT count(*) FROM tracks WHERE removed_at IS NULL
+                (SELECT count(*) FROM tracks WHERE removed_at IS NULL AND linked = 0
                    AND coalesce(chosen_genre, genre, '') <> '') AS songs,
                 (SELECT count(*) FROM albums WHERE coalesce(genres, '') <> '') AS albums,
                 (SELECT count(*) FROM artists WHERE coalesce(genres, '') <> '') AS artists,
@@ -292,7 +296,7 @@ impl Store {
         let rows = sqlx::query_as(
             "SELECT t.id, t.path, coalesce(t.chosen_genre, t.genre, '')
              FROM tracks t
-             WHERE t.removed_at IS NULL AND t.id > ?
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND t.id > ?
              ORDER BY t.id LIMIT ?",
         )
         .bind(after)

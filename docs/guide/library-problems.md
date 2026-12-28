@@ -9,9 +9,9 @@ files in your folders are left alone. **Library** in the Admin menu shows a
 count when something needs a look, and Admin's Overview links
 straight to the tab.
 
-DJINN never deletes or changes anything from here by itself. Each kind of
-problem has a way to fix it: a button that opens the
-[Library Editor](library-editor.md) on the right songs, or a plain hint.
+DJINN never deletes or changes anything from here by itself. Most problems
+can be [fixed right where they're listed](#fixing-a-problem); the rest say
+what to do.
 
 ## How the page works
 
@@ -35,6 +35,39 @@ selecting one shows it again. **Download as a Spreadsheet** saves the list.
 If everything's fine, the page says "Every file in your music folders made it
 in and plays."
 
+The page opens with what it showed last time and brings the counts up to date
+while you look.
+
+## Fixing a problem
+
+**Fix...** on a row opens it in place:
+
+- **Covers:** the album's different pictures side by side, with the songs that
+  have each one and whether it's inside the files or is the folder's
+  `folder.jpg`. **Use for the Whole Album** puts that one on the rest.
+  **Find or Upload a Cover...** has the editor's cover search. Often it's one
+  picture saved twice in different sizes: the row says so, and **Fix Albums
+  With the Same Picture Twice** settles all of those at once.
+- **Tags:** the boxes that need filling, with a suggestion where DJINN has one
+  (a cleaned title, genres with commas between them). For missing track
+  numbers it says which, and **Get Numbers From MusicBrainz** fills them in.
+  For an artist spelled two ways, pick the right spelling.
+- **Files:** **Listen**, **Replace the File...**, **Trash This File**, and
+  renaming a file to match its title.
+- **Lyrics:** the words the song has, beside what the lyrics listener heard if
+  it checked them. Correct or paste the words, look for others, have the AI
+  make them, or remove them.
+- **MP3s with no length header:** adds the header; **Add to All** does the
+  whole list.
+
+**Save in** picks between the files and DJINN only. Files can be changed in
+library folders that are Read and Write. A row put right says **Fixed**, with
+**Undo** when files were written (it's in the editor's history too).
+
+**This Is Fine** takes a row off the list for good, and **List Marked as Fine
+Again** brings those back. **Fix in the Editor** still opens the
+[Library Editor](library-editor.md) on the songs.
+
 ## What's checked
 
 **Broken:**
@@ -49,8 +82,11 @@ in and plays."
   check, and replacing the file clears them.
 - **Songs listeners reported** and **Lyrics listeners reported:** from
   **Report a Problem** and **Report these lyrics**. **Done** clears a report.
-  For lyrics, **Show Lyrics** and **Remove and Block** (see
-  [Lyrics](lyrics.md#bad-lyrics)).
+  For lyrics, see [Lyrics](lyrics.md#bad-lyrics).
+- **Wrong lyrics:** the lyrics listener heard the song sing something else, or
+  you marked them as wrong (see
+  [Checking lyrics by listening](lyrics.md#checking-lyrics-by-listening)).
+  **Download for Fixing** makes a zip for whoever looks after the files.
 
 **Copies:**
 
@@ -95,22 +131,35 @@ in and plays."
 **Sound and files:**
 
 - **Very short or very long songs:** under 10 seconds or over 3 hours.
-- **Low-quality songs:** under 96 kbps. **Look for a Better Copy** finds
-  songs with the same title in the editor.
+- **Low-quality songs:** under 96 kbps.
 - **MP3s with no length header** (see [MP3 lengths](#mp3-lengths)).
-- **Songs with no loudness data** (only once other songs have it):
-  **Measure Now** measures them.
+- **Songs with no loudness data** (only once other songs have it): not measured
+  yet. **Measure Now** measures them. Silent songs have no loudness and aren't
+  listed; files that can't be measured because they won't play are under
+  **Songs that won't play**.
 - **No lyrics:** select **No Words** on a song with nothing to sing, and it
   leaves this list for good (see [Songs with no words](lyrics.md#songs-with-no-words)).
+- **Lyrics that look odd:** the same words on another song, far too many words
+  for the song's length, a web address, and other signs that these aren't its
+  words, or no singing was heard. **Listen to All of These** has the lyrics
+  listener find out.
 - **Lyrics an AI made** (with the model, how well it
   matched, and the zip it came from).
 - **Junk in the lyrics, not the song's words** (see
   [Junk in the lyrics](#junk-in-the-lyrics)): a scraper's web page code, a
   release group's link or an "Instrumental" placeholder sitting in the lyrics
   tag or `.lrc` file. **Clean Lyrics in Files** takes it out.
-- **Songs that went missing lately:** gone from the library in the last 30
-  days and not back under another path (a song you moved isn't listed).
-  **Look for It** searches the editor in case it came back retagged.
+- **Songs that went missing lately:** gone from the library and not back
+  somewhere else. **List for** picks how long they're listed: 7, 14, 30
+  (the default) or 90 days. A song you moved isn't listed, even if its tags
+  changed on the way: DJINN counts it as moved when a song in the library
+  has the same sound, the same file name and length, the same title, artist
+  and length, or the same size and title. **Look for It** searches the editor
+  in case it came back some other way.
+
+  When a library check finds a song you moved, the song keeps its place: its
+  plays, hearts, playlists, lyrics and tag corrections stay with it at its
+  new folder.
 
 Not checked yet: covers that are tiny, huge or not square, and silent or very
 quiet files.

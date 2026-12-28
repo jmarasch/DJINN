@@ -1168,3 +1168,113 @@ async fn a_short_playlist_plans_no_repeats() {
     let unique: std::collections::HashSet<_> = shown.iter().collect();
     assert_eq!(unique.len(), shown.len(), "{shown:?}");
 }
+
+/// Linked songs' files as a test says they stand.
+#[derive(Default)]
+struct FakeLinked {
+    files: Mutex<HashMap<i64, LinkedFile>>,
+    wanted: Mutex<Vec<i64>>,
+}
+
+impl LinkedFiles for FakeLinked {
+    fn file(&self, track_id: i64) -> LinkedFile {
+        self.files
+            .lock()
+            .unwrap()
+            .get(&track_id)
+            .cloned()
+            .unwrap_or(LinkedFile::Coming)
+    }
+    fn want(&self, track_ids: &[i64]) {
+        let mut wanted = self.wanted.lock().unwrap();
+        for id in track_ids {
+            if !wanted.contains(id) {
+                wanted.push(*id);
+            }
+        }
+    }
+    fn broken(&self, track_id: i64) {
+        self.files.lock().unwrap().remove(&track_id);
+    }
+}
+
+async fn linked_song(store: &Store, their_id: i64) -> i64 {
+    let save = djinn_store::LinkedSave {
+        their_id,
+        version: "v1".into(),
+        track: ScannedTrack {
+            path: format!("{}srv/0/{their_id}.flac", djinn_store::LINKED_PATH_PREFIX),
+            title: format!("Theirs {their_id}"),
+            size: 1,
+            mtime: 1,
+            ..Default::default()
+        },
+        loudness_lufs: None,
+        loudness_peak: None,
+    };
+    store.save_linked_songs("srv", &[save]).await.unwrap();
+    store
+        .linked_kept("srv")
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|k| k.their_id == their_id)
+        .unwrap()
+        .track_id
+}
+
+#[tokio::test]
+async fn a_linked_song_on_its_way_lets_the_next_request_go_first() {
+    let mut h = Harness::new(0).await;
+    let theirs = linked_song(&h.store, 1).await;
+    let files = Arc::new(FakeLinked::default());
+    h.jukebox.set_linked_files(files.clone());
+    let admin = h.admin.clone();
+    h.jukebox
+        .add_request(&admin, theirs, &origin())
+        .await
+        .unwrap();
+    h.jukebox
+        .add_request(&admin, h.tracks[0], &origin())
+        .await
+        .unwrap();
+    h.event(EngineEvent::NextNeeded { after: None }).await;
+    assert_eq!(
+        h.last_next(),
+        Some(h.tracks[0]),
+        "the song that's here goes first"
+    );
+    assert_eq!(
+        *files.wanted.lock().unwrap(),
+        [theirs],
+        "theirs is fetched ahead"
+    );
+
+    // It arrives: it takes the next slot, the other waits its turn.
+    files
+        .files
+        .lock()
+        .unwrap()
+        .insert(theirs, LinkedFile::Ready(PathBuf::from("/w/1.flac")));
+    h.jukebox.linked_ready().await.unwrap();
+    assert_eq!(h.last_next(), Some(theirs));
+    let sent_path = h.sent.lock().unwrap().iter().rev().find_map(|c| match c {
+        Command::SetNext(Some(t)) => Some(t.path.clone()),
+        _ => None,
+    });
+    assert_eq!(sent_path, Some(PathBuf::from("/w/1.flac")));
+    assert_eq!(h.play_next().await, theirs);
+    assert_eq!(h.last_next(), Some(h.tracks[0]));
+
+    // One that can't be fetched is dropped from the queue when its turn
+    // comes.
+    let lost = linked_song(&h.store, 2).await;
+    files.files.lock().unwrap().insert(lost, LinkedFile::Failed);
+    h.jukebox
+        .add_request(&admin, lost, &origin())
+        .await
+        .unwrap();
+    assert_eq!(h.play_next().await, h.tracks[0]);
+    let queue = h.store.queue(djinn_store::MAIN_ROOM).await.unwrap();
+    assert!(queue.iter().all(|q| q.track.id != lost), "{queue:?}");
+}

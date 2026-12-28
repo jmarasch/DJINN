@@ -69,6 +69,9 @@
   // asks every few seconds) changes nothing.
   const intensity = $derived(lookOf(settings, style).intensity)
   const rainbow = $derived(lookOf(settings, style).colors === 'rainbow')
+  const lightning = $derived(lookOf(settings, style).lightning ?? 'hard')
+  const gustEvery = $derived(lookOf(settings, style).gusts ?? 1)
+  const gustStrength = $derived(lookOf(settings, style).gust_strength ?? 1)
   const change = $derived(settings.change)
   const every = $derived(Math.max(5, settings.every_secs))
   /** Presets are in the rotation: open the MilkDrop frame, and ask for
@@ -188,6 +191,21 @@
     if (ctx) {
       shape = new ShapeVisual(ctx, wanted as ShapeStyle)
       shape.rainbow = colorful
+      shape.lightning = untrack(() => lightning)
+      shape.gustEvery = untrack(() => gustEvery)
+      shape.gustStrength = untrack(() => gustStrength)
+    }
+  })
+
+  // Rain's lightning and the gusts change without starting the rain over.
+  $effect(() => {
+    const often = lightning
+    const every = gustEvery
+    const strength = gustStrength
+    if (shape) {
+      shape.lightning = often
+      shape.gustEvery = every
+      shape.gustStrength = strength
     }
   })
 

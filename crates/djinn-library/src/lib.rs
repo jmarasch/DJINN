@@ -11,7 +11,9 @@ pub mod genre_web;
 pub mod genres;
 pub mod identify;
 pub mod lyrics;
+pub mod lyrics_check;
 pub mod lyrics_import;
+pub mod moves;
 pub mod mpeg;
 pub mod ogg;
 pub mod online;
@@ -20,6 +22,7 @@ pub mod playlist_match;
 pub mod radio;
 pub mod releases;
 pub mod sound;
+mod tag_repair;
 mod tags;
 pub use tags::{basics, Basics};
 pub mod vibe;
@@ -118,6 +121,8 @@ pub struct ScanProgress {
     pub read: usize,
     /// Files marked missing.
     pub removed: usize,
+    /// Songs whose file moved, which kept their place (id, plays, hearts).
+    pub moved: usize,
     pub done: bool,
 }
 
@@ -156,12 +161,14 @@ pub async fn scan(
         != Some(SCAN_VERSION);
     let known_by_path: HashMap<&str, &djinn_store::KnownFile> =
         known.iter().map(|k| (k.path.as_str(), k)).collect();
+    let unreadable: HashSet<String> = store.unreadable_tag_paths().await?.into_iter().collect();
     let to_read: Vec<FoundFile> = found
         .iter()
         .filter(|f| {
             known_by_path
                 .get(f.path_str.as_str())
                 .is_none_or(|k| rescan_all || k.removed || k.size != f.size || k.mtime != f.mtime)
+                || unreadable.contains(&f.path_str)
         })
         .cloned()
         .collect();
@@ -174,26 +181,8 @@ pub async fn scan(
     };
     progress(&status);
 
-    let art_cache = Arc::new(tags::ArtCache::default());
-    let fixes = Arc::new(Fixes::load(store).await?);
-    for batch in to_read.chunks(BATCH) {
-        let batch = batch.to_vec();
-        let art_dir = art_dir.to_path_buf();
-        let cache = Arc::clone(&art_cache);
-        let fixes = Arc::clone(&fixes);
-        let scanned =
-            tokio::task::spawn_blocking(move || read_batch(&batch, &art_dir, &cache, &fixes))
-                .await
-                .map_err(|e| LibraryError::Task(e.to_string()))?;
-        store.save_scanned(&scanned).await?;
-        status.read += scanned.len();
-        progress(&status);
-    }
-
-    status.phase = ScanPhase::Sorting;
-    progress(&status);
     let present: HashSet<&str> = found.iter().map(|f| f.path_str.as_str()).collect();
-    let vanished: Vec<i64> = known
+    let mut vanished: Vec<i64> = known
         .iter()
         .filter(|k| !k.removed && !present.contains(k.path.as_str()))
         .filter(|k| {
@@ -205,16 +194,114 @@ pub async fn scan(
         })
         .map(|k| k.id)
         .collect();
+    // Songs whose file may have moved, matched to new files as they're read.
+    let mut gone: Vec<moves::MoveSong> = if vanished.is_empty() {
+        Vec::new()
+    } else {
+        store
+            .move_candidates(&vanished)
+            .await?
+            .into_iter()
+            .map(|m| moves::MoveSong {
+                id: m.id,
+                path: m.path,
+                title: m.title,
+                artist: m.artist,
+                album_artist: m.album_artist,
+                duration_ms: m.duration_ms,
+                size: m.size,
+            })
+            .collect()
+    };
+    let mut moved: HashSet<i64> = HashSet::new();
+
+    let art_cache = Arc::new(tags::ArtCache::default());
+    let mut fixes = Arc::new(Fixes::load(store).await?);
+    for batch in to_read.chunks(BATCH) {
+        let batch = batch.to_vec();
+        let mut scanned = {
+            let batch = batch.clone();
+            let art_dir = art_dir.to_path_buf();
+            let cache = Arc::clone(&art_cache);
+            let fixes = Arc::clone(&fixes);
+            tokio::task::spawn_blocking(move || read_batch(&batch, &art_dir, &cache, &fixes))
+                .await
+                .map_err(|e| LibraryError::Task(e.to_string()))?
+        };
+        if !gone.is_empty() {
+            let arrived: Vec<moves::MoveSong> = scanned
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| !known_by_path.contains_key(t.path.as_str()))
+                .filter_map(|(i, t)| {
+                    Some(moves::MoveSong {
+                        id: i64::try_from(i).ok()?,
+                        path: t.path.clone(),
+                        title: t.title.clone(),
+                        artist: t.artist.clone(),
+                        album_artist: t.album_artist.clone(),
+                        duration_ms: t.duration_ms,
+                        size: t.size,
+                    })
+                })
+                .collect();
+            let mut followed: Vec<FoundFile> = Vec::new();
+            for (old, index) in moves::find_moves(&gone, &arrived) {
+                let Some(track) = usize::try_from(index).ok().and_then(|i| scanned.get(i)) else {
+                    continue;
+                };
+                if store.follow_moved_file(old, &track.path).await? {
+                    moved.insert(old);
+                    if let Some(file) = batch.iter().find(|f| f.path_str == track.path) {
+                        followed.push(file.clone());
+                    }
+                }
+            }
+            if !followed.is_empty() {
+                gone.retain(|g| !moved.contains(&g.id));
+                // Tag corrections are kept with the song: read the moved
+                // files again so theirs apply at their new place.
+                fixes = Arc::new(Fixes::load(store).await?);
+                let art_dir = art_dir.to_path_buf();
+                let cache = Arc::clone(&art_cache);
+                let again_fixes = Arc::clone(&fixes);
+                let again = tokio::task::spawn_blocking(move || {
+                    read_batch(&followed, &art_dir, &cache, &again_fixes)
+                })
+                .await
+                .map_err(|e| LibraryError::Task(e.to_string()))?;
+                for track in again {
+                    if let Some(slot) = scanned.iter_mut().find(|t| t.path == track.path) {
+                        *slot = track;
+                    }
+                }
+            }
+        }
+        store.save_scanned(&scanned).await?;
+        status.read += scanned.len();
+        progress(&status);
+    }
+
+    status.phase = ScanPhase::Sorting;
+    progress(&status);
+    vanished.retain(|id| !moved.contains(id));
+    if !moved.is_empty() {
+        tracing::info!(
+            songs = moved.len(),
+            "songs moved to another folder kept their place"
+        );
+    }
     store.mark_removed(&vanished).await?;
     store.replace_walk_problems(&problems).await?;
     // Which pictures show only changes when files do.
-    if status.read > 0 || !vanished.is_empty() {
+    if status.read > 0 || !vanished.is_empty() || !moved.is_empty() {
         store.refresh_artwork().await?;
     }
     store
         .set_setting(SCAN_VERSION_KEY, &SCAN_VERSION.to_string())
         .await?;
     status.removed = vanished.len();
+    status.moved = moved.len();
     status.phase = ScanPhase::Done;
     status.done = true;
     progress(&status);
@@ -516,6 +603,112 @@ mod tests {
         let fourth = scan(&store, &[], &art_dir, |_| {}).await.unwrap();
         assert_eq!(fourth.removed, 1);
         assert_eq!(store.track_count().await.unwrap(), 0);
+
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[tokio::test]
+    async fn songs_with_unreadable_tags_are_read_again() {
+        let tmp = std::env::temp_dir().join(format!("djinn-unreadable-{}", std::process::id()));
+        let root = tmp.join("music");
+        std::fs::create_dir_all(&root).unwrap();
+        let song = root.join("01 Song.mp3");
+        std::fs::copy(fixture("gapless_a.mp3"), &song).unwrap();
+        let art_dir = tmp.join("art");
+        let store = Store::open_in_memory().await.unwrap();
+        let roots = [root.clone()];
+        scan(&store, &roots, &art_dir, |_| {}).await.unwrap();
+        // As an older DJINN left it: the file unchanged, its tags noted as
+        // unreadable.
+        sqlx::query(
+            "INSERT INTO scan_problems (path, kind, detail, noticed_at) VALUES (?, 'tags', 'bad frame', 0)",
+        )
+        .bind(song.to_string_lossy().as_ref())
+        .execute(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(store.unreadable_tag_paths().await.unwrap().len(), 1);
+
+        scan(&store, &roots, &art_dir, |_| {}).await.unwrap();
+        assert!(
+            store.unreadable_tag_paths().await.unwrap().is_empty(),
+            "read again, and readable now"
+        );
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_moved_and_retagged_song_keeps_its_place() {
+        let tmp = std::env::temp_dir().join(format!("djinn-move-{}", std::process::id()));
+        let root = tmp.join("music");
+        let old = root.join("Inbox");
+        let new = root.join("Kitchen Band/First Light");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::copy(fixture("gapless_b.mp3"), old.join("02 Second.mp3")).unwrap();
+        std::fs::copy(fixture("gapless_a.flac"), old.join("01 Gone.flac")).unwrap();
+        let art_dir = tmp.join("art");
+        let store = Store::open_in_memory().await.unwrap();
+        let roots = [root.clone()];
+        scan(&store, &roots, &art_dir, |_| {}).await.unwrap();
+        let id_of = |files: &[djinn_store::KnownFile], end: &str| {
+            files
+                .iter()
+                // By folder and file, whichever slash the system writes.
+                .find(|k| Path::new(&k.path).ends_with(end))
+                .map(|k| k.id)
+        };
+        let known = store.known_files().await.unwrap();
+        let id = id_of(&known, "02 Second.mp3").unwrap();
+        // A correction made in the app, kept with the song.
+        store
+            .edit_tags(
+                &[id],
+                &djinn_store::TagChange {
+                    album: Some(Some("First Light".into())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+        // Moved to its album's folder and retagged on the way (its size
+        // changes); the other song is deleted.
+        let moved = new.join("02 Second.mp3");
+        std::fs::rename(old.join("02 Second.mp3"), &moved).unwrap();
+        let before = std::fs::metadata(&moved).unwrap().len();
+        write::write_tags(
+            &moved,
+            &[write::FieldValue {
+                field: "artist".into(),
+                value: Some("Kitchen Band".into()),
+            }],
+        )
+        .unwrap();
+        assert_ne!(std::fs::metadata(&moved).unwrap().len(), before);
+        std::fs::remove_file(old.join("01 Gone.flac")).unwrap();
+
+        let done = scan(&store, &roots, &art_dir, |_| {}).await.unwrap();
+        assert_eq!((done.moved, done.removed), (1, 1));
+        let known = store.known_files().await.unwrap();
+        assert_eq!(
+            id_of(&known, "First Light/02 Second.mp3"),
+            Some(id),
+            "same song, same id"
+        );
+        let song = store.track(id).await.unwrap().unwrap();
+        assert_eq!(song.artist.as_deref(), Some("Kitchen Band"));
+        assert_eq!(
+            song.album.as_deref(),
+            Some("First Light"),
+            "the correction still applies"
+        );
+        assert!(store
+            .vanished_songs(0)
+            .await
+            .unwrap()
+            .iter()
+            .all(|g| g.id != id));
 
         std::fs::remove_dir_all(tmp).unwrap();
     }

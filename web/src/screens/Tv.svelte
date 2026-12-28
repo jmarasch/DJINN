@@ -4,7 +4,7 @@
   import { onMount } from 'svelte'
   import { houseLanguageIs, t } from '../lib/i18n.svelte'
   import { followNodeScreen } from '../lib/screenFollow'
-  import { announce, choose, onNodeScreen, order, pageUrl, toggleFullscreen } from '../lib/screenOrder.svelte'
+  import { announce, choose, linedUp, onNodeScreen, order, pageUrl, toggleFullscreen } from '../lib/screenOrder.svelte'
   import ArtistSlideshow from '../lib/ArtistSlideshow.svelte'
   import { duration } from '../lib/format'
   import { reloadIfUpdated } from '../lib/state.svelte'
@@ -200,7 +200,7 @@
   let settled = $state(false)
   $effect(() => {
     if (!order.length || !settled) return
-    const page = choose({ playing: !!current, timed: current?.track.lyrics === 2 })
+    const page = choose({ playing: !!current, timed: current?.track.lyrics === 2, lined: linedUp(nowPlaying) })
     if (page === 'tv') announce('tv', current?.track.id ?? null)
     else location.replace(pageUrl('lyrics'))
   })

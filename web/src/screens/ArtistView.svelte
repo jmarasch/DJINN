@@ -4,6 +4,7 @@
   import GenreChips from '../lib/GenreChips.svelte'
   import QueueAll from '../lib/QueueAll.svelte'
   import Heart from '../lib/Heart.svelte'
+  import KeepCopiesButton from '../lib/KeepCopiesButton.svelte'
   import RadioButton from '../lib/RadioButton.svelte'
   import { api } from '../lib/api'
   import ArtistSlideshow from '../lib/ArtistSlideshow.svelte'
@@ -106,6 +107,7 @@
             {#if isAdmin()}
               <button class="pill" onclick={() => (editing = true)}><Icon name="edit" size={18} /> {t('av.edit')}</button>
               <button class="pill" onclick={() => (managing = true)}>{t('av.manage')}</button>
+              <KeepCopiesButton kind="artist" id={artist.id} />
             {/if}
           </div>
         </div>

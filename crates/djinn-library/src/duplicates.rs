@@ -4,6 +4,8 @@
 //! sees groups with a suggested copy to keep.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use djinn_store::DuplicateCandidate;
 use serde::Serialize;
@@ -80,12 +82,95 @@ pub struct Group {
     pub reasons: Vec<Reason>,
 }
 
+/// Pairs of songs that sound the same, kept between looks: comparing every
+/// song with every other of its length takes a while, and an edit to the
+/// tags changes no sound. Only songs whose fingerprint or length changed
+/// are compared again.
+#[derive(Default)]
+pub struct SoundPairs {
+    /// Song id to its length and its fingerprint's hash.
+    known: HashMap<i64, (i64, u64)>,
+    /// Pairs (smaller id first) that sound the same.
+    pairs: HashSet<(i64, i64)>,
+}
+
+impl SoundPairs {
+    /// Brings the pairs up to date with `songs`, on `threads` threads.
+    /// `same` says whether two fingerprints are [`SAME_SOUND`] alike.
+    pub fn update(
+        &mut self,
+        songs: &[DuplicateCandidate],
+        threads: usize,
+        same: impl Fn(&[u32], &[u32]) -> bool + Sync,
+    ) {
+        let mut timed: Vec<(i64, i64, Vec<u32>)> = songs
+            .iter()
+            .filter_map(|s| Some((s.duration_ms?, s.id, s.print_values()?)))
+            .collect();
+        timed.sort_unstable_by_key(|(length, id, _)| (*length, *id));
+        let now: HashMap<i64, (i64, u64)> = timed
+            .iter()
+            .map(|(length, id, print)| {
+                let mut hasher = std::hash::DefaultHasher::new();
+                print.hash(&mut hasher);
+                (*id, (*length, hasher.finish()))
+            })
+            .collect();
+        let unchanged = |id: &i64| now.get(id).is_some_and(|n| self.known.get(id) == Some(n));
+        self.pairs.retain(|(a, b)| unchanged(a) && unchanged(b));
+        let fresh: Vec<bool> = timed.iter().map(|(_, id, _)| !unchanged(id)).collect();
+        let new: Vec<usize> = (0..timed.len()).filter(|&n| fresh[n]).collect();
+
+        // Each new song against those after it within reach, and against
+        // the known ones before it (new ones before it did their own).
+        let look = |n: usize, found: &mut Vec<(i64, i64)>| {
+            let (length, id, print) = &timed[n];
+            let mut compare = |m: usize| {
+                let (_, other, theirs) = &timed[m];
+                if same(print, theirs) {
+                    found.push((*id.min(other), *id.max(other)));
+                }
+            };
+            (n + 1..timed.len())
+                .take_while(|&m| timed[m].0 - length <= SOUND_GAP_MS)
+                .for_each(&mut compare);
+            (0..n)
+                .rev()
+                .take_while(|&m| length - timed[m].0 <= SOUND_GAP_MS)
+                .filter(|&m| !fresh[m])
+                .for_each(&mut compare);
+        };
+        let next = AtomicUsize::new(0);
+        let found: Vec<(i64, i64)> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..threads.clamp(1, new.len().max(1)))
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut found = Vec::new();
+                        while let Some(&n) = new.get(next.fetch_add(1, Ordering::Relaxed)) {
+                            look(n, &mut found);
+                        }
+                        found
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .flat_map(|w| w.join().unwrap_or_default())
+                .collect()
+        });
+        self.pairs.extend(found);
+        self.known = now;
+    }
+}
+
 /// Groups of copies among `songs`. `similar` compares two fingerprints
-/// (0 to 1); `dismissed` are pairs (smaller id first) the admin said
-/// aren't copies. Groups come largest first.
+/// (0 to 1); `sounds` are the pairs that sound the same; `dismissed` are
+/// pairs (smaller id first) the admin said aren't copies. Groups come
+/// largest first.
 pub fn find(
     songs: &[DuplicateCandidate],
     dismissed: &HashSet<(i64, i64)>,
+    sounds: &SoundPairs,
     similar: impl Fn(&[u32], &[u32]) -> f32,
 ) -> Vec<Group> {
     let prints: Vec<Option<Vec<u32>>> = songs.iter().map(|s| s.print_values()).collect();
@@ -153,20 +238,11 @@ pub fn find(
         }
     }
 
-    // By sound: compare each print with those of about the same length.
-    let mut timed: Vec<(i64, usize)> = songs
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| prints[*i].is_some())
-        .filter_map(|(i, s)| s.duration_ms.map(|d| (d, i)))
-        .collect();
-    timed.sort_unstable();
-    for (n, &(length, i)) in timed.iter().enumerate() {
-        for &(other, j) in &timed[n + 1..] {
-            if other - length > SOUND_GAP_MS {
-                break;
-            }
-            if allowed(i, j) && sound(i, j).is_some_and(|s| s >= SAME_SOUND) {
+    // By sound.
+    let places: HashMap<i64, usize> = songs.iter().enumerate().map(|(i, s)| (s.id, i)).collect();
+    for (a, b) in &sounds.pairs {
+        if let (Some(&i), Some(&j)) = (places.get(a), places.get(b)) {
+            if allowed(i, j) {
                 links.join(i, j, Reason::Sound);
             }
         }
@@ -291,6 +367,52 @@ mod tests {
         Some(values.iter().flat_map(|v| v.to_le_bytes()).collect())
     }
 
+    /// `find`, with the sound pairs worked out afresh.
+    fn find_all(
+        songs: &[DuplicateCandidate],
+        dismissed: &HashSet<(i64, i64)>,
+        similar: impl Fn(&[u32], &[u32]) -> f32 + Sync,
+    ) -> Vec<Group> {
+        let mut sounds = SoundPairs::default();
+        sounds.update(songs, 2, |a, b| similar(a, b) >= SAME_SOUND);
+        find(songs, dismissed, &sounds, similar)
+    }
+
+    #[test]
+    fn only_songs_whose_sound_changed_are_compared_again() {
+        let with = |id: i64, ms: i64, first: u32| {
+            let mut s = song(id, &format!("T{id}"), "A", ms);
+            s.print = print(&[first, 1]);
+            s
+        };
+        let mut songs = vec![
+            with(1, 200_000, 7),
+            with(2, 201_000, 7),
+            with(3, 202_000, 9),
+            with(4, 260_000, 7),
+        ];
+        let compared = AtomicUsize::new(0);
+        let same = |a: &[u32], b: &[u32]| {
+            compared.fetch_add(1, Ordering::Relaxed);
+            a[0] == b[0]
+        };
+        let mut sounds = SoundPairs::default();
+        sounds.update(&songs, 3, same);
+        assert_eq!(sounds.pairs, HashSet::from([(1, 2)]));
+        assert_eq!(compared.swap(0, Ordering::Relaxed), 3);
+        // New tags only: nothing to compare.
+        songs[0].title = "Renamed".into();
+        sounds.update(&songs, 3, same);
+        assert_eq!(compared.swap(0, Ordering::Relaxed), 0);
+        // One song's sound changed, one is gone, one is new.
+        songs[2] = with(3, 202_000, 7);
+        songs.remove(0);
+        songs.push(with(5, 200_500, 7));
+        sounds.update(&songs, 3, same);
+        assert_eq!(compared.load(Ordering::Relaxed), 3);
+        assert_eq!(sounds.pairs, HashSet::from([(2, 3), (2, 5), (3, 5)]));
+    }
+
     /// Prints are "the same" when their first value matches.
     fn same_first(a: &[u32], b: &[u32]) -> f32 {
         if a.first() == b.first() {
@@ -312,7 +434,7 @@ mod tests {
             song(4, "Song", "Band", 260_000),
             song(5, "Song", "Someone Else", 200_000),
         ];
-        let groups = find(&songs, &HashSet::new(), same_first);
+        let groups = find_all(&songs, &HashSet::new(), same_first);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].songs, [2, 1], "lossless first");
         assert_eq!(groups[0].reasons, [Reason::Name]);
@@ -327,7 +449,7 @@ mod tests {
         // Same name, but another recording.
         let mut c = song(3, "Track 01", "Unknown", 180_500);
         c.print = print(&[9, 1]);
-        let groups = find(&[a, b, c], &HashSet::new(), same_first);
+        let groups = find_all(&[a, b, c], &HashSet::new(), same_first);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].songs.len(), 2);
         assert!(groups[0].songs.contains(&1) && groups[0].songs.contains(&2));
@@ -352,7 +474,7 @@ mod tests {
             bare.print = print(&[7]);
             songs.extend([sung, bare]);
         }
-        let mut groups = find(&songs, &HashSet::new(), same_first);
+        let mut groups = find_all(&songs, &HashSet::new(), same_first);
         for group in &mut groups {
             group.songs.sort_unstable();
         }
@@ -374,10 +496,10 @@ mod tests {
         a.recording = Some("rec".into());
         let mut b = song(2, "Uno", "Y", 103_000);
         b.recording = Some("rec".into());
-        let groups = find(&[a.clone(), b.clone()], &HashSet::new(), same_first);
+        let groups = find_all(&[a.clone(), b.clone()], &HashSet::new(), same_first);
         assert_eq!(groups[0].reasons, [Reason::Recording]);
 
         let dismissed = HashSet::from([(1, 2)]);
-        assert!(find(&[a, b], &dismissed, same_first).is_empty());
+        assert!(find_all(&[a, b], &dismissed, same_first).is_empty());
     }
 }

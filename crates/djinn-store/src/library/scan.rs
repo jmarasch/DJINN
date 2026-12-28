@@ -7,11 +7,20 @@ use std::collections::{BTreeMap, BTreeSet};
 impl Store {
     pub async fn known_files(&self) -> Result<Vec<KnownFile>> {
         let files = sqlx::query_as(
-            "SELECT id, path, size, mtime, removed_at IS NOT NULL AS removed FROM tracks",
+            "SELECT id, path, size, mtime, removed_at IS NOT NULL AS removed FROM tracks WHERE linked = 0",
         )
         .fetch_all(&self.pool)
         .await?;
         Ok(files)
+    }
+
+    /// Songs whose tags couldn't be read last time, which every library
+    /// check reads again (a newer DJINN may manage what an older one didn't).
+    pub async fn unreadable_tag_paths(&self) -> Result<Vec<String>> {
+        let paths = sqlx::query_scalar("SELECT path FROM scan_problems WHERE kind = 'tags'")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(paths)
     }
 
     /// Inserts or updates scanned files in one transaction.
@@ -168,6 +177,42 @@ impl Store {
         Ok(())
     }
 
+    /// What matching a moved file needs to know about these songs.
+    pub async fn move_candidates(&self, ids: &[i64]) -> Result<Vec<MovedFile>> {
+        Ok(sqlx::query_as(
+            "SELECT id, path, title, artist, album_artist, duration_ms, size FROM tracks
+             WHERE id IN (SELECT value FROM json_each(?)) AND linked = 0",
+        )
+        .bind(json_ids(ids))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Every song in the library, for matching moved files.
+    pub async fn present_move_files(&self) -> Result<Vec<MovedFile>> {
+        Ok(sqlx::query_as(
+            "SELECT id, path, title, artist, album_artist, duration_ms, size FROM tracks
+             WHERE removed_at IS NULL AND linked = 0",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// A song's file moved: the song keeps its id (plays, hearts,
+    /// playlists, lyrics, corrections) and its row takes the new path, which
+    /// the scan then saves onto. False if the path is taken.
+    pub async fn follow_moved_file(&self, id: i64, path: &str) -> Result<bool> {
+        let done = sqlx::query(
+            "UPDATE tracks SET path = ?1 WHERE id = ?2 AND linked = 0
+               AND NOT EXISTS (SELECT 1 FROM tracks WHERE path = ?1)",
+        )
+        .bind(path)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected() > 0)
+    }
+
     pub async fn mark_removed(&self, ids: &[i64]) -> Result<()> {
         let mut tx = self.write().await?;
         let now = now_ms();
@@ -181,6 +226,23 @@ impl Store {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// A measurement column's new value when a scan saves a song: kept while the
+/// file is the same, or DJINN's own tag writing is all that changed it.
+macro_rules! loudness_kept {
+    ($column:literal) => {
+        concat!(
+            $column,
+            " = CASE WHEN (tracks.size = excluded.size AND tracks.mtime = excluded.mtime)
+                OR EXISTS (SELECT 1 FROM file_edits f WHERE f.path = excluded.path
+                           AND f.size = excluded.size AND f.mtime = excluded.mtime
+                           AND f.kind NOT IN ('replace', 'undo-replace'))
+             THEN tracks.",
+            $column,
+            " END"
+        )
+    };
 }
 
 /// The scanned track with gaps filled from an applied identification, if
@@ -228,7 +290,13 @@ async fn fill_from_identification(
     Ok(Some(filled))
 }
 
-async fn save_track(tx: &mut Transaction<'_, Sqlite>, t: &ScannedTrack, now: i64) -> Result<()> {
+/// Saves one song (a scanned file, or a linked server's song) and returns
+/// its id.
+pub(crate) async fn save_track(
+    tx: &mut Transaction<'_, Sqlite>,
+    t: &ScannedTrack,
+    now: i64,
+) -> Result<i64> {
     // An applied identification fills in what the tags lack.
     let filled = fill_from_identification(tx, t).await?;
     let t = filled.as_ref().unwrap_or(t);
@@ -261,7 +329,8 @@ async fn save_track(tx: &mut Transaction<'_, Sqlite>, t: &ScannedTrack, now: i64
         }
         None => None,
     };
-    let track_id: i64 = sqlx::query_scalar(
+    let track_id: i64 =
+        sqlx::query_scalar(concat!(
         "INSERT INTO tracks (path, size, mtime, duration_ms, title, artist, album, album_artist,
                              track_no, disc_no, year, genre, art_hash, sample_rate, channels,
                              codec, artist_id, album_id, added_at, embedded_art, folder_art,
@@ -280,43 +349,42 @@ async fn save_track(tx: &mut Transaction<'_, Sqlite>, t: &ScannedTrack, now: i64
             artist_art = excluded.artist_art, rg_track_gain = excluded.rg_track_gain,
             rg_track_peak = excluded.rg_track_peak, rg_album_gain = excluded.rg_album_gain,
             rg_album_peak = excluded.rg_album_peak,
-            -- A changed file gets measured again.
-            loudness_lufs = CASE WHEN size = excluded.size AND mtime = excluded.mtime
-                                 THEN loudness_lufs END,
-            loudness_peak = CASE WHEN size = excluded.size AND mtime = excluded.mtime
-                                 THEN loudness_peak END,
-            loudness_checked_at = CASE WHEN size = excluded.size AND mtime = excluded.mtime
-                                       THEN loudness_checked_at END
+            -- A changed file gets measured again, unless DJINN only wrote
+            -- its tags (the `tracks_file_changed` trigger's rule).
+"
+        , loudness_kept!("loudness_lufs"), ", "
+        , loudness_kept!("loudness_peak"), ", "
+        , loudness_kept!("loudness_checked_at"), "
          RETURNING id",
-    )
-    .bind(&t.path)
-    .bind(t.size)
-    .bind(t.mtime)
-    .bind(t.duration_ms)
-    .bind(&t.title)
-    .bind(&t.artist)
-    .bind(&t.album)
-    .bind(&t.album_artist)
-    .bind(t.track_no)
-    .bind(t.disc_no)
-    .bind(year)
-    .bind(&t.genre)
-    .bind(t.art_hash())
-    .bind(t.sample_rate)
-    .bind(t.channels)
-    .bind(&t.codec)
-    .bind(artist_id)
-    .bind(album_id)
-    .bind(now)
-    .bind(&t.embedded_art)
-    .bind(&t.folder_art)
-    .bind(&t.artist_art)
-    .bind(t.replay_gain.track_gain)
-    .bind(t.replay_gain.track_peak)
-    .bind(t.replay_gain.album_gain)
-    .bind(t.replay_gain.album_peak)
-    .fetch_one(&mut **tx)
-    .await?;
+    ))
+        .bind(&t.path)
+        .bind(t.size)
+        .bind(t.mtime)
+        .bind(t.duration_ms)
+        .bind(&t.title)
+        .bind(&t.artist)
+        .bind(&t.album)
+        .bind(&t.album_artist)
+        .bind(t.track_no)
+        .bind(t.disc_no)
+        .bind(year)
+        .bind(&t.genre)
+        .bind(t.art_hash())
+        .bind(t.sample_rate)
+        .bind(t.channels)
+        .bind(&t.codec)
+        .bind(artist_id)
+        .bind(album_id)
+        .bind(now)
+        .bind(&t.embedded_art)
+        .bind(&t.folder_art)
+        .bind(&t.artist_art)
+        .bind(t.replay_gain.track_gain)
+        .bind(t.replay_gain.track_peak)
+        .bind(t.replay_gain.album_gain)
+        .bind(t.replay_gain.album_peak)
+        .fetch_one(&mut **tx)
+        .await?;
     // Whether its tags could be read this time.
     sqlx::query("DELETE FROM scan_problems WHERE path = ?")
         .bind(&t.path)
@@ -357,7 +425,7 @@ async fn save_track(tx: &mut Transaction<'_, Sqlite>, t: &ScannedTrack, now: i64
         .execute(&mut **tx)
         .await?;
     }
-    Ok(())
+    Ok(track_id)
 }
 
 async fn upsert_artist(tx: &mut Transaction<'_, Sqlite>, name: &str) -> Result<i64> {

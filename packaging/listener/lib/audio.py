@@ -1,5 +1,6 @@
 """Audio loading, vocal isolation, Whisper transcription, and energy onset fallback."""
 
+import functools
 import importlib.util
 import os
 import re
@@ -104,15 +105,36 @@ def _has_cuda(caps: dict[str, bool]) -> bool:
                 return True
         except Exception:
             pass
-    if caps.get("torch"):
-        try:
-            import torch
+    return bool(caps.get("torch")) and _torch_has_cuda()
 
-            if torch.cuda.is_available():
-                return True
-        except Exception:
-            pass
-    return False
+
+@functools.lru_cache(maxsize=1)
+def _torch_has_cuda() -> bool:
+    """Whether the installed PyTorch can use the graphics card (on Windows the
+    ordinary one can't). Asked in a program of its own: on Windows, PyTorch and
+    CTranslate2 loaded side by side stop each other (two OpenMP libraries)."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", "import torch; print(torch.cuda.is_available())"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+    except Exception:
+        return False
+    return proc.returncode == 0 and proc.stdout.strip().endswith("True")
+
+
+_CUDA_TROUBLE = ("cublas", "cudnn", "cudart", "cuda", "cufft")
+
+
+def is_cuda_trouble(error: BaseException) -> bool:
+    """Whether an error is about the graphics card's libraries or driver (a
+    missing cublas64_12.dll, say), not about the song. Running out of the
+    card's memory isn't: that passes."""
+    text = str(error).lower()
+    return "out of memory" not in text and any(word in text for word in _CUDA_TROUBLE)
 
 
 def _resolve_device(requested: str, caps: dict[str, bool]) -> str:
@@ -241,6 +263,8 @@ def separate_vocals(
         demucs_out = work_dir / "demucs"
         demucs_out.mkdir(parents=True, exist_ok=True)
         resolved_dev = _resolve_device(device, caps)
+        if resolved_dev == "cuda" and not _torch_has_cuda():
+            resolved_dev = "cpu"
         cmd = build_demucs_command(str(audio_path), demucs_out, resolved_dev, active_gpu)
         env = os.environ.copy()
         env["TORCH_HOME"] = str(resolved_models / "demucs")
@@ -508,7 +532,7 @@ class ListenerEngine:
                     compute_type=self.resolved_compute_type,
                 )
             except Exception as exc:
-                if self.resolved_device == "cuda" or self.gpu_info is not None:
+                if self.resolved_device == "cuda":
                     raise RuntimeError(
                         f"CUDA initialization failed for faster-whisper ({exc}). "
                         "Re-run with --bootstrap to verify CUDA runtime libraries "
@@ -540,7 +564,27 @@ class ListenerEngine:
         return "ffmpeg" if self.vocal_filter and self._caps["ffmpeg"] else "none"
 
     def transcribe(self, audio_path: str) -> ListenTranscript:
-        """Separate vocals (if enabled) and transcribe or analyze `audio_path`."""
+        """Separate vocals (if enabled) and transcribe or analyze `audio_path`.
+        When the graphics card turns out not to work (its libraries are
+        missing), listens with the processor from then on."""
+        try:
+            return self._transcribe(audio_path)
+        except Exception as exc:
+            if self.resolved_device != "cuda" or not is_cuda_trouble(exc):
+                raise
+            print(
+                f"[audio] The graphics card can't be used ({exc}); listening with the processor. Installing the listener again may fetch what is missing.",
+                flush=True,
+            )
+            self.resolved_device = "cpu"
+            self.resolved_compute_type = resolve_compute_type(
+                self.requested_compute_type, "cpu", self.model_name, self.gpu_info
+            )
+            self._fw_model = None
+            self._ow_model = None
+            return self._transcribe(audio_path)
+
+    def _transcribe(self, audio_path: str) -> ListenTranscript:
         if not os.path.isfile(audio_path):
             raise FileNotFoundError(f"Audio file not found: {audio_path}")
 

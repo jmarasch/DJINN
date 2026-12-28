@@ -98,6 +98,14 @@ export const adminGroups = [
         },
       },
       {
+        id: 'links',
+        advanced: true,
+        icon: 'link',
+        get label() {
+          return t('admin.menu.links')
+        },
+      },
+      {
         id: 'go',
         icon: 'headphones',
         get label() {

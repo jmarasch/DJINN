@@ -466,16 +466,54 @@ impl Store {
         offset: i64,
         limit: i64,
     ) -> Result<Page<Track>> {
-        if lyrics != LyricsFilter::All {
-            let sql = match lyrics {
-                LyricsFilter::Timed => "SELECT track_id FROM lyrics WHERE synced IS NOT NULL",
-                _ => "SELECT track_id FROM lyrics WHERE synced IS NOT NULL OR plain IS NOT NULL",
-            };
-            let with: std::collections::HashSet<i64> = sqlx::query_scalar(sql)
-                .fetch_all(&self.pool)
-                .await?
-                .into_iter()
-                .collect();
+        self.tracks_page_picked(sort, lyrics, None, offset, limit)
+            .await
+    }
+
+    /// Like `tracks_page_filtered`, and only songs from `from` when given:
+    /// `here` for the library's own, else a linked server's id.
+    pub async fn tracks_page_picked(
+        &self,
+        sort: TrackSort,
+        lyrics: LyricsFilter,
+        from: Option<&str>,
+        offset: i64,
+        limit: i64,
+    ) -> Result<Page<Track>> {
+        if lyrics != LyricsFilter::All || from.is_some() {
+            let mut with: Option<std::collections::HashSet<i64>> = None;
+            if lyrics != LyricsFilter::All {
+                let sql = match lyrics {
+                    LyricsFilter::Timed => "SELECT track_id FROM lyrics WHERE synced IS NOT NULL",
+                    _ => {
+                        "SELECT track_id FROM lyrics WHERE synced IS NOT NULL OR plain IS NOT NULL"
+                    }
+                };
+                with = Some(
+                    sqlx::query_scalar(sql)
+                        .fetch_all(&self.pool)
+                        .await?
+                        .into_iter()
+                        .collect(),
+                );
+            }
+            if let Some(from) = from {
+                let ids: Vec<i64> = if from == "here" {
+                    sqlx::query_scalar("SELECT id FROM tracks WHERE linked = 0")
+                        .fetch_all(&self.pool)
+                        .await?
+                } else {
+                    sqlx::query_scalar("SELECT track_id FROM linked_tracks WHERE server_id = ?")
+                        .bind(from)
+                        .fetch_all(&self.pool)
+                        .await?
+                };
+                with = Some(match with {
+                    Some(lyrics) => ids.into_iter().filter(|id| lyrics.contains(id)).collect(),
+                    None => ids.into_iter().collect(),
+                });
+            }
+            let with = with.unwrap_or_default();
             // Popular isn't kept as a list; newest first stands in for its
             // order among songs with lyrics.
             let order = if sort == TrackSort::Popular {

@@ -77,7 +77,7 @@ macro_rules! free {
 }
 macro_rules! listen_where {
     () => {
-        "l.source = 'none' AND l.instrumental = 0 AND l.ai_removed = 0 AND t.removed_at IS NULL
+        "l.source = 'none' AND l.instrumental = 0 AND l.ai_removed = 0 AND t.removed_at IS NULL AND t.linked = 0
          AND t.duration_ms >= 5000
          AND (l.online_checked_at IS NOT NULL OR ?2)"
     };
@@ -85,7 +85,7 @@ macro_rules! listen_where {
 macro_rules! sync_where {
     () => {
         "l.ai = 0 AND l.synced IS NULL AND l.plain IS NOT NULL AND l.instrumental = 0
-         AND t.removed_at IS NULL AND t.duration_ms >= 5000"
+         AND t.removed_at IS NULL AND t.linked = 0 AND t.duration_ms >= 5000"
     };
 }
 
@@ -117,7 +117,7 @@ impl Store {
                     CASE WHEN q.kind = 'sync' THEN l.plain END AS plain
              FROM ai_asked q JOIN tracks t ON t.id = q.track_id
              LEFT JOIN lyrics l ON l.track_id = t.id
-             WHERE t.removed_at IS NULL
+             WHERE t.removed_at IS NULL AND t.linked = 0
                AND ((q.kind = 'listen' AND (l.track_id IS NULL OR (l.source = 'none' AND l.instrumental = 0)))
                     OR (q.kind = 'sync' AND l.synced IS NULL AND l.plain IS NOT NULL
                         AND l.instrumental = 0))
@@ -202,7 +202,7 @@ impl Store {
             "SELECT t.id AS track_id, j.kind, t.artist, t.title, t.album, t.duration_ms, t.codec,
                     CASE WHEN j.kind = 'sync' THEN l.plain END AS plain
              FROM ai_jobs j JOIN tracks t ON t.id = j.track_id JOIN lyrics l ON l.track_id = t.id
-             WHERE j.status = 'prepared' AND t.removed_at IS NULL
+             WHERE j.status = 'prepared' AND t.removed_at IS NULL AND t.linked = 0
                AND ((j.kind = 'listen' AND l.source = 'none')
                     OR (j.kind = 'sync' AND l.ai = 0 AND l.synced IS NULL AND l.plain IS NOT NULL))
              ORDER BY j.taken_at LIMIT ?1",
@@ -266,11 +266,11 @@ impl Store {
         Ok(sqlx::query_as(
             "SELECT j.track_id, j.kind, t.artist, t.title, 1 AS second, j.finished_at AS since
              FROM ai_jobs j JOIN tracks t ON t.id = j.track_id
-             WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL
+             WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL AND t.linked = 0
              UNION ALL
              SELECT j.track_id, j.kind, t.artist, t.title, 0 AS second, j.taken_at AS since
              FROM ai_jobs j JOIN tracks t ON t.id = j.track_id
-             WHERE j.status = 'prepared' AND t.removed_at IS NULL
+             WHERE j.status = 'prepared' AND t.removed_at IS NULL AND t.linked = 0
              ORDER BY second DESC, since LIMIT ?1",
         )
         .bind(limit)
@@ -328,7 +328,7 @@ impl Store {
         let done = sqlx::query(
             "INSERT INTO ai_asked (track_id, kind, asked_at)
              SELECT t.id, ?2, ?3 FROM tracks t
-             WHERE t.id IN (SELECT value FROM json_each(?1)) AND t.removed_at IS NULL
+             WHERE t.id IN (SELECT value FROM json_each(?1)) AND t.removed_at IS NULL AND t.linked = 0
              ON CONFLICT (track_id) DO UPDATE SET kind = excluded.kind, asked_at = excluded.asked_at",
         )
         .bind(&list)
@@ -404,7 +404,7 @@ impl Store {
             "SELECT t.id AS track_id, j.kind, t.artist, t.title, t.album, t.duration_ms, t.codec,
                     CASE WHEN j.kind = 'sync' THEN l.plain END AS plain
              FROM ai_jobs j JOIN tracks t ON t.id = j.track_id JOIN lyrics l ON l.track_id = t.id
-             WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL
+             WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL AND t.linked = 0
                AND ((j.kind = 'listen' AND l.source = 'none')
                     OR (j.kind = 'sync' AND l.ai = 0 AND l.synced IS NULL AND l.plain IS NOT NULL))
              ORDER BY j.finished_at LIMIT ?1",
@@ -446,7 +446,7 @@ impl Store {
             "DELETE FROM ai_jobs WHERE status = 'prepared' AND track_id NOT IN (
                SELECT t.id FROM tracks t JOIN lyrics l ON l.track_id = t.id
                JOIN ai_jobs j ON j.track_id = t.id
-               WHERE j.status = 'prepared' AND t.removed_at IS NULL
+               WHERE j.status = 'prepared' AND t.removed_at IS NULL AND t.linked = 0
                  AND ((j.kind = 'listen' AND l.source = 'none')
                       OR (j.kind = 'sync' AND l.ai = 0 AND l.synced IS NULL
                           AND l.plain IS NOT NULL)))",
@@ -458,7 +458,7 @@ impl Store {
              WHERE second_opinion = 1 AND status = 'failed' AND track_id NOT IN (
                SELECT t.id FROM tracks t JOIN lyrics l ON l.track_id = t.id
                JOIN ai_jobs j ON j.track_id = t.id
-               WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL
+               WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL AND t.linked = 0
                  AND ((j.kind = 'listen' AND l.source = 'none')
                       OR (j.kind = 'sync' AND l.ai = 0 AND l.synced IS NULL
                           AND l.plain IS NOT NULL)))",
@@ -486,7 +486,7 @@ impl Store {
         Ok(sqlx::query_scalar(concat!(
             "SELECT EXISTS (SELECT 1 FROM ai_asked q JOIN tracks t ON t.id = q.track_id
                  LEFT JOIN lyrics l ON l.track_id = t.id
-                 WHERE t.removed_at IS NULL
+                 WHERE t.removed_at IS NULL AND t.linked = 0
                    AND ((q.kind = 'listen' AND (l.track_id IS NULL OR (l.source = 'none' AND l.instrumental = 0)))
                         OR (q.kind = 'sync' AND l.synced IS NULL AND l.plain IS NOT NULL
                             AND l.instrumental = 0))
@@ -506,9 +506,9 @@ impl Store {
             free!(),
             " AND t.id NOT IN (SELECT value FROM json_each(?3))))
              OR (?6 AND EXISTS (SELECT 1 FROM ai_jobs j JOIN tracks t ON t.id = j.track_id
-                 WHERE j.status = 'prepared' AND t.removed_at IS NULL))
+                 WHERE j.status = 'prepared' AND t.removed_at IS NULL AND t.linked = 0))
              OR (?6 AND EXISTS (SELECT 1 FROM ai_jobs j JOIN tracks t ON t.id = j.track_id
-                 WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL))"
+                 WHERE j.second_opinion = 1 AND j.status = 'failed' AND t.removed_at IS NULL AND t.linked = 0))"
         ))
         .bind(cut)
         .bind(lookups_off)

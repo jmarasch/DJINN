@@ -150,7 +150,7 @@ async fn tree(
 }
 
 /// A song's path inside its library folder, led by that folder's name.
-fn relative(roots: &[PathBuf], path: &str) -> String {
+pub(crate) fn relative(roots: &[PathBuf], path: &str) -> String {
     let file = Path::new(path);
     roots
         .iter()

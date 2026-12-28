@@ -43,6 +43,7 @@
   import UsersPanel from '../lib/UsersPanel.svelte'
   import GoPanel from '../lib/GoPanel.svelte'
   import NodesPanel from '../lib/NodesPanel.svelte'
+  import LinksPanel from '../lib/LinksPanel.svelte'
   import VisualsPanel from '../lib/VisualsPanel.svelte'
   import HouseLanguage from '../lib/HouseLanguage.svelte'
   import AppearancePanel from '../lib/AppearancePanel.svelte'
@@ -548,6 +549,8 @@
   <div class="cards-2"><GoPanel /></div>
 {:else if id === 'nodes'}
   <div class="cards-2"><NodesPanel /></div>
+{:else if id === 'links'}
+  <div class="cards-2"><LinksPanel /></div>
 {:else if id === 'visuals'}
   {@render subtabs('visuals', adminSubtabs('visuals'))}
   <div data-subtab="styles" hidden={sub.visuals !== 'styles'}><VisualsPanel part="styles" /></div>

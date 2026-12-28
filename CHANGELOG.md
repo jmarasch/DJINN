@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+### Library Problems
+
+- **Fix problems where they're listed.** **Fix...** on a row shows what's wrong and puts it right in place: the album's different covers side by side with the songs that have each, the tags that need filling, files to listen to, replace or trash, and lyrics. **Undo** is there when files were written, and **This Is Fine** takes a row off the list for good.
+- **Faster to open.** The page shows what it had last time at once and brings the counts up to date while you look.
+- **Covers that are one picture saved twice** in different sizes say so, and one button settles all of them.
+- **Fixed: songs listed with no loudness data though everything was measured.** Songs that lost their measurement are measured again, silent songs aren't listed, and files that can't be measured because they won't play are under Songs that won't play.
+- **Moved songs keep their place.** A song moved to another folder, even with new tags on the way, keeps its plays, hearts, playlists, lyrics and tag corrections, instead of coming back as a new song.
+- **Fewer false alarms in Songs that went missing lately.** Songs that only moved aren't listed, found by their sound, their file name and length, or their title, artist and length, not only an unchanged file.
+- **Choose how long missing songs are listed:** 7, 14, 30 or 90 days, with **List for** in that section.
+
+### Lyrics
+
+- **Check lyrics by listening** (**Admin > AI > Lyrics**): the lyrics listener hears a song and compares the words with the ones it has. Songs singing something else are listed under **Wrong lyrics** in Library Problems.
+- **Lyrics that look odd** is a new list in Library Problems: the same words on another song, too many words for the length, a web address and other signs. DJINN learns from the results which signs really mean wrong lyrics.
+- **Download for Fixing** makes a zip for whoever looks after your music files: the songs with wrong lyrics, the words they have and what was heard. It needs no AI to read.
+- **The lyrics listener on Windows** installs the graphics card's Windows libraries, and listens on the processor when the card can't be used.
+
+### Library Editor
+
+- **Imports are kept when you leave the page.** Changes you haven't approved and what the online look-up found stay in your browser, and an album already looked up isn't looked up again.
+- **The import list is sorted** by artist, then album, and approving one opens the next in the list.
+
+### Visualizers
+
+- **Rain and Snow,** two new styles on screens and Android, with gusts of wind and, for Rain, lightning on the hardest beats.
+- **The visualizer stays up between songs,** while paused and while songs are lined up.
+
+### Library
+
+- **Songs whose tags lack a byte order mark are read** instead of being listed with unreadable tags. The files aren't changed.
+
+### Linked servers
+
+- **Link with a friend's or roommate's DJINN** in **Admin > Linked Servers**, on the same home network or a VPN like Tailscale. Both screens show the same code, and both admins accept with their password. Each side picks which library folders it shares, and nothing on either side can be changed from the other.
+- **Their music shows in your library** with their covers, and plays at your parties, in every room, on nodes and casts, and in DJINN GO and phone apps. Albums you both have show as one, and when you both have a song yours plays. Guests aren't told where a song comes from.
+- **Songs are fetched a little before their turn,** so a short dropout doesn't stop the music, and a song that isn't there yet lets the next one go first. When the other DJINN is off, its songs disappear until it's back.
+- **Their lyrics and sound analysis come along,** so lyrics, radio, "more like this" and searching by description work on their songs too.
+- **Two linked servers with the same song show it once,** and the other one's takes over while the first is off.
+- **Reports reach the song's owner:** a listener's report on a linked song shows in its owner's Library Problems, with your server's name and no names of people.
+- **From** on the Library's Songs list lets admins see only this library's songs or one linked server's.
+- **Upload limit:** cap how fast linked servers may download your songs.
+- **Keep copies** (off by default): the music's owner allows copies and picks how long they last once their DJINN can't be reached; the other side keeps songs that play, chosen artists and albums (**Keep Copies** on their pages) or everything it lacks, as plain files in a folder of its own, laid out by patterns for albums, various artists, soundtracks and genres like Classical, within a size limit. Copies, and songs downloaded to phones, go when the link ends, the owner stops allowing them or the time runs out.
+- A new guide page, **Linked servers**, explains it all.
+
 ## 2026.12.17 (December 17, 2026)
 
 ### Playing screen
