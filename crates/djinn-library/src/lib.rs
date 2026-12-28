@@ -652,7 +652,11 @@ mod tests {
         let roots = [root.clone()];
         scan(&store, &roots, &art_dir, |_| {}).await.unwrap();
         let id_of = |files: &[djinn_store::KnownFile], end: &str| {
-            files.iter().find(|k| k.path.ends_with(end)).map(|k| k.id)
+            files
+                .iter()
+                // By folder and file, whichever slash the system writes.
+                .find(|k| Path::new(&k.path).ends_with(end))
+                .map(|k| k.id)
         };
         let known = store.known_files().await.unwrap();
         let id = id_of(&known, "02 Second.mp3").unwrap();
