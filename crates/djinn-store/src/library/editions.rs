@@ -31,9 +31,9 @@ fn is_disc_folder(name: &str) -> bool {
     let rest = ["disc", "disk", "cd"]
         .iter()
         .find_map(|word| name.strip_prefix(word))
-        .map_or_else(
+        .map_or(
             // Bare numbers only when short: "1984" is a name.
-            || if name.len() <= 2 { name.as_str() } else { "" },
+            if name.len() <= 2 { name.as_str() } else { "" },
             |rest| rest.trim_start_matches([' ', '-', '_', '.']),
         );
     !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())

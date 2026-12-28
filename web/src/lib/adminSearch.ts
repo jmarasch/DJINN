@@ -117,6 +117,8 @@ export const adminEntries: AdminEntry[] = [
     keywords: 'ai lyrics minimum score match confidence threshold slider',
     key: 'ai_lyrics_min_match',
   },
+  { label: 'Check the lyrics songs have', text: 'lvf.on', tab: 'ai', keywords: 'ai lyrics verify wrong incorrect listen report', key: 'lyrics_verify' },
+  { label: 'Songs to check', text: 'lvf.which', tab: 'ai', keywords: 'ai lyrics verify every song odd', key: 'lyrics_verify_all' },
   { label: 'Genres to leave out', text: 'aw.skip', tab: 'ai', keywords: 'ai lyrics genres exclude skip instrumental classical' },
   { label: 'Library Editor', text: 'admin.menu.editor', tab: 'library', keywords: 'compare database files tags differences corrections write grid' },
   { label: 'Protected Areas', text: 'admin.menu.protected', tab: 'protected', keywords: 'lock library changes strictness password two-step 2fa unlock max medium off' },

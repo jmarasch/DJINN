@@ -11,6 +11,7 @@ pub mod genre_web;
 pub mod genres;
 pub mod identify;
 pub mod lyrics;
+pub mod lyrics_check;
 pub mod lyrics_import;
 pub mod moves;
 pub mod mpeg;

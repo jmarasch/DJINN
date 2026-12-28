@@ -76,6 +76,9 @@ pub struct AppState {
     /// Copies of songs, worked out when asked and kept until the library
     /// changes.
     pub duplicates: Arc<tokio::sync::Mutex<Option<Arc<crate::duplicates::Duplicates>>>>,
+    /// Which songs sound the same, kept so an edit doesn't compare them all
+    /// again.
+    pub sound_pairs: Arc<std::sync::Mutex<djinn_library::duplicates::SoundPairs>>,
     /// The Problems page's counts and when they were counted (Unix ms).
     /// Held while counting, so requests that come in meanwhile wait and
     /// share the answer instead of each starting the slow count again.
@@ -165,6 +168,7 @@ impl AppState {
             elevations: Arc::default(),
             converter: Arc::default(),
             duplicates: Arc::default(),
+            sound_pairs: Arc::default(),
             problem_counts: Arc::default(),
             node_audio: Arc::default(),
             rooms: Arc::default(),

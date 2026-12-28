@@ -62,6 +62,7 @@ pub fn router() -> Router<AppState> {
         .route("/ai-work/next", post(next))
         .route("/ai-work/song/{id}", get(song))
         .route("/ai-work/result/{id}", post(result))
+        .route("/ai-work/checked/{id}", post(checked))
         .route(
             "/ai-work/vocals/{id}",
             post(vocals).layer(axum::extract::DefaultBodyLimit::max(VOCALS_MAX_BYTES)),
@@ -207,6 +208,8 @@ enum MainWork {
     Listen,
     /// Listening to it for a second opinion on a node's low score.
     Second,
+    /// Listening to check the lyrics it has.
+    Check,
 }
 
 /// A song this computer is working on, and for what.
@@ -342,6 +345,9 @@ pub async fn local_work_waiting(state: &AppState) -> anyhow::Result<bool> {
     let listen = background && settings::flag(&state.store, WORK_NEW, true).await?;
     let sync = background && settings::flag(&state.store, WORK_SYNC, false).await?;
     let more = background && second_opinions(state).await?;
+    if crate::lyrics_verify::waiting(state).await? {
+        return Ok(true);
+    }
     Ok(state
         .store
         .ai_has_work(
@@ -433,10 +439,9 @@ async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<S
         .map(|(name, seen)| WorkerView { name, seen })
         .collect();
     workers.sort_by_key(|w| std::cmp::Reverse(w.seen.last_seen));
-    let held = state
-        .store
-        .ai_held(djinn_store::now_ms() - LEASE_MS)
-        .await?;
+    let since = djinn_store::now_ms() - LEASE_MS;
+    let mut held = state.store.ai_held(since).await?;
+    held.extend(state.store.lyrics_checks_held(since).await?);
     let this_computer: Vec<MainJob> = {
         let mine: Vec<&djinn_store::AiHeld> = held
             .iter()
@@ -450,7 +455,11 @@ async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<S
         let mut jobs: Vec<MainJob> = mine
             .into_iter()
             .map(|h| MainJob {
-                what: doing.get(&h.track_id).copied().unwrap_or(MainWork::Listen),
+                what: if h.kind == "verify" {
+                    MainWork::Check
+                } else {
+                    doing.get(&h.track_id).copied().unwrap_or(MainWork::Listen)
+                },
                 song: h.clone(),
             })
             .collect();
@@ -635,6 +644,9 @@ struct Next {
     /// What the worker does; older workers don't say.
     #[serde(default)]
     role: Role,
+    /// It knows how to check lyrics ("verify"); older workers don't.
+    #[serde(default)]
+    verifies: bool,
 }
 
 /// This computer runs two workers while it strips vocals: one separating
@@ -784,14 +796,18 @@ enum Asker {
     Node,
 }
 
+/// Whether another computer has a worker key.
+pub async fn has_other_keys(state: &AppState) -> anyhow::Result<bool> {
+    Ok(keys(state)
+        .await?
+        .iter()
+        .any(|k| k.name != crate::ai_listener::LOCAL_KEY_NAME))
+}
+
 /// Whether any external worker (other worker keys, or approved nodes set to
 /// help with AI) exists besides this computer's own listener.
 pub async fn has_other_workers(state: &AppState) -> anyhow::Result<bool> {
-    if keys(state)
-        .await?
-        .iter()
-        .any(|k| k.name != crate::ai_listener::LOCAL_KEY_NAME)
-    {
+    if has_other_keys(state).await? {
         return Ok(true);
     }
     Ok(state
@@ -871,6 +887,11 @@ async fn worker_busy(state: &AppState, worker: &str) -> bool {
             .ai_worker_busy(worker, LEASE_MS)
             .await
             .unwrap_or(false)
+        || state
+            .store
+            .lyrics_checks_held(cut)
+            .await
+            .is_ok_and(|held| held.iter().any(|h| h.worker == worker))
 }
 
 /// Wakes the local listener if installed so on-demand editor work starts
@@ -1038,6 +1059,7 @@ async fn hand_out(state: &AppState, name: &str, asker: Asker, body: Next) -> Api
         None
     };
     let background = work_on && held.is_none();
+    let verifies = body.verifies && asker == Asker::Keyed && body.role != Role::Prepare;
     let max_usize = body.max.clamp(1, BATCH_MAX);
     let max = i64::try_from(max_usize).unwrap_or(1);
     let listen = background && settings::flag(&state.store, WORK_NEW, true).await?;
@@ -1059,7 +1081,7 @@ async fn hand_out(state: &AppState, name: &str, asker: Asker, body: Next) -> Api
     };
     // Songs taken for a second opinion, for this computer's status.
     let mut seconds: Vec<i64> = Vec::new();
-    let jobs = match role {
+    let mut jobs = match role {
         Role::Prepare => {
             if background && body.can_isolate {
                 sweep_vocals(state).await?;
@@ -1124,6 +1146,11 @@ async fn hand_out(state: &AppState, name: &str, asker: Asker, body: Next) -> Api
             jobs
         }
     };
+    // Checking the lyrics songs have comes after making lyrics for songs
+    // that have none.
+    if jobs.is_empty() && verifies {
+        jobs.extend(crate::lyrics_verify::claim(state, name, held.is_none(), LEASE_MS).await?);
+    }
     if name == crate::ai_listener::LOCAL_KEY_NAME && !jobs.is_empty() {
         if let Ok(mut doing) = MAIN_DOING.lock() {
             for job in &jobs {
@@ -1157,18 +1184,25 @@ async fn hand_out(state: &AppState, name: &str, asker: Asker, body: Next) -> Api
         seen(name, |s| s.answer = Some(answer.to_owned()));
     }
     if jobs.is_empty() {
-        if !work_on && name == crate::ai_listener::LOCAL_KEY_NAME && !worker_busy(state, name).await
+        let checking = crate::lyrics_verify::is_on(state).await?;
+        if !work_on
+            && !checking
+            && name == crate::ai_listener::LOCAL_KEY_NAME
+            && !worker_busy(state, name).await
         {
             tokio::spawn(async {
                 crate::ai_listener::stop_worker().await;
             });
         }
-        return Ok(nothing(if work_on { held } else { None }));
+        return Ok(nothing(if work_on || checking { held } else { None }));
     }
     let jobs = jobs
         .into_iter()
         .map(|job| {
-            let vocals = job.track_id > 0 && !prepare && vocals_file(state, job.track_id).is_file();
+            let vocals = job.track_id > 0
+                && !prepare
+                && job.kind != "verify"
+                && vocals_file(state, job.track_id).is_file();
             Job {
                 job,
                 prepare,
@@ -1223,12 +1257,15 @@ async fn send_song(state: &AppState, name: &str, id: i64, request: Request) -> A
                 .into()
         }
     } else {
-        match state.store.ai_holder(id).await? {
-            Some((holder, _)) if holder == name => {}
-            _ => return Err(ApiError::forbidden()),
+        let making =
+            matches!(state.store.ai_holder(id).await?, Some((holder, _)) if holder == name);
+        let checking =
+            !making && state.store.lyrics_check_holder(id).await?.as_deref() == Some(name);
+        if !making && !checking {
+            return Err(ApiError::forbidden());
         }
         let vocals = vocals_file(state, id);
-        if vocals.is_file() {
+        if making && vocals.is_file() {
             vocals
         } else {
             state
@@ -1506,6 +1543,35 @@ async fn result(
     Json(body): Json<Outcome>,
 ) -> ApiResult<StatusCode> {
     take_result(&state, &name, id, body).await
+}
+
+/// What a listener heard in a song whose lyrics it checks.
+async fn checked(
+    Worker(name): Worker,
+    State(state): State<AppState>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<crate::lyrics_verify::Heard>,
+) -> ApiResult<StatusCode> {
+    if state.store.lyrics_check_holder(id).await?.as_deref() != Some(name.as_str()) {
+        return Err(ApiError::conflict(
+            "that song isn't held by a worker any more",
+        ));
+    }
+    let audio_ms = state
+        .store
+        .track(id)
+        .await?
+        .and_then(|t| t.duration_ms)
+        .and_then(|d| u64::try_from(d).ok());
+    let (elapsed_ms, failed) = (body.elapsed_ms, body.error.is_some());
+    crate::lyrics_verify::take(&state, id, body).await?;
+    record_seen(
+        &name,
+        if failed { Tally::Failed } else { Tally::Done },
+        elapsed_ms,
+        audio_ms,
+    );
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// This computer's listener sends a song's isolated vocals (16 kHz mono

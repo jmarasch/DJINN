@@ -11,7 +11,7 @@
   // the files left alone). Nothing changes until Apply, under the grid:
   // edited cells are marked. The history of changes is a window of its own.
   import { locale, t } from './i18n.svelte'
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount, untrack } from 'svelte'
   import { ApiError, api } from './api'
   import AlbumLayout from './AlbumLayout.svelte'
   import Art from './Art.svelte'
@@ -21,12 +21,13 @@
   import FloatingWindow from './FloatingWindow.svelte'
   import ImportProgress from './ImportProgress.svelte'
   import Mp3FixWindow from './Mp3FixWindow.svelte'
+  import { cleanTitle } from './cleanTitle'
   import GenreNameList from './GenreNameList.svelte'
   import LyricsEdit from './LyricsEdit.svelte'
   import { GENRE_LIST_ID, settleGenres } from './genreNames.svelte'
   import { COMMON_TAGS, MORE_TAGS, NUMBER_TAGS, tagLabel } from './editorTags'
-  import { autoMatch } from './autoMatch'
   import { FOLDER_LAYOUTS, albumBase, folderInfo, fromFileName, type FolderInfo, type FolderLayout } from './importLayout'
+  import { desk, fileValue, joinGrid, loadDesk, lookUp, lookUpAll, setWaiting, type Waiting } from './importDesk.svelte'
   import { clearListCache } from './listCache'
   import { askToUnlock, unlocked } from './protected.svelte'
   import { toast } from './state.svelte'
@@ -35,7 +36,6 @@
     EditorChange,
     EditorCoreField,
     EditorField,
-    EditorImport,
     EditorNode,
     EditorRenamed,
     EditorSong,
@@ -46,11 +46,14 @@
     startFolder = '',
     startSearch = '',
     windowed = false,
+    visible = true,
   }: {
     startFolder?: string
     startSearch?: string
     /** In the editor's own window: fills the whole height, with room for each pane. */
     windowed?: boolean
+    /** False while another tab of the window is in front. */
+    visible?: boolean
   } = $props()
 
   let target = $state<EditTarget>('database')
@@ -65,7 +68,7 @@
   let fillFromFolders = $state(true)
   /** The grid edits files: the library's, or an import's (waiting, not in the library yet). */
   const editingFiles = $derived(target === 'library' || importMode)
-  let imports = $state<EditorImport[]>([])
+  const imports = $derived(desk.imports)
   /** Files on their way in: done of all, in how many imports. */
   let uploading = $state<{ done: number; of: number; imports: number } | null>(null)
   /** Import work under way, shown in a window (`ImportProgress`) until it ends. */
@@ -98,7 +101,7 @@
   let chosen = $state<EditorSong | null>(null)
 
   /** Changes waiting for approval, by song and field ('' clears the field). */
-  let pending = $state<Record<number, Partial<Record<EditorField, string>>>>({})
+  let pending = $state<Waiting>({})
   /** The cell being typed in. */
   let editing = $state<{ id: number; field: EditorField } | null>(null)
   let draft = $state('')
@@ -498,8 +501,9 @@
 
   const changeCount = $derived(Object.values(pending).reduce((sum, f) => sum + Object.keys(f).length, 0))
 
+  /** Whether the grid may show something else. An import's changes are kept. */
   function leaveChanges(): boolean {
-    return changeCount === 0 || confirm(t('ed.throw_q', { n: changeCount }))
+    return importing !== null || changeCount === 0 || confirm(t('ed.throw_q', { n: changeCount }))
   }
 
   async function choose(node: EditorNode) {
@@ -539,10 +543,13 @@
     if (!selected && !searching && importing === null) return
     loading = true
     try {
+      const asked = importing
       const found =
         importing !== null
           ? await api.editorImportSongs(importing)
           : await api.editorSongs(selected, offset, target === 'library', searching)
+      // Another import was opened meanwhile.
+      if (importing !== asked) return
       songs = offset === 0 ? found.songs : [...songs, ...found.songs]
       total = found.total
       if (!chosen || !songs.some((s) => s.id === chosen?.id)) chosen = songs[0] ?? null
@@ -609,18 +616,17 @@
     pickedImports = on ? Object.fromEntries(imports.map((i) => [i.batch, true])) : {}
   }
 
-  async function loadImports() {
+  async function loadImports(mine = false) {
     try {
-      imports = await api.editorImports()
+      await loadDesk(mine)
       const valid = new Set(imports.map((i) => i.batch))
       pickedImports = Object.fromEntries(Object.entries(pickedImports).filter(([b]) => valid.has(Number(b))))
     } catch {
-      imports = []
-      pickedImports = {}
+      // The list stays as it was.
     }
   }
 
-  /** Import mode: the imports on the left; the newest opens. */
+  /** Import mode: the imports on the left; the one open last opens again. */
   async function enterImport() {
     if (importMode || !leaveChanges()) return
     pending = {}
@@ -634,19 +640,37 @@
     picked = {}
     renames = null
     await loadImports()
-    if (imports.length) await openImport(imports[0].batch)
+    const last = imports.find((i) => i.batch === desk.open) ?? imports[0]
+    if (last && importMode && importing === null) await openImport(last.batch)
     void lookUpAll()
   }
 
-  /** Each import's changes still waiting, kept while another is open. */
-  const waitingFor: Record<number, typeof pending> = {}
+  // The open import's changes are kept as they're made.
+  $effect(() => {
+    if (importing !== null) setWaiting(importing, pending)
+  })
+  const keepOpen = () => importing !== null && setWaiting(importing, pending)
+  onDestroy(keepOpen)
+  /** The editor was left on Import: it opens there again. */
+  const cameFromImport = untrack(() => desk.importMode)
+  $effect(() => {
+    desk.importMode = importMode
+    if (importing !== null) desk.open = importing
+  })
+  onMount(() =>
+    joinGrid({
+      batch: () => importing,
+      changes: () => pending,
+      put: (changes) => (pending = changes),
+      reload: () => loadSongs(0),
+    }),
+  )
 
   async function openImport(batch: number) {
     if (importing === batch) return
-    if (importing !== null) waitingFor[importing] = pending
-    else if (!leaveChanges()) return
-    pending = waitingFor[batch] ?? {}
-    delete waitingFor[batch]
+    if (importing === null && !leaveChanges()) return
+    keepOpen()
+    pending = desk.waiting[batch] ?? {}
     selected = ''
     searching = ''
     importMode = true
@@ -656,10 +680,10 @@
     picked = {}
     renames = null
     addPlan = null
-    autoNote = noteOf(batch)
+    noteClosed = false
     if (!addFolder) addFolder = roots.find((r) => r.editable)?.path ?? ''
     await loadSongs(0)
-    if (importing === batch) void autoLookUp(batch, songs)
+    if (importing === batch && songs.length) void lookUp(batch, songs)
   }
 
   const AUDIO = /\.(mp3|flac|m4a|mp4|aac|ogg|oga|wav)$/i
@@ -774,10 +798,15 @@
     void lookUpAll()
   }
 
+  /** Where an import is in the list, to open the one after it when it's gone. */
+  const placeOf = (batch: number | null) => Math.max(0, imports.findIndex((i) => i.batch === batch))
+  const nextFrom = (place: number) => imports[Math.min(place, imports.length - 1)]
+
   async function throwAwayImports() {
     const batches = pickedImportBatches.length ? pickedImportBatches : importing !== null ? [importing] : []
     if (!batches.length) return
     const current = importing
+    const place = placeOf(current)
     busy = true
     try {
       for (const batch of batches) {
@@ -790,14 +819,15 @@
       pickedImports = {}
       lastPickedImport = null
       await loadImports()
-      if (current !== null && batches.includes(current)) {
+      if (current !== null && !imports.some((i) => i.batch === current)) {
         pending = {}
         importing = null
         songs = []
         total = 0
         chosen = null
         addPlan = null
-        if (imports.length) await openImport(imports[0].batch)
+        const next = nextFrom(place)
+        if (next) await openImport(next.batch)
       }
     } finally {
       busy = false
@@ -815,9 +845,11 @@
         toast(e instanceof Error ? e.message : t('ed.drop_failed'), true)
       }
     }
+    const gone = new Set(list.map((s) => s.id))
+    pending = Object.fromEntries(Object.entries(pending).filter(([id]) => !gone.has(Number(id))))
     picked = {}
     addPlan = null
-    await loadImports()
+    await loadImports(true)
     await loadSongs(0)
   }
 
@@ -864,6 +896,7 @@
   async function approveImport() {
     if (importing === null || !addFolder || busy) return
     const batch = importing
+    const place = placeOf(batch)
     busy = true
     workHidden = false
     try {
@@ -884,7 +917,7 @@
         failed.length > 0,
       )
       picked = {}
-      await loadImports()
+      await loadImports(true)
       void loadHistory()
       if (added.length > 0) {
         clearListCache()
@@ -899,7 +932,8 @@
         total = 0
         chosen = null
         addPlan = null
-        if (imports.length) await openImport(imports[0].batch)
+        const next = nextFrom(place)
+        if (next) await openImport(next.batch)
       }
     } catch (e) {
       toast(e instanceof Error ? e.message : t('ed.add_failed'), true)
@@ -909,95 +943,22 @@
     }
   }
 
-  // --- The automatic look-up: every import is looked up on Deezer in the
-  // background, one at a time, and only a complete match (see autoMatch)
-  // fills its tags, as waiting changes highlighted in the grid when it's
-  // opened. Matched imports are marked in the list on the left, so they can
-  // be picked and approved together (approvePicked).
-  type AutoState = 'looking' | 'matched' | 'none'
-  let autoState = $state<Record<number, AutoState>>({})
-  /** What each matched import was matched to. */
-  const autoFound: Record<number, { album: string; artist: string; changed: boolean }> = {}
-  let autoNote = $state<{ text: string; found: boolean } | null>(null)
-  let lookingAll = false
+  // What the automatic look-up (importDesk) found is marked in the list on
+  // the left, so matched imports can be picked and approved together.
+  const autoState = $derived(desk.auto)
+  let noteClosed = $state(false)
+  const autoNote = $derived(importing === null || noteClosed ? null : noteOf(importing))
 
   function noteOf(batch: number): { text: string; found: boolean } | null {
     const state = autoState[batch]
     if (state === 'looking') return { text: t('ed.auto_looking'), found: false }
     if (state === 'none') return { text: t('ed.auto_none'), found: false }
-    const found = autoFound[batch]
+    const found = desk.found[batch]
     if (state === 'matched' && found) {
       const names = { album: found.album, artist: found.artist }
       return { text: found.changed ? t('ed.auto_found', names) : t('ed.auto_same', names), found: true }
     }
     return null
-  }
-
-  async function autoLookUp(batch: number, list: EditorSong[] | null = null) {
-    if (autoState[batch]) return
-    autoState = { ...autoState, [batch]: 'looking' }
-    if (importing === batch) autoNote = noteOf(batch)
-    let result: AutoState = 'none'
-    try {
-      const rows = list ?? (await api.editorImportSongs(batch)).songs
-      const match = await autoMatch(rows)
-      if (match) {
-        // The changes go to the import's waiting changes: straight into the
-        // grid when it's open, else kept for when it is. Changes made by hand
-        // meanwhile stay.
-        const byId = new Map(rows.map((r) => [r.id, r]))
-        let changed = false
-        if (importing === batch) {
-          for (const c of match.changes) {
-            if (pending[c.song.id]?.[c.field] !== undefined) continue
-            setPending(c.song, c.field, c.value)
-          }
-          changed = changeCount > 0
-        } else {
-          const waiting = { ...(waitingFor[batch] ?? {}) }
-          for (const c of match.changes) {
-            const song = byId.get(c.song.id) ?? c.song
-            const value = c.value.trim().replace(/\s+/g, ' ')
-            const fields = { ...(waiting[song.id] ?? {}) }
-            if (fields[c.field] !== undefined || value === original(song, c.field)) continue
-            fields[c.field] = value
-            waiting[song.id] = fields
-            changed = true
-          }
-          waitingFor[batch] = waiting
-        }
-        autoFound[batch] = { album: match.release.title, artist: match.release.artist, changed }
-        result = 'matched'
-        // A cover only when the files have none.
-        if (match.release.has_cover !== false && rows.every((s) => !s.art_hash)) {
-          const res = await fetch(api.editorReleaseCover(match.hit.source, match.hit.id))
-          if (res.ok) {
-            const blob = await res.blob()
-            const kind = blob.type === 'image/png' ? 'png' : 'jpg'
-            const file = new File([blob], `cover.${kind}`, { type: blob.type })
-            await unlocked(() => api.editorImportCover(rows.map((s) => s.id), file))
-            if (importing === batch) await loadSongs(0)
-          }
-        }
-      }
-    } catch {
-      result = autoFound[batch] ? 'matched' : 'none'
-    }
-    autoState = { ...autoState, [batch]: result }
-    if (importing === batch) autoNote = noteOf(batch)
-  }
-
-  /** Looks up every import not looked up yet, one after another. */
-  async function lookUpAll() {
-    if (lookingAll) return
-    lookingAll = true
-    try {
-      for (let next = imports.find((i) => !autoState[i.batch]); next; next = imports.find((i) => !autoState[i.batch])) {
-        await autoLookUp(next.batch)
-      }
-    } finally {
-      lookingAll = false
-    }
   }
 
   /** Picks every import matched on Deezer. */
@@ -1015,7 +976,8 @@
     const button = t('ed.approve_picked', { n: batches.length })
     if (!(await ask('imports', button, question, button))) return
     const current = importing
-    if (current !== null && batches.includes(current)) waitingFor[current] = pending
+    const place = placeOf(current)
+    keepOpen()
     busy = true
     workHidden = false
     let albums = 0
@@ -1026,13 +988,14 @@
         startWork(t('ip.add_title'), t('ip.album', { done: at + 1, of: batches.length }), at, batches.length)
         try {
           const changes: EditorChange[] = []
-          for (const [id, fields] of Object.entries(waitingFor[batch] ?? {})) {
+          for (const [id, fields] of Object.entries(desk.waiting[batch] ?? {})) {
             for (const [field, value] of Object.entries(fields)) {
               changes.push({ id: Number(id), field: field as EditorField, value: value === '' ? null : (value ?? null) })
             }
           }
           if (changes.length) await unlocked(() => api.editorImportApply(changes))
-          delete waitingFor[batch]
+          setWaiting(batch, {})
+          if (importing === batch) pending = {}
           const done = await unlocked(() => api.editorImportAdd(batch, addFolder, addPattern, false, []))
           const went = done.files.filter((f) => !f.problem).length
           if (went) albums++
@@ -1050,21 +1013,20 @@
       )
       pickedImports = {}
       lastPickedImport = null
-      await loadImports()
+      await loadImports(true)
       void loadHistory()
       if (added > 0) {
         clearListCache()
         void refreshTree()
       }
       if (current !== null && batches.includes(current)) {
-        pending = waitingFor[current] ?? {}
-        delete waitingFor[current]
         importing = null
+        pending = {}
         songs = []
         total = 0
         chosen = null
         addPlan = null
-        const next = imports.find((i) => i.batch === current) ?? imports[0]
+        const next = imports.find((i) => i.batch === current) ?? nextFrom(place)
         if (next) await openImport(next.batch)
       }
     } finally {
@@ -1081,14 +1043,27 @@
       await loadSongs(0)
     } else if (startSearch) {
       await find(startSearch)
+    } else if (cameFromImport) {
+      await enterImport()
     }
+  })
+
+  // In front again after another tab: folders may have been allowed there,
+  // and songs fixed.
+  let wasVisible = true
+  $effect(() => {
+    if (visible && !wasVisible)
+      untrack(() => {
+        void loadRoots()
+        if (importing === null && !busy) void loadSongs(0)
+      })
+    wasVisible = visible
   })
 
   /** A field as it stands now: the file's tag when editing the library, DJINN's otherwise. */
   function original(song: EditorSong, field: EditorField): string {
-    if (field.startsWith('x:')) return song.file?.extra?.[field.slice(2)] ?? ''
-    const own = field as EditorCoreField
-    const value = editingFiles ? (song.file ? song.file[own] : undefined) : song[own]
+    if (editingFiles || field.startsWith('x:')) return fileValue(song, field)
+    const value = song[field as EditorCoreField]
     return value === null || value === undefined ? '' : String(value)
   }
 
@@ -1381,18 +1356,6 @@
     } catch (e) {
       toast(e instanceof Error ? e.message : t('ed.mb_failed'), true)
     }
-  }
-
-  const JUNK =
-    /\s*[([](official\s+(music\s+)?video|official\s+audio|official\s+lyric\s+video|lyric\s+video|lyrics?|audio|video|hd|hq|4k|visuali[sz]er)[)\]]/gi
-
-  /** A title without a leading track number or a video site's leftovers. */
-  function cleanTitle(title: string): string {
-    return title
-      .replace(JUNK, '')
-      .replace(/^\s*\d{1,3}\s*[-._)]\s+(?=\S)/, '')
-      .replace(/\s+/g, ' ')
-      .trim()
   }
 
   function cleanTitles() {
@@ -1951,7 +1914,7 @@
           {#if importMode && autoNote}
             <p class="auto-note small pad" class:found={autoNote.found}>
               <span class="grow">{autoNote.text}</span>
-              <button class="link" aria-label={t('ed.dismiss')} title={t('ed.dismiss')} onclick={() => (autoNote = null)}>×</button>
+              <button class="link" aria-label={t('ed.dismiss')} title={t('ed.dismiss')} onclick={() => (noteClosed = true)}>×</button>
             </p>
           {/if}
           {#if canEdit && songs.length}

@@ -2,7 +2,7 @@
 //! check couldn't add (`scan_problems`), songs whose tags couldn't be read
 //! or that won't play, and gaps in the tags (worked out on read).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use sqlx::FromRow;
@@ -64,7 +64,9 @@ pub enum ProblemKind {
     TrackGaps,
     /// No lyrics found for the song.
     NoLyrics,
-    /// No ReplayGain tags and no measurement, in a library that uses it.
+    /// No ReplayGain tags and not measured yet, in a library that uses it.
+    /// Silent songs have nothing to measure, and ones that can't be read are
+    /// under `WontPlay`.
     NoLoudness,
     /// Songs that went missing from the library in the last 30 days.
     Vanished,
@@ -75,6 +77,11 @@ pub enum ProblemKind {
     /// an "Instrumental" placeholder. Real words that came with it are kept; the
     /// file is flagged so the junk can be taken out of it.
     JunkLyrics,
+    /// Lyrics people wrote that the lyrics listener heard something else
+    /// than, or no singing at all (`lyrics_checks`).
+    WrongLyrics,
+    /// Lyrics whose text looks like it isn't the song's, not listened to yet.
+    OddLyrics,
     /// A variable bit rate MP3 with no length header (found by the thorough
     /// check), so players other than DJINN show the wrong length.
     NoLengthHeader,
@@ -85,7 +92,7 @@ pub enum ProblemKind {
 }
 
 impl ProblemKind {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 34] = [
         Self::MissingFolder,
         Self::Unreadable,
         Self::BadName,
@@ -94,6 +101,8 @@ impl ProblemKind {
         Self::WontPlay,
         Self::Reported,
         Self::ReportedLyrics,
+        Self::WrongLyrics,
+        Self::OddLyrics,
         Self::NoArtist,
         Self::NoAlbum,
         Self::AlbumNoCover,
@@ -161,6 +170,8 @@ impl ProblemKind {
             Self::Vanished => "vanished",
             Self::AiLyrics => "ai_lyrics",
             Self::JunkLyrics => "junk_lyrics",
+            Self::WrongLyrics => "wrong_lyrics",
+            Self::OddLyrics => "odd_lyrics",
             Self::NoLengthHeader => "no_length_header",
             Self::MessyGenres => "messy_genres",
         }
@@ -183,6 +194,7 @@ impl ProblemKind {
                 | Self::WontPlay
                 | Self::Reported
                 | Self::ReportedLyrics
+                | Self::WrongLyrics
                 | Self::DuplicateAlbums
                 | Self::IdenticalFiles
                 | Self::Duplicates
@@ -243,6 +255,64 @@ pub struct ProblemItem {
     pub artist: Option<String>,
     pub album: Option<String>,
     pub noticed_at: Option<i64>,
+    /// The other one: the album an album is a copy of, or the song kept.
+    #[sqlx(default)]
+    pub other_id: Option<i64>,
+    /// An album's different covers are copies of one picture.
+    #[sqlx(default)]
+    pub same_picture: bool,
+}
+
+/// What a song's file is, to tell copies apart.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, FromRow)]
+pub struct FileFacts {
+    #[serde(skip)]
+    pub id: i64,
+    pub size: i64,
+    pub codec: Option<String>,
+    /// The cover its file or folder gave it (not the album's).
+    pub own_art: Option<String>,
+    /// The genre tag as written, not the genre DJINN chose.
+    pub tag_genre: Option<String>,
+}
+
+impl ProblemItem {
+    /// What an admin's "this is fine" is kept under: the song, the album
+    /// (both, for a pair), else the path or the names.
+    pub fn fine_key(&self) -> String {
+        match (self.track_id, self.album_id, self.other_id) {
+            (Some(song), _, _) => format!("t{song}"),
+            (None, Some(album), Some(other)) => format!("a{album}+{other}"),
+            (None, Some(album), None) => format!("a{album}"),
+            (None, None, _) => self.path.clone().unwrap_or_else(|| self.detail.clone()),
+        }
+    }
+}
+
+macro_rules! wrong_lyrics_from {
+    () => {
+        "FROM lyrics_checks c JOIN lyrics l ON l.track_id = c.track_id JOIN tracks t ON t.id = c.track_id
+         WHERE t.removed_at IS NULL AND t.linked = 0 AND l.ai = 0 AND l.plain IS NOT NULL
+           AND coalesce(c.reviewed, c.verdict) = 'wrong'"
+    };
+}
+macro_rules! wrong_lyrics_detail {
+    () => {
+        "CASE WHEN c.reviewed = 'wrong' THEN 'Marked as wrong'
+              ELSE 'The song sings something else (' || c.heard_words || ' words heard, ' || c.shared_pct || '% in common)' END"
+    };
+}
+/// Songs where the listener heard no singing are here and not with the wrong
+/// ones, since it misses quiet and shouted voices.
+/// `chance` is worked out by the server from the signs in the text and how
+/// often each turned out to mean wrong lyrics.
+macro_rules! odd_lyrics_from {
+    () => {
+        "FROM lyrics_checks c JOIN lyrics l ON l.track_id = c.track_id JOIN tracks t ON t.id = c.track_id
+         WHERE t.removed_at IS NULL AND t.linked = 0 AND l.ai = 0 AND l.plain IS NOT NULL
+           AND c.reviewed IS NULL
+           AND (c.verdict = 'no_singing' OR (c.verdict IS NULL AND c.chance >= 40))"
+    };
 }
 
 macro_rules! walked_from {
@@ -476,7 +546,7 @@ macro_rules! no_lyrics_from {
 macro_rules! no_loudness_from {
     () => {
         "FROM tracks t WHERE t.removed_at IS NULL AND t.linked = 0
-           AND t.rg_track_gain IS NULL AND t.loudness_lufs IS NULL
+           AND t.rg_track_gain IS NULL AND t.loudness_lufs IS NULL AND t.loudness_checked_at IS NULL
            AND (SELECT 1 FROM tracks o
                 WHERE o.rg_track_gain IS NOT NULL OR o.loudness_lufs IS NOT NULL LIMIT 1) IS NOT NULL"
     };
@@ -903,6 +973,136 @@ impl Store {
         Ok(())
     }
 
+    /// The covers of albums' songs: (album, picture, songs with it, one of
+    /// their titles), the most used first.
+    pub async fn album_song_covers(
+        &self,
+        albums: &[i64],
+    ) -> Result<Vec<(i64, String, i64, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT album_id, art_hash, count(*), min(title) FROM tracks
+             WHERE album_id IN (SELECT value FROM json_each(?))
+               AND removed_at IS NULL AND linked = 0 AND art_hash IS NOT NULL
+             GROUP BY album_id, art_hash ORDER BY album_id, count(*) DESC, art_hash",
+        )
+        .bind(crate::library::json_ids(albums))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Albums' track numbers: (album, disc, track), in order.
+    pub async fn album_numbers(&self, albums: &[i64]) -> Result<Vec<(i64, i64, i64)>> {
+        Ok(sqlx::query_as(
+            "SELECT album_id, coalesce(disc_no, 1), track_no FROM tracks
+             WHERE album_id IN (SELECT value FROM json_each(?))
+               AND removed_at IS NULL AND linked = 0 AND track_no > 0
+             ORDER BY album_id, 2, 3",
+        )
+        .bind(crate::library::json_ids(albums))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// The albums filed under another artist with this one's title, in one
+    /// of its folders: (album, artist).
+    pub async fn split_albums(&self, album_id: i64) -> Result<Vec<(i64, String)>> {
+        Ok(sqlx::query_as(
+            "WITH dirs AS (SELECT DISTINCT album_id,
+                                  rtrim(replace(path, '\\', '/'), replace(replace(path, '\\', '/'), '/', '')) AS dir
+                           FROM tracks WHERE removed_at IS NULL AND linked = 0 AND album_id IN (
+                               SELECT b.id FROM albums a JOIN albums b ON b.title = a.title WHERE a.id = ?1))
+             SELECT DISTINCT b.id, ar.name FROM dirs d1 JOIN dirs d2 ON d2.dir = d1.dir AND d2.album_id <> d1.album_id
+             JOIN albums a ON a.id = d1.album_id
+             JOIN albums b ON b.id = d2.album_id AND b.artist_id <> a.artist_id
+             JOIN artists ar ON ar.id = b.artist_id
+             WHERE d1.album_id = ?1 ORDER BY ar.name",
+        )
+        .bind(album_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// The songs [`ProblemKind::IdenticalFiles`] lists with this one, itself
+    /// included.
+    pub async fn identical_songs(&self, track_id: i64) -> Result<Vec<i64>> {
+        Ok(sqlx::query_scalar(
+            "SELECT o.id FROM tracks t JOIN tracks o ON o.size = t.size AND o.duration_ms IS t.duration_ms
+                 AND lower(o.title) = lower(t.title) AND o.track_no IS t.track_no
+                 AND coalesce(o.disc_no, 1) = coalesce(t.disc_no, 1)
+                 AND rtrim(o.path, replace(replace(o.path, '/', ''), '\\', ''))
+                   = rtrim(t.path, replace(replace(t.path, '/', ''), '\\', ''))
+             WHERE t.id = ? AND o.removed_at IS NULL AND o.linked = 0 ORDER BY o.path",
+        )
+        .bind(track_id)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Songs with exactly this name as their artist or album artist.
+    pub async fn songs_naming(&self, name: &str, limit: i64) -> Result<Vec<i64>> {
+        Ok(sqlx::query_scalar(
+            "SELECT id FROM tracks WHERE (artist = ?1 OR album_artist = ?1)
+               AND removed_at IS NULL AND linked = 0 ORDER BY path LIMIT ?2",
+        )
+        .bind(name)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    pub async fn file_facts(&self, ids: &[i64]) -> Result<Vec<FileFacts>> {
+        Ok(sqlx::query_as(
+            "SELECT id, size, codec, art_hash AS own_art, genre AS tag_genre
+             FROM tracks
+             WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(crate::library::json_ids(ids))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// What an admin said is fine as it is, by kind.
+    pub async fn problems_fine(&self) -> Result<HashMap<String, HashSet<String>>> {
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT kind, item FROM problems_fine")
+            .fetch_all(&self.pool)
+            .await?;
+        let mut out: HashMap<String, HashSet<String>> = HashMap::new();
+        for (kind, item) in rows {
+            out.entry(kind).or_default().insert(item);
+        }
+        Ok(out)
+    }
+
+    /// Marks an item as fine (off the list), or takes that back.
+    pub async fn set_problem_fine(&self, kind: ProblemKind, item: &str, fine: bool) -> Result<()> {
+        if fine {
+            sqlx::query(
+                "INSERT OR REPLACE INTO problems_fine (kind, item, marked_at) VALUES (?, ?, ?)",
+            )
+            .bind(kind.as_str())
+            .bind(item)
+            .bind(now_ms())
+            .execute(&self.pool)
+            .await?;
+        } else {
+            sqlx::query("DELETE FROM problems_fine WHERE kind = ? AND item = ?")
+                .bind(kind.as_str())
+                .bind(item)
+                .execute(&self.pool)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Lists everything of a kind marked as fine again. How many there were.
+    pub async fn forget_problems_fine(&self, kind: ProblemKind) -> Result<u64> {
+        Ok(sqlx::query("DELETE FROM problems_fine WHERE kind = ?")
+            .bind(kind.as_str())
+            .execute(&self.pool)
+            .await?
+            .rows_affected())
+    }
+
     /// How many of each kind there are now, in page order.
     pub async fn problem_counts(&self) -> Result<Vec<(ProblemKind, i64)>> {
         let mut counts = Vec::with_capacity(ProblemKind::ALL.len());
@@ -912,7 +1112,7 @@ impl Store {
         Ok(counts)
     }
 
-    async fn problem_count(&self, kind: ProblemKind) -> Result<i64> {
+    pub async fn problem_count(&self, kind: ProblemKind) -> Result<i64> {
         use ProblemKind as K;
         let query = match kind {
             K::MissingFolder | K::Unreadable | K::BadName | K::Unsupported => {
@@ -947,6 +1147,8 @@ impl Store {
             K::NoLoudness => sqlx::query_scalar(concat!("SELECT COUNT(*) ", no_loudness_from!())),
             K::AiLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", ai_lyrics_from!())),
             K::JunkLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", junk_lyrics_from!())),
+            K::WrongLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", wrong_lyrics_from!())),
+            K::OddLyrics => sqlx::query_scalar(concat!("SELECT COUNT(*) ", odd_lyrics_from!())),
             // Worked out by the server, which knows which songs moved.
             K::Vanished => return Ok(0),
             K::ArtistVariants => {
@@ -1080,6 +1282,8 @@ impl Store {
                 artist: Some(first.artist),
                 album: Some(first.title),
                 noticed_at: None,
+                other_id: Some(twin.b),
+                same_picture: false,
             });
         }
         Ok(items)
@@ -1173,6 +1377,17 @@ impl Store {
                 song_columns!("'The file name doesn''t contain the title'", "NULL"),
                 name_mismatch_from!(),
                 " ORDER BY t.path LIMIT ? OFFSET ?"
+            )),
+            K::WrongLyrics => sqlx::query_as(concat!(
+                song_columns!(wrong_lyrics_detail!(), "c.checked_at"),
+                wrong_lyrics_from!(),
+                " ORDER BY t.path LIMIT ? OFFSET ?"
+            )),
+            // The signs' names; the page puts them into words.
+            K::OddLyrics => sqlx::query_as(concat!(
+                song_columns!("trim(c.signs || ' ' || coalesce(c.verdict, ''))", "NULL"),
+                odd_lyrics_from!(),
+                " ORDER BY c.verdict IS NOT NULL, c.chance DESC, t.path LIMIT ? OFFSET ?"
             )),
             K::NoLyrics => sqlx::query_as(concat!(
                 song_columns!("''", "NULL"),

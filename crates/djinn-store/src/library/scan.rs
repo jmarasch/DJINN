@@ -228,6 +228,23 @@ impl Store {
     }
 }
 
+/// A measurement column's new value when a scan saves a song: kept while the
+/// file is the same, or DJINN's own tag writing is all that changed it.
+macro_rules! loudness_kept {
+    ($column:literal) => {
+        concat!(
+            $column,
+            " = CASE WHEN (tracks.size = excluded.size AND tracks.mtime = excluded.mtime)
+                OR EXISTS (SELECT 1 FROM file_edits f WHERE f.path = excluded.path
+                           AND f.size = excluded.size AND f.mtime = excluded.mtime
+                           AND f.kind NOT IN ('replace', 'undo-replace'))
+             THEN tracks.",
+            $column,
+            " END"
+        )
+    };
+}
+
 /// The scanned track with gaps filled from an applied identification, if
 /// there's one for this file.
 async fn fill_from_identification(
@@ -312,7 +329,8 @@ pub(crate) async fn save_track(
         }
         None => None,
     };
-    let track_id: i64 = sqlx::query_scalar(
+    let track_id: i64 =
+        sqlx::query_scalar(concat!(
         "INSERT INTO tracks (path, size, mtime, duration_ms, title, artist, album, album_artist,
                              track_no, disc_no, year, genre, art_hash, sample_rate, channels,
                              codec, artist_id, album_id, added_at, embedded_art, folder_art,
@@ -331,43 +349,42 @@ pub(crate) async fn save_track(
             artist_art = excluded.artist_art, rg_track_gain = excluded.rg_track_gain,
             rg_track_peak = excluded.rg_track_peak, rg_album_gain = excluded.rg_album_gain,
             rg_album_peak = excluded.rg_album_peak,
-            -- A changed file gets measured again.
-            loudness_lufs = CASE WHEN size = excluded.size AND mtime = excluded.mtime
-                                 THEN loudness_lufs END,
-            loudness_peak = CASE WHEN size = excluded.size AND mtime = excluded.mtime
-                                 THEN loudness_peak END,
-            loudness_checked_at = CASE WHEN size = excluded.size AND mtime = excluded.mtime
-                                       THEN loudness_checked_at END
+            -- A changed file gets measured again, unless DJINN only wrote
+            -- its tags (the `tracks_file_changed` trigger's rule).
+"
+        , loudness_kept!("loudness_lufs"), ", "
+        , loudness_kept!("loudness_peak"), ", "
+        , loudness_kept!("loudness_checked_at"), "
          RETURNING id",
-    )
-    .bind(&t.path)
-    .bind(t.size)
-    .bind(t.mtime)
-    .bind(t.duration_ms)
-    .bind(&t.title)
-    .bind(&t.artist)
-    .bind(&t.album)
-    .bind(&t.album_artist)
-    .bind(t.track_no)
-    .bind(t.disc_no)
-    .bind(year)
-    .bind(&t.genre)
-    .bind(t.art_hash())
-    .bind(t.sample_rate)
-    .bind(t.channels)
-    .bind(&t.codec)
-    .bind(artist_id)
-    .bind(album_id)
-    .bind(now)
-    .bind(&t.embedded_art)
-    .bind(&t.folder_art)
-    .bind(&t.artist_art)
-    .bind(t.replay_gain.track_gain)
-    .bind(t.replay_gain.track_peak)
-    .bind(t.replay_gain.album_gain)
-    .bind(t.replay_gain.album_peak)
-    .fetch_one(&mut **tx)
-    .await?;
+    ))
+        .bind(&t.path)
+        .bind(t.size)
+        .bind(t.mtime)
+        .bind(t.duration_ms)
+        .bind(&t.title)
+        .bind(&t.artist)
+        .bind(&t.album)
+        .bind(&t.album_artist)
+        .bind(t.track_no)
+        .bind(t.disc_no)
+        .bind(year)
+        .bind(&t.genre)
+        .bind(t.art_hash())
+        .bind(t.sample_rate)
+        .bind(t.channels)
+        .bind(&t.codec)
+        .bind(artist_id)
+        .bind(album_id)
+        .bind(now)
+        .bind(&t.embedded_art)
+        .bind(&t.folder_art)
+        .bind(&t.artist_art)
+        .bind(t.replay_gain.track_gain)
+        .bind(t.replay_gain.track_peak)
+        .bind(t.replay_gain.album_gain)
+        .bind(t.replay_gain.album_peak)
+        .fetch_one(&mut **tx)
+        .await?;
     // Whether its tags could be read this time.
     sqlx::query("DELETE FROM scan_problems WHERE path = ?")
         .bind(&t.path)

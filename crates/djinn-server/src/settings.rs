@@ -69,6 +69,8 @@ pub const DEFAULTS: &[(&str, Default)] = &[
     (crate::lyrics::LYRICS_AI_NOTE, Default::Flag(true)),
     (crate::ai_work::VOCALS_FOR_NODES, Default::Flag(true)),
     (crate::ai_work::SECOND_OPINION, Default::Flag(true)),
+    (crate::lyrics_verify::ON, Default::Flag(false)),
+    (crate::lyrics_verify::ALL, Default::Flag(false)),
     (crate::ai_work::NODES_FIRST, Default::Flag(true)),
     (
         crate::ai_listener::STRIPPERS,

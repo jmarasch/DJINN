@@ -16,9 +16,10 @@ use crate::{
     accounts, ai, ai_listener, ai_work, audio_api, auth, backup, cast_api, compare, convert,
     duplicates, editable, editor_api, editor_files, editor_import, editor_lookup, editor_lyrics,
     folders, go, go_library, identify_api, library_api, likes_api, link_catalog, link_copies,
-    link_files, link_reports, links, lyrics, lyrics_import, mood_api, nodes, party_api, player_api,
-    playlist_api, playlist_import, problems_api, protected, quarantine, rooms_api, scheduled_check,
-    smart, sse, stats_api, submissions, system_api, tv_api, two_step, update, wishes_api,
+    link_files, link_reports, links, lyrics, lyrics_import, lyrics_verify, mood_api, nodes,
+    party_api, player_api, playlist_api, playlist_import, problem_look, problems_api, protected,
+    quarantine, rooms_api, scheduled_check, smart, sse, stats_api, submissions, system_api, tv_api,
+    two_step, update, wishes_api,
 };
 
 pub fn router() -> Router<AppState> {
@@ -63,6 +64,8 @@ pub fn router() -> Router<AppState> {
         .merge(crate::discover::router())
         .merge(rooms_api::router())
         .merge(problems_api::router())
+        .merge(problem_look::router())
+        .merge(lyrics_verify::router())
         .merge(crate::mp3_check::router())
         .merge(crate::genre_groups::router())
         .merge(crate::genre_sources::router())

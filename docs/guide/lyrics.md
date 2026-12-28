@@ -155,6 +155,10 @@ song, so it may have mistakes" or "Timing made by an AI listening to the
 song", with how well it matched. They're listed under Library problems as
 **Lyrics an AI made**.
 
+On Windows with an NVIDIA graphics card, the listener installs the card's
+Windows libraries. If the card can't be used, it listens on the processor and
+says so; select **Reinstall** to fetch the libraries again.
+
 ### Other computers
 
 A computer with a decent processor or graphics card can listen too. Under
@@ -227,6 +231,29 @@ keep) apart from **failures** (something went wrong, or nothing came back);
   showing the visualizer, or stopped by a problem.
 - **Grey:** not able to help: not connected, not started yet, still
   installing, or AI lyrics work switched off here.
+
+### Checking lyrics by listening
+
+Some lyrics that came with your files, from LRCLIB or from an import belong to
+another song, or aren't lyrics at all. **Check Lyrics by Listening**
+(**Admin > AI > Lyrics**) has the listener hear the song and compares the words
+with the ones it has:
+
+- **Songs to check:** the ones whose lyrics look odd (much quicker), or every
+  song with lyrics. Songs with no lyrics are done first, and the background
+  work hours apply.
+- **Wrong** ones are listed in [Library problems](library-problems.md) as
+  **Wrong lyrics**. When the listener can't tell, or hears no singing, it says
+  so and doesn't call them wrong.
+- **What gives wrong lyrics away** counts how often each sign (the same words
+  on another song, too many words for the length, and so on) really meant wrong
+  lyrics in your library. DJINN picks the next songs by it, so it gets better
+  as it goes. Your own **These Lyrics Are Right** and **These Are Wrong** count
+  too, and stand over the listener.
+- **Download for Fixing** makes a zip to send to whoever looks after your music
+  files: a spreadsheet of the songs, what's wrong and where the lyrics came
+  from, the lyrics they have now, and what was heard. It opens on any computer
+  and needs no AI.
 
 ### Installing without internet
 

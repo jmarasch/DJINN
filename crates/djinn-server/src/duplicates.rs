@@ -96,7 +96,8 @@ impl Duplicates {
                     title: Some(song.title.clone()),
                     artist: song.artist.clone(),
                     album: song.album.clone(),
-                    noticed_at: None,
+                    other_id: Some(keep.id),
+                    ..ProblemItem::default()
                 });
             }
         }
@@ -116,6 +117,11 @@ impl Duplicates {
     }
 }
 
+/// Threads for comparing sounds: half of them, so playback has room.
+pub fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
+}
+
 /// The current groups, worked out again if anything changed.
 pub async fn current(state: &AppState) -> anyhow::Result<Arc<Duplicates>> {
     let mut cached = state.duplicates.lock().await;
@@ -128,9 +134,14 @@ pub async fn current(state: &AppState) -> anyhow::Result<Arc<Duplicates>> {
         .duplicate_candidates(djinn_engine::PRINT_VERSION)
         .await?;
     let dismissed = state.store.dismissed_duplicates().await?;
+    let sounds = Arc::clone(&state.sound_pairs);
     let found = tokio::task::spawn_blocking(move || {
         let started = std::time::Instant::now();
-        let groups = duplicates::find(&songs, &dismissed, |a, b| {
+        let mut sounds = sounds.lock().unwrap_or_else(|e| e.into_inner());
+        sounds.update(&songs, threads(), |a, b| {
+            djinn_engine::prints_match(a, b, MAX_SHIFT, MIN_OVERLAP, duplicates::SAME_SOUND)
+        });
+        let groups = duplicates::find(&songs, &dismissed, &sounds, |a, b| {
             djinn_engine::print_similarity(a, b, MAX_SHIFT, MIN_OVERLAP)
         });
         let mut by_song = HashMap::new();

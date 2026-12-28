@@ -900,6 +900,8 @@ export type ProblemKind =
   | 'junk_lyrics'
   | 'no_length_header'
   | 'messy_genres'
+  | 'wrong_lyrics'
+  | 'odd_lyrics'
 
 /** A genre and how many songs have it (Admin > Genres > Containers). */
 export interface GenreCountRow {
@@ -985,6 +987,8 @@ export interface ProblemCount {
   hidden: boolean
   /** Its songs can be quarantined (moved or copied to another library folder). */
   songs: boolean
+  /** Left out because the admin said they're fine as they are. */
+  fine: number
 }
 
 export interface ProblemSummary {
@@ -1002,6 +1006,79 @@ export interface ProblemItem {
   artist: string | null
   album: string | null
   noticed_at: number | null
+  /** The other album or song of a pair (of a copy, the one to keep). */
+  other_id: number | null
+  /** An album's different covers are one picture saved more than once. */
+  same_picture: boolean
+  /** What "this is fine" keeps it under. */
+  key: string
+}
+
+/** A song of a problem, with what its file is. */
+export interface ProblemSong extends EditorSong {
+  size: number
+  codec: string | null
+  /** The cover its file or folder gave it. */
+  own_art: string | null
+  /** The genre tag as written, not the genre DJINN chose. */
+  tag_genre: string | null
+  embedded: string | null
+}
+
+/** One of the covers an album's songs show. */
+export interface ProblemCover {
+  hash: string
+  width: number | null
+  height: number | null
+  bytes: number | null
+  songs: number[]
+  in_files: number
+  folder_files: string[]
+  same_as_first: boolean
+}
+
+/** One problem up close. */
+export interface ProblemLook {
+  songs: ProblemSong[]
+  /** More songs than are shown. */
+  more: boolean
+  covers: ProblemCover[]
+  gaps: { disc: number; missing: number[]; repeated: number[] }[]
+}
+
+/** What the listener made of a song's lyrics. */
+export interface LyricsCheck {
+  verdict: 'right' | 'unsure' | 'wrong' | 'no_singing' | null
+  reviewed: 'right' | 'wrong' | null
+  status: 'new' | 'working' | 'done' | 'failed'
+  error: string | null
+  heard: string | null
+  shared_pct: number | null
+  sure_pct: number | null
+}
+
+/** Checking lyrics by listening (Admin > AI > Lyrics). */
+export interface LyricsVerify {
+  on: boolean
+  /** Every song, not only the ones that look odd. */
+  all: boolean
+  /** There's a listener to do it. */
+  ready: boolean
+  running: boolean
+  held: Held | null
+  counts: {
+    total: number
+    right: number
+    wrong: number
+    no_singing: number
+    unsure: number
+    failed: number
+    odd: number
+    waiting: number
+  }
+  secs_per_song: number | null
+  now: { track_id: number; title: string; artist: string | null }[]
+  signs: { sign: string; waiting: number; checked: number; wrong: number; chance: number }[]
 }
 
 export type DuplicateReason = 'name' | 'recording' | 'sound'
@@ -1157,6 +1234,8 @@ export interface LoudnessStatus {
   waiting: number
   /** Songs analyzed (loudness and sound). */
   analyzed: number
+  /** Analyzed songs with no loudness: silent, or files that won't play. */
+  unmeasured: number
   running: boolean
   /** Sound analysis is switched on. */
   on: boolean
@@ -1883,7 +1962,7 @@ export interface AiWorkStatus {
   /** Every node switched on to help, and what it's doing. */
   helpers: AiHelper[]
   /** What this computer is working on: vocals it's separating, and what it listens to. */
-  this_computer: (AiHeldSong & { what: 'strip' | 'listen' | 'second' })[]
+  this_computer: (AiHeldSong & { what: 'strip' | 'listen' | 'second' | 'check' })[]
   /** Songs lined up for a listener: second opinions first, then separated vocals (up to 50). */
   lined_up: { track_id: number; kind: string; artist: string | null; title: string; second: boolean; since: number | null }[]
 }

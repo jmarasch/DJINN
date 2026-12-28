@@ -116,6 +116,7 @@ import type {
   DuplicateListing,
   ProblemItem,
   ProblemKind,
+  ProblemLook,
   ProblemSummary,
   PartyStyle,
   PlayerState,
@@ -152,7 +153,9 @@ import type {
   TrackTags,
   User,
   Mp3Check,
+  LyricsCheck,
   LyricsClean,
+  LyricsVerify,
   GenreGroups,
   WebTree,
   GenreGroupChoice,
@@ -883,6 +886,25 @@ export const api = {
   cleanLyrics: (ids: number[] = []) =>
     post<{ started: boolean }>('/library/problems/clean-lyrics', { ids }),
   lyricsCleanStatus: () => get<LyricsClean>('/library/problems/clean-lyrics'),
+  /** One problem up close: its songs, covers and missing numbers. */
+  problemLook: (kind: ProblemKind, item: ProblemItem, names: string[]) => {
+    const ask = new URLSearchParams()
+    if (item.track_id !== null) ask.set('track', String(item.track_id))
+    else if (item.album_id !== null) ask.set('album', String(item.album_id))
+    if (item.other_id !== null) ask.set('other', String(item.other_id))
+    if (names.length) ask.set('names', names.join('\n'))
+    return get<ProblemLook>(`/library/problems/${kind}/look?${ask}`)
+  },
+  /** A row that's fine as it is isn't listed any more (or is again). */
+  setProblemFine: (kind: ProblemKind, key: string, fine: boolean) =>
+    put<void>(`/library/problems/${kind}/fine`, { key, fine }),
+  forgetProblemsFine: (kind: ProblemKind) => del<void>(`/library/problems/${kind}/fine`),
+  lyricsVerify: () => get<LyricsVerify>('/lyrics/verify'),
+  setLyricsVerify: (s: { on: boolean; all: boolean }) => put<void>('/lyrics/verify', s),
+  /** Has the listener check these songs' lyrics next. */
+  checkLyrics: (ids: number[]) => post<{ songs: number }>('/lyrics/verify/songs', { ids }),
+  lyricsCheck: (id: number) => get<LyricsCheck | null>(`/lyrics/verify/song/${id}`),
+  reviewLyrics: (id: number, said: 'right' | 'wrong' | null) => put<void>(`/lyrics/verify/song/${id}`, { said }),
   libraryProblemList: (kind: ProblemKind, offset = 0) =>
     get<ProblemItem[]>(`/library/problems/${kind}?offset=${offset}&limit=100`),
   setDuplicatesAcrossAlbums: (acrossAlbums: boolean) =>

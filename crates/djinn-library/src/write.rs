@@ -381,7 +381,7 @@ pub fn replace_lyrics(path: &Path, lyrics: Option<&str>) -> Result<bool, String>
             .or_else(|| tag.get_string(ItemKey::UnsyncLyrics))
             .map(str::to_owned)
     };
-    let main_now = file.tag(main_type).and_then(&lyrics_in);
+    let main_now = file.tag(main_type).and_then(lyrics_in);
     let others_have = file
         .tags()
         .iter()

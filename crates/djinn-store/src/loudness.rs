@@ -72,6 +72,18 @@ pub struct LoudnessProgress {
     pub waiting: i64,
     /// Songs whose sound has been analyzed.
     pub analyzed: i64,
+    /// Analyzed songs with no loudness: silent, or files that won't play.
+    pub unmeasured: i64,
+}
+
+/// A song still to analyze: never done with this version of the features or
+/// the fingerprint, or its loudness was lost since.
+macro_rules! to_analyze {
+    () => {
+        "(s.features_version IS NULL OR s.features_version < ?1 \
+          OR s.print_version IS NULL OR s.print_version < ?2 \
+          OR (t.loudness_checked_at IS NULL AND t.loudness_lufs IS NULL AND t.rg_track_gain IS NULL))"
+    };
 }
 
 impl Store {
@@ -84,13 +96,13 @@ impl Store {
         print_version: i64,
         limit: i64,
     ) -> Result<Vec<(i64, String)>> {
-        let rows = sqlx::query_as(
+        let rows = sqlx::query_as(concat!(
             "SELECT t.id, t.path FROM tracks t \
              LEFT JOIN track_sound s ON s.track_id = t.id \
-             WHERE t.removed_at IS NULL AND t.linked = 0 AND (s.features_version IS NULL OR s.features_version < ? \
-                OR s.print_version IS NULL OR s.print_version < ?) \
-             ORDER BY t.id LIMIT ?",
-        )
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND ",
+            to_analyze!(),
+            " ORDER BY t.id LIMIT ?3"
+        ))
         .bind(version)
         .bind(print_version)
         .bind(limit)
@@ -337,15 +349,18 @@ impl Store {
         version: i64,
         print_version: i64,
     ) -> Result<LoudnessProgress> {
-        let (known, waiting, analyzed): (i64, i64, i64) = sqlx::query_as(
+        let (known, waiting, analyzed, unmeasured): (i64, i64, i64, i64) = sqlx::query_as(concat!(
             "SELECT \
-                count(*) FILTER (WHERE rg_track_gain IS NOT NULL OR loudness_lufs IS NOT NULL), \
-                count(*) FILTER (WHERE s.features_version IS NULL OR s.features_version < ?1 \
-                    OR s.print_version IS NULL OR s.print_version < ?2), \
-                count(*) FILTER (WHERE s.features_version >= ?1 AND s.print_version >= ?2) \
-             FROM tracks t LEFT JOIN track_sound s ON s.track_id = t.id \
-             WHERE t.removed_at IS NULL AND t.linked = 0",
-        )
+                count(*) FILTER (WHERE t.rg_track_gain IS NOT NULL OR t.loudness_lufs IS NOT NULL), \
+                count(*) FILTER (WHERE ",
+            to_analyze!(),
+            "), count(*) FILTER (WHERE NOT ",
+            to_analyze!(),
+            "), count(*) FILTER (WHERE t.rg_track_gain IS NULL AND t.loudness_lufs IS NULL AND NOT ",
+            to_analyze!(),
+            ") FROM tracks t LEFT JOIN track_sound s ON s.track_id = t.id \
+             WHERE t.removed_at IS NULL AND t.linked = 0"
+        ))
         .bind(version)
         .bind(print_version)
         .fetch_one(self.pool())
@@ -354,6 +369,7 @@ impl Store {
             known,
             waiting,
             analyzed,
+            unmeasured,
         })
     }
 
@@ -445,7 +461,8 @@ mod tests {
             LoudnessProgress {
                 known: 1,
                 waiting: 3,
-                analyzed: 0
+                analyzed: 0,
+                unmeasured: 0
             }
         );
 
@@ -504,6 +521,55 @@ mod tests {
         store.save_scanned(&[changed]).await.unwrap();
         assert_eq!(store.tracks_to_analyze(1, 1, 10).await.unwrap().len(), 1);
         assert_eq!(store.tracks_to_hear(1, 10).await.unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn retagging_keeps_the_loudness_and_lost_loudness_is_measured_again() {
+        let store = Store::open_in_memory().await.unwrap();
+        store
+            .save_scanned(&[track("/m/a.flac", 60_000)])
+            .await
+            .unwrap();
+        let id = store.tracks_to_analyze(1, 1, 1).await.unwrap()[0].0;
+        store
+            .save_analysis(id, 1, 1, Some((-10.0, 0.9)), Some((&[0.5], 128.0)), None)
+            .await
+            .unwrap();
+        // DJINN writes new tags: another size and date, the same sound.
+        let mut retagged = track("/m/a.flac", 60_000);
+        (retagged.size, retagged.mtime) = (77, 9);
+        store
+            .record_file_edit(&crate::NewFileEdit {
+                batch: 1,
+                track_id: Some(id),
+                path: "/m/a.flac",
+                kind: "tags",
+                before: "{}",
+                after: "{}",
+                size: 77,
+                mtime: 9,
+                made_by: None,
+            })
+            .await
+            .unwrap();
+        store.save_scanned(&[retagged]).await.unwrap();
+        assert!(store.tracks_to_analyze(1, 1, 1).await.unwrap().is_empty());
+        let info = store.gain_info(id).await.unwrap().unwrap();
+        assert_eq!(info.loudness_lufs, Some(-10.0));
+
+        // Lost by an older DJINN: measured again although it's analyzed.
+        sqlx::query("UPDATE tracks SET loudness_lufs = NULL, loudness_checked_at = NULL")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(store.tracks_to_analyze(1, 1, 1).await.unwrap().len(), 1);
+        // A silent song is done, and counted as not measured.
+        store
+            .save_analysis(id, 1, 1, None, None, None)
+            .await
+            .unwrap();
+        let progress = store.loudness_progress(1, 1).await.unwrap();
+        assert_eq!((progress.waiting, progress.unmeasured), (0, 1));
     }
 
     #[test]

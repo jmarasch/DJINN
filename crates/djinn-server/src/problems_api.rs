@@ -10,6 +10,7 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use djinn_store::{NewFileEdit, ProblemItem, ProblemKind, Store, REPORT_REASONS};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -41,6 +42,10 @@ pub fn router() -> Router<AppState> {
             post(clean_lyrics).get(clean_status),
         )
         .route("/library/problems/{kind}", get(list))
+        .route(
+            "/library/problems/{kind}/fine",
+            put(set_fine).delete(forget_fine),
+        )
         .route("/library/reports/{track_id}", delete(clear_reports))
         .route("/tracks/{id}/report", post(report))
 }
@@ -108,6 +113,8 @@ struct KindCount {
     hidden: bool,
     /// Its songs can be quarantined (moved or copied to another library folder).
     songs: bool,
+    /// Items left out because the admin said they're fine.
+    fine: usize,
 }
 
 #[derive(Serialize)]
@@ -155,6 +162,7 @@ pub async fn counts(state: &AppState, max_age_ms: i64) -> anyhow::Result<Vec<(Pr
         .problem_rows()
         .len();
     let gone = vanished(state).await?.len();
+    let fine = state.store.problems_fine().await?;
     for (kind, count) in &mut counts {
         if *kind == ProblemKind::Duplicates {
             *count = i64::try_from(copies).unwrap_or(i64::MAX);
@@ -162,14 +170,38 @@ pub async fn counts(state: &AppState, max_age_ms: i64) -> anyhow::Result<Vec<(Pr
         if *kind == ProblemKind::Vanished {
             *count = i64::try_from(gone).unwrap_or(i64::MAX);
         }
+        if *count > 0 && fine.contains_key(kind.as_str()) {
+            let left = items(state, *kind, 0, i64::from(i32::MAX)).await?.len();
+            *count = i64::try_from(left).unwrap_or(i64::MAX);
+        }
     }
     *cache = Some((djinn_store::now_ms(), counts.clone()));
     Ok(counts)
 }
 
+/// A page of a kind's rows, without the ones the admin said are fine.
+pub async fn items(
+    state: &AppState,
+    kind: ProblemKind,
+    offset: i64,
+    limit: i64,
+) -> anyhow::Result<Vec<ProblemItem>> {
+    let fine = state.store.problems_fine().await?;
+    let Some(fine) = fine.get(kind.as_str()) else {
+        return all_items(state, kind, offset, limit).await;
+    };
+    let rows = all_items(state, kind, 0, i64::MAX).await?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| !fine.contains(&row.fine_key()))
+        .skip(usize::try_from(offset).unwrap_or(0))
+        .take(usize::try_from(limit).unwrap_or(0))
+        .collect())
+}
+
 /// A page of a kind's rows. Duplicates come from the server's groups of
 /// copies, the rest from the store.
-pub async fn items(
+async fn all_items(
     state: &AppState,
     kind: ProblemKind,
     offset: i64,
@@ -262,7 +294,7 @@ fn print_of(bytes: &[u8]) -> Vec<u32> {
 fn still_gone(
     gone: Vec<djinn_store::VanishedSong>,
     present: &[djinn_store::MovedFile],
-    mut with_prints: Vec<(i64, Vec<u8>)>,
+    with_prints: Vec<(i64, Vec<u8>)>,
 ) -> Vec<ProblemItem> {
     use djinn_library::moves::{find_moves, MoveSong, SAME_LENGTH_MS};
     let as_move = |id,
@@ -312,6 +344,10 @@ fn still_gone(
         .into_iter()
         .map(|(g, _)| g)
         .collect();
+    let mut with_prints: Vec<(i64, Vec<u32>)> = with_prints
+        .into_iter()
+        .map(|(length, print)| (length, print_of(&print)))
+        .collect();
     with_prints.sort_by_key(|(length, _)| *length);
     let same_sound = |g: &djinn_store::VanishedSong| {
         let (Some(length), Some(print)) = (g.duration_ms, g.print.as_deref()) else {
@@ -323,16 +359,39 @@ fn still_gone(
             .iter()
             .take_while(|(l, _)| *l <= length + SAME_LENGTH_MS)
             .any(|(_, other)| {
-                djinn_engine::print_similarity(
+                djinn_engine::prints_match(
                     &print,
-                    &print_of(other),
+                    other,
                     djinn_library::duplicates::MAX_SHIFT,
                     djinn_library::duplicates::MIN_OVERLAP,
-                ) >= djinn_library::duplicates::SAME_SOUND
+                    djinn_library::duplicates::SAME_SOUND,
+                )
             })
     };
-    gone.into_iter()
-        .filter(|g| !moved.contains(&g.id) && !same_sound(g))
+    let left: Vec<djinn_store::VanishedSong> = gone
+        .into_iter()
+        .filter(|g| !moved.contains(&g.id))
+        .collect();
+    let share = left.len().div_ceil(crate::duplicates::threads()).max(1);
+    let heard: Vec<bool> = std::thread::scope(|scope| {
+        let workers: Vec<_> = left
+            .chunks(share)
+            .map(|songs| {
+                let same_sound = &same_sound;
+                let worker =
+                    scope.spawn(move || songs.iter().map(same_sound).collect::<Vec<bool>>());
+                (songs.len(), worker)
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|(n, w)| w.join().unwrap_or_else(|_| vec![false; n]))
+            .collect()
+    });
+    left.into_iter()
+        .zip(heard)
+        .filter(|(_, heard)| !heard)
+        .map(|(g, _)| g)
         .map(|g| ProblemItem {
             path: Some(g.path),
             detail: "Gone from the library".into(),
@@ -342,6 +401,7 @@ fn still_gone(
             artist: g.artist,
             album: g.album,
             noticed_at: Some(g.removed_at),
+            ..ProblemItem::default()
         })
         .collect()
 }
@@ -382,6 +442,7 @@ async fn summary(
     Query(q): Query<SummaryQuery>,
 ) -> ApiResult<Json<Summary>> {
     let hidden = hidden(&state.store).await?;
+    let fine = state.store.problems_fine().await?;
     let kinds: Vec<KindCount> = counts(&state, if q.cached { CACHED_MS } else { 0 })
         .await?
         .into_iter()
@@ -392,6 +453,7 @@ async fn summary(
             per_album: kind.per_album(),
             hidden: hidden.contains(&kind),
             songs: crate::quarantine::has_songs(kind),
+            fine: fine.get(kind.as_str()).map_or(0, HashSet::len),
         })
         .collect();
     let trouble = kinds
@@ -409,15 +471,71 @@ struct Page {
     limit: Option<i64>,
 }
 
+/// A row, and what "this is fine" keeps it under.
+#[derive(Serialize)]
+struct Listed {
+    #[serde(flatten)]
+    item: ProblemItem,
+    key: String,
+}
+
 async fn list(
     _: AdminUser,
     State(state): State<AppState>,
     RoutePath(kind): RoutePath<String>,
     Query(page): Query<Page>,
-) -> ApiResult<Json<Vec<ProblemItem>>> {
+) -> ApiResult<Json<Vec<Listed>>> {
     let kind = ProblemKind::parse(&kind).ok_or_else(ApiError::not_found)?;
     let limit = page.limit.unwrap_or(PAGE).clamp(1, MAX_PAGE);
-    Ok(Json(items(&state, kind, page.offset, limit).await?))
+    let mut rows = items(&state, kind, page.offset, limit).await?;
+    crate::problem_look::explain(&state, kind, &mut rows).await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(|item| Listed {
+                key: item.fine_key(),
+                item,
+            })
+            .collect(),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Fine {
+    /// The row's `key`.
+    key: String,
+    fine: bool,
+}
+
+/// The admin says a row is fine as it is, so it isn't listed any more (or
+/// takes that back).
+async fn set_fine(
+    _: AdminUser,
+    State(state): State<AppState>,
+    RoutePath(kind): RoutePath<String>,
+    Json(body): Json<Fine>,
+) -> ApiResult<StatusCode> {
+    let kind = ProblemKind::parse(&kind).ok_or_else(ApiError::not_found)?;
+    if body.key.is_empty() || body.key.len() > 4096 {
+        return Err(ApiError::bad_request("say which one"));
+    }
+    state
+        .store
+        .set_problem_fine(kind, &body.key, body.fine)
+        .await?;
+    *state.problem_counts.lock().await = None;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Lists everything of a kind the admin said is fine again.
+async fn forget_fine(
+    _: AdminUser,
+    State(state): State<AppState>,
+    RoutePath(kind): RoutePath<String>,
+) -> ApiResult<StatusCode> {
+    let kind = ProblemKind::parse(&kind).ok_or_else(ApiError::not_found)?;
+    state.store.forget_problems_fine(kind).await?;
+    *state.problem_counts.lock().await = None;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -454,7 +572,8 @@ async fn csv(_: AdminUser, State(state): State<AppState>) -> ApiResult<impl Into
     for kind in ProblemKind::ALL {
         let mut offset = 0;
         loop {
-            let page = items(&state, kind, offset, MAX_PAGE).await?;
+            let mut page = items(&state, kind, offset, MAX_PAGE).await?;
+            crate::problem_look::explain(&state, kind, &mut page).await?;
             for item in &page {
                 let row = [
                     kind.as_str(),
@@ -823,6 +942,45 @@ mod tests {
             vec![Some(3)]
         );
     }
+
+    /// Times the slow parts of the page over a COPY of a real database:
+    /// `DJINN_CHECK_DB=<copy> cargo test --release -p djinn-server problems_timing -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "needs a copy of a database"]
+    async fn problems_timing() {
+        let Ok(db) = std::env::var("DJINN_CHECK_DB") else {
+            return;
+        };
+        let mut state = AppState::for_tests().await;
+        state.store = Store::open(Path::new(&db)).await.unwrap();
+        let clock = std::time::Instant::now();
+        let copies = crate::duplicates::current(&state).await.unwrap();
+        println!(
+            "copies: {} groups, {:?}",
+            copies.groups.len(),
+            clock.elapsed()
+        );
+        let clock = std::time::Instant::now();
+        let gone = vanished(&state).await.unwrap();
+        println!("missing: {} songs, {:?}", gone.len(), clock.elapsed());
+        let clock = std::time::Instant::now();
+        counts(&state, 0).await.unwrap();
+        println!("counts with both known: {:?}", clock.elapsed());
+        // An edit: the library changed, the sounds didn't.
+        let id = state.store.library_track_ids().await.unwrap()[0];
+        let change = djinn_store::TagChange {
+            year: Some(Some(1999)),
+            ..Default::default()
+        };
+        state.store.edit_tags(&[id], &change).await.unwrap();
+        state.store.save_scanned(&[]).await.unwrap();
+        *state.duplicates.lock().await = None;
+        *VANISHED.lock().await = None;
+        let clock = std::time::Instant::now();
+        counts(&state, 0).await.unwrap();
+        println!("counts after an edit: {:?}", clock.elapsed());
+    }
+
     use crate::test_util::{call, get_body, session};
     use axum::http::{Method, StatusCode};
     use djinn_store::{Role, ScanProblem};

@@ -16,6 +16,9 @@ Two kinds of job: "listen" makes the lyrics from the audio (they are
 guesses, tagged AI-generated), "sync" times lyrics DJINN already has (tagged
 AI-synced, with how well the audio matched the words).
 
+A third, "verify", only listens: DJINN compares what was heard with the
+lyrics the song has, and says which lyrics aren't the song's.
+
 Nodes help too: DJINN may ask this computer (when it has vocal isolation)
 to "prepare" a song, isolating its vocals into a small 16 kHz FLAC for a
 node, and a node's song may come as those vocals already ("vocals"), which
@@ -36,6 +39,11 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+# Windows writes logs in an old character set that has no room for many
+# titles, and a line that can't be written would stop the worker.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
 
 from lib.aligner import compare_lyrics, sync_lyrics_to_audio  # noqa: E402
 from lib.audio import ListenerEngine, detect_available_backends, separate_vocals  # noqa: E402
@@ -44,6 +52,7 @@ from lib.bootstrap import (  # noqa: E402
     configure_model_env,
     ensure_demucs_model,
     ensure_whisper_model,
+    use_windows_nvidia_libs,
 )
 from lib.lrc import format_lrc_file, lines_to_lrc_body  # noqa: E402
 from lib.models import ListenerResult, SongQuery  # noqa: E402
@@ -79,6 +88,7 @@ def _audio_reader_compat() -> None:
 
 
 _audio_reader_compat()
+use_windows_nvidia_libs()
 
 
 def _stop(*_args):
@@ -102,7 +112,7 @@ class Djinn:
         return urllib.request.urlopen(req, timeout=timeout)
 
     def next(self, count: int, can_isolate: bool, role: str = "all") -> dict:
-        body = {"max": count, "can_isolate": can_isolate, "role": role}
+        body = {"max": count, "can_isolate": can_isolate, "role": role, "verifies": True}
         with self._request("POST", "/api/ai-work/next", body) as res:
             return json.load(res)
 
@@ -114,6 +124,10 @@ class Djinn:
     def result(self, track_id: int, lrc=None, error=None, elapsed_ms=None) -> None:
         body = {"lrc": lrc, "error": error, "elapsed_ms": elapsed_ms}
         with self._request("POST", f"/api/ai-work/result/{track_id}", body):
+            pass
+
+    def checked(self, track_id: int, heard: dict) -> None:
+        with self._request("POST", f"/api/ai-work/checked/{track_id}", heard):
             pass
 
     def vocals(self, track_id: int, flac: Path) -> None:
@@ -227,6 +241,21 @@ def listen(engine: ListenerEngine, job: dict, audio: Path, min_similarity: float
     return format_lrc_file(query, result)
 
 
+def hear(engine: ListenerEngine, audio: Path) -> dict:
+    """What's sung in a song, for DJINN to compare with the lyrics it has."""
+    transcript = engine.transcribe(str(audio))
+    if transcript.model_name == "energy-onset":
+        raise Skip("the listening model isn't installed, so words can't be heard")
+    sure = confidence(transcript)
+    return {
+        "heard": "\n".join(line.text for line in transcript.lines),
+        "instrumental": transcript.instrumental,
+        "sure_pct": None if sure is None else round(sure * 100),
+        "language": transcript.language,
+        "model": transcript.model_name,
+    }
+
+
 def run(args) -> int:
     if hasattr(os, "nice"):
         try:
@@ -288,17 +317,29 @@ def run(args) -> int:
                         print(f"vocals ready: {job.get('artist')} - {job.get('title')} ({time.time() - started:.0f}s)", flush=True)
                         continue
                     listened = time.time()
+                    if job["kind"] == "verify":
+                        heard = hear(engine, audio)
+                        heard["elapsed_ms"] = int((time.time() - listened) * 1000)
+                        djinn.checked(job["track_id"], heard)
+                        print(f"checked: {job.get('artist')} - {job.get('title')} ({time.time() - started:.0f}s)", flush=True)
+                        continue
                     lrc = listen(engine, job, audio, min_similarity)
                     elapsed = int((time.time() - listened) * 1000)
                 djinn.result(job["track_id"], lrc=lrc, elapsed_ms=elapsed)
                 print(f"{job['kind']}: {job.get('artist')} - {job.get('title')} ({time.time() - started:.0f}s)", flush=True)
             except Skip as why:
-                djinn.result(job["track_id"], error=str(why))
+                if job["kind"] == "verify":
+                    djinn.checked(job["track_id"], {"error": str(why)})
+                else:
+                    djinn.result(job["track_id"], error=str(why))
                 print(f"skipped {job.get('title')}: {why}", flush=True)
             except Exception as e:  # one song's trouble must not stop the worker
                 print(f"failed {job.get('title')}: {e}", flush=True)
                 try:
-                    djinn.result(job["track_id"], error=str(e)[:200])
+                    if job["kind"] == "verify":
+                        djinn.checked(job["track_id"], {"error": str(e)[:200]})
+                    else:
+                        djinn.result(job["track_id"], error=str(e)[:200])
                 except Exception:
                     pass
         if args.once:

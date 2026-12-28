@@ -25,6 +25,12 @@
 
   /** A folder or words another page asked the editor to start with, or a tab. */
   const ask = $derived(new URLSearchParams(route.path.split('?')[1] ?? ''))
+  /** What the editor starts at: only another folder or other words open it afresh. */
+  const asked = $derived(`${ask.get('folder') ?? ''}\n${ask.get('search') ?? ''}`)
+  let editorOpened = $state(false)
+  $effect(() => {
+    if (view === 'editor') editorOpened = true
+  })
   const TABS: EditorTab[] = ['editor', 'folders', 'compare', 'problems']
 
   // A tab asked for opens; a folder or words to find open the editor.
@@ -80,11 +86,20 @@
   <div class="content">
     {#if stage === 'open'}
       <UnlockHost />
-      {#if view === 'editor'}
-        {#key route.path}
-          <EditorWorkspace windowed startFolder={ask.get('folder') ?? ''} startSearch={ask.get('search') ?? ''} />
-        {/key}
-      {:else}
+      <!-- Out of sight behind the other tabs, not closed: work in it goes on. -->
+      {#if editorOpened}
+        <div class="editor-tab" class:away={view !== 'editor'}>
+          {#key asked}
+            <EditorWorkspace
+              windowed
+              visible={view === 'editor'}
+              startFolder={ask.get('folder') ?? ''}
+              startSearch={ask.get('search') ?? ''}
+            />
+          {/key}
+        </div>
+      {/if}
+      {#if view !== 'editor'}
         <div class="page">
           {#if view === 'folders'}
             <LibraryFolders />
@@ -158,6 +173,14 @@
     min-height: 0;
     overflow: auto;
     padding: 0 16px 16px;
+  }
+
+  .editor-tab {
+    height: 100%;
+  }
+
+  .editor-tab.away {
+    display: none;
   }
 
   .page {

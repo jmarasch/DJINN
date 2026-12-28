@@ -143,11 +143,13 @@ pub fn analyze(path: &Path) -> Result<Analysis, EngineError> {
     let mut printing = printer.start(rate, 2).is_ok();
     let print_max = PRINT_SECS * u64::from(rate) * 2;
     let (mut printed, mut ints) = (0u64, Vec::new());
+    let mut heard = false;
     loop {
         stereo.clear();
         if !decoder.decode_next(&mut stereo)? {
             break;
         }
+        heard |= !stereo.is_empty();
         meter.add_frames_f32(&stereo).map_err(meter_error)?;
         if printing {
             let take = usize::try_from(print_max - printed).unwrap_or(usize::MAX);
@@ -181,6 +183,12 @@ pub fn analyze(path: &Path) -> Result<Analysis, EngineError> {
     }
     mono.truncate(max);
 
+    if !heard {
+        return Err(EngineError::Track {
+            path: path.to_path_buf(),
+            reason: "no audio in the file".to_owned(),
+        });
+    }
     let lufs = meter.loudness_global().map_err(meter_error)?;
     let peak = (0..2)
         .filter_map(|c| meter.sample_peak(c).ok())
@@ -229,6 +237,44 @@ pub fn print_similarity(a: &[u32], b: &[u32], max_shift: usize, min_overlap: usi
         }
     }
     best
+}
+
+/// Whether two prints are at least `least` alike: `print_similarity(..) >=
+/// least`, giving up on an alignment as soon as it can't get there, which is
+/// several times quicker for different songs (nearly every pair).
+pub fn prints_match(
+    a: &[u32],
+    b: &[u32],
+    max_shift: usize,
+    min_overlap: usize,
+    least: f32,
+) -> bool {
+    /// Values compared between looks at the running count.
+    const STEP: usize = 16;
+    let fits = |x: &[u32], y: &[u32]| {
+        let overlap = x.len().min(y.len());
+        if overlap < min_overlap.max(1) {
+            return false;
+        }
+        let bits = overlap as f32 * 32.0;
+        let alike = |differing: u32| 1.0 - differing as f32 / bits >= least;
+        let mut differing = 0u32;
+        for (p, q) in x[..overlap].chunks(STEP).zip(y[..overlap].chunks(STEP)) {
+            differing += p
+                .iter()
+                .zip(q)
+                .map(|(p, q)| (p ^ q).count_ones())
+                .sum::<u32>();
+            if !alike(differing) {
+                return false;
+            }
+        }
+        true
+    };
+    (0..=max_shift).any(|shift| {
+        a.get(shift..).is_some_and(|x| fits(x, b))
+            || (shift > 0 && b.get(shift..).is_some_and(|y| fits(y, a)))
+    })
 }
 
 /// Decodes a whole file to interleaved stereo, a chunk at a time (for
@@ -716,6 +762,31 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn a_quick_match_answers_like_the_full_comparison() {
+        let mut seed = 7u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        let base: Vec<u32> = (0..256).map(|_| next()).collect();
+        for flipped in 0..16u32 {
+            for shift in [0usize, 5, 16, 20] {
+                let other: Vec<u32> = base[shift..]
+                    .iter()
+                    .map(|v| (0..flipped).fold(*v, |v, _| v ^ (1 << (next() % 32))))
+                    .collect();
+                for least in [0.65, 0.85] {
+                    let full = print_similarity(&base, &other, 16, 100) >= least;
+                    assert_eq!(prints_match(&base, &other, 16, 100, least), full);
+                    assert_eq!(prints_match(&other, &base, 16, 100, least), full);
+                }
+            }
+        }
     }
 
     #[test]
