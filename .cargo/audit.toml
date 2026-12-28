@@ -13,4 +13,10 @@ ignore = [
     # built with a nightly compiler; DJINN builds on stable, so it uses the
     # unaffected backends. Drop this when moving to ed25519-dalek 3.
     "RUSTSEC-2026-0620",
+    # zbus 5 (through tray-icon and ksni, the Linux tray icon only). A message
+    # with an unknown header field from another program on the same computer
+    # can cut the tray icon off from D-Bus; music and the web pages don't use
+    # it. Fixed in zbus 6.9.0, which tray-icon 0.29 can't use yet. Drop this
+    # once tray-icon moves to a ksni on zbus 6.9 or newer.
+    "RUSTSEC-2026-0724",
 ]
