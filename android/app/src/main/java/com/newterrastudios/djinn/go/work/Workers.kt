@@ -162,8 +162,10 @@ class SmartCacheWorker(context: Context, params: WorkerParameters) : CoroutineWo
         return Result.success()
     }
 
+    /** Songs in the player's queue stay too, until a later run finds them out of it. */
     private suspend fun removeSmart(server: String, keep: Set<Long>) {
         app.offline.dao.songs(server).filter { it.kind == KIND_SMART && it.id !in keep }.forEach {
+            if (server to it.id in app.offline.queued) return@forEach
             File(it.path).delete()
             app.offline.dao.deleteSong(server, it.id)
         }

@@ -147,9 +147,12 @@ class PlayerState(private val api: GoApi) {
         }
 
         override fun onPlayerError(e: PlaybackException) {
-            error = e.cause?.message?.takeIf { "429" in it }
-                ?.let { t("player.too_many_streams") }
-                ?: t("player.play_failed", "error" to e.errorCodeName)
+            val why = e.cause?.message.orEmpty()
+            error = when {
+                KEPT_LOCKED in why -> t("player.kept_locked")
+                "429" in why -> t("player.too_many_streams")
+                else -> t("player.play_failed", "error" to e.errorCodeName)
+            }
         }
     }
 

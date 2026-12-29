@@ -6,7 +6,6 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
-import androidx.core.net.toUri
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +93,7 @@ class CacheAhead(
     /** Blocks until the song is in the cache, or fails, or is called off. */
     private fun fetch(id: String, key: String) {
         val spec = DataSpec.Builder()
-            .setUri("$TRACK_SCHEME://track/$id".toUri())
+            .setUri(trackUri(id))
             .setKey(key)
             .build()
         val cacheWriter = CacheWriter(source.createDataSource(), spec, null, null)

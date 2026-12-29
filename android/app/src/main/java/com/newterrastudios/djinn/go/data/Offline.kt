@@ -453,6 +453,10 @@ class OfflineStore(
 ) {
     val dao = OfflineDb.open(context).dao()
 
+    /** The songs in the player's queue (account and number), which smart cache leaves alone. */
+    @Volatile
+    var queued: Set<Pair<String, Long>> = emptySet()
+
     /** Conversion happens while the server answers, so allow it time. */
     private val slow = api.http.newBuilder().readTimeout(10, TimeUnit.MINUTES).build()
 

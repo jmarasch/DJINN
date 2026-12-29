@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### DJINN GO for Android
+
+- **Fixed: "Couldn't play this song (ERROR_CODE_IO_FILE_NOT_FOUND)".** A queued song whose copy on the phone was deleted now streams from the server instead.
+- **Smart cache keeps songs in the queue** when it clears out old ones.
+- **Locked songs from another server say so** instead of showing an error code.
+
 ## 2026.12.27 (December 27, 2026)
 
 ### Library Problems

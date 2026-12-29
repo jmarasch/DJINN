@@ -586,6 +586,7 @@
   "cast.other_server": "Dieses Lied stammt von einem anderen Server und kann von hier nicht gestreamt werden.",
   "cast.unreachable": "Der Server war zum Streamen nicht erreichbar.",
   "player.too_many_streams": "Du hörst schon auf so vielen Geräten, wie deine Rolle erlaubt.",
+  "player.kept_locked": "Dieses Lied ist gesperrt, bis du dich bei seinem Server anmeldest oder er wieder erreichbar ist.",
   "player.play_failed": "Dieses Lied konnte nicht abgespielt werden ({error}).",
   "widget.tap_to_open": "Zum Öffnen tippen",
   "problem.not_in_library": "Nicht in der Bibliothek",

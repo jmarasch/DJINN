@@ -586,6 +586,7 @@
   "cast.other_server": "That song is kept from another server, so it can't be cast from here.",
   "cast.unreachable": "Couldn't reach the server to start casting.",
   "player.too_many_streams": "You're already listening on as many devices as your role allows.",
+  "player.kept_locked": "This song is locked until you sign in to its server, or that server is reached again.",
   "player.play_failed": "Couldn't play this song ({error}).",
   "widget.tap_to_open": "Tap to open",
   "problem.not_in_library": "Not in the library",

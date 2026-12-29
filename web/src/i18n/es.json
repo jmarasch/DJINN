@@ -586,6 +586,7 @@
   "cast.other_server": "Esa canción viene de otro servidor, así que no se puede transmitir desde aquí.",
   "cast.unreachable": "No se pudo conectar con el servidor para transmitir.",
   "player.too_many_streams": "Ya estás escuchando en tantos dispositivos como permite tu rol.",
+  "player.kept_locked": "Esta canción está bloqueada hasta que entres en su servidor o se vuelva a conectar con él.",
   "player.play_failed": "No se pudo reproducir esta canción ({error}).",
   "widget.tap_to_open": "Toca para abrir",
   "problem.not_in_library": "No está en la biblioteca",

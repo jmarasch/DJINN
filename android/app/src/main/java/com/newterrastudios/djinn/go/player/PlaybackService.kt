@@ -13,6 +13,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -41,9 +42,9 @@ import com.newterrastudios.djinn.go.data.PlayLinks
 import com.newterrastudios.djinn.go.data.ResumeSave
 import com.newterrastudios.djinn.go.data.PendingPlay
 import com.newterrastudios.djinn.go.data.Track
+import com.newterrastudios.djinn.go.data.scopeOf
 import com.newterrastudios.djinn.go.work.SyncWorker
 import com.newterrastudios.djinn.go.i18n.t
-import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +121,11 @@ class PlaybackService : MediaLibraryService() {
         val resolving = ResolvingDataSource.Factory(network) { spec ->
             if (spec.uri.scheme != TRACK_SCHEME) return@Factory spec
             val id = spec.uri.lastPathSegment?.toLongOrNull() ?: return@Factory spec
+            // Queued on another server: its number is a different song on this one.
+            val scope = spec.key?.let(::parseSongKey)?.first
+            if (scope != app.account.scope && app.account.servers.value.any { scopeOf(it) == scope }) {
+                throw IOException("this song is on another server")
+            }
             spec.withUri((app.account.server + link(id).url).toUri())
         }
         val caching = CacheDataSource.Factory()
@@ -127,7 +133,10 @@ class PlaybackService : MediaLibraryService() {
             .setUpstreamDataSourceFactory(resolving)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
         // Kept songs are plain files; everything else goes through the cache.
-        val sources = DefaultDataSource.Factory(this, caching)
+        val reading = DefaultDataSource.Factory(this, caching)
+        val sources = DataSource.Factory {
+            ResolvingDataSource(reading.createDataSource(), KeptResolver(app.offline))
+        }
         GoEqualizer.settings = app.prefs.equalizer
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(
@@ -154,7 +163,7 @@ class PlaybackService : MediaLibraryService() {
         cacheAhead = CacheAhead(scope, caching, { app.prefs.cacheAhead }) { mediaId ->
             val id = mediaId.toLongOrNull()
             // Kept songs, here or for another server, play from their files.
-            if (id == null || app.offline.local(id) != null) null else "${app.account.scope}|$mediaId"
+            if (id == null || app.offline.local(id) != null) null else trackKey(app.account.scope, mediaId)
         }.also(player::addListener)
         val focus = TalkOverFocus(this, player).also(player::addListener)
         talkOverFocus = focus
@@ -194,6 +203,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onDestroy() {
         cacheAhead?.stop()
         reporter?.finish()
+        app.offline.queued = emptySet()
         talkOverFocus?.release()
         session?.run {
             player.release()
@@ -273,7 +283,12 @@ class PlaybackService : MediaLibraryService() {
 
         /** Songs added, moved or taken out: other devices carry on with this order. */
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
-            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) save()
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) {
+                app.offline.queued = (0 until player.mediaItemCount).mapNotNullTo(HashSet()) {
+                    player.getMediaItemAt(it).localConfiguration?.customCacheKey?.let(::parseSongKey)
+                }
+                save()
+            }
         }
 
         /** The service is going away. */
@@ -590,22 +605,18 @@ class PlaybackService : MediaLibraryService() {
             if (song.server == server) song.toTrack().toMediaItem(app.api) else song.toKeptItem()
         }
 
-    /** A kept copy plays from its file; anything else as a song to fetch. */
-    private suspend fun playable(item: MediaItem): MediaItem {
-        parseKeptMediaId(item.mediaId)?.let { (other, number) ->
-            // Locked since it was queued: without a file to play, the player says so.
-            val file = app.offline.keptElsewhere(other, number)?.let { File(it.path) } ?: File("locked")
-            return item.buildUpon().setUri(android.net.Uri.fromFile(file)).build()
-        }
-        val id = item.mediaId.toLongOrNull()
-        val kept = id?.let { app.offline.local(it) }
-        if (kept != null) {
-            return item.buildUpon().setUri(android.net.Uri.fromFile(File(kept.path))).build()
+    /**
+     * How to fetch a song. Whether it plays from a copy on the phone is
+     * decided when it's opened ([KeptResolver]), since copies come and go.
+     */
+    private fun playable(item: MediaItem): MediaItem {
+        parseKeptMediaId(item.mediaId)?.let { (_, number) ->
+            return item.buildUpon().setUri(keptUri(number)).setCustomCacheKey(item.mediaId).build()
         }
         return item.buildUpon()
-            .setUri("$TRACK_SCHEME://track/${item.mediaId}".toUri())
+            .setUri(trackUri(item.mediaId))
             // Per server: the same id on another server is another song.
-            .setCustomCacheKey("${app.account.scope}|${item.mediaId}")
+            .setCustomCacheKey(trackKey(app.account.scope, item.mediaId))
             .build()
     }
 
