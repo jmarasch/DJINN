@@ -180,24 +180,6 @@
     </section>
   {/each}
 
-  {#if found.throwbacks.length}
-    <section>
-      <h2>{t('discover.throwbacks')}</h2>
-      <ScrollRow>
-        {#each found.throwbacks as album (album.id)}
-          <div class="tile">
-            <a href="#/album/{album.id}">
-              <span class="frame"><Art hash={album.art_hash} size={130} round={14} /></span>
-              <span class="name ellipsis">{album.title}</span>
-              <span class="muted small ellipsis">{album.artist}{album.year ? ` · ${album.year}` : ''}</span>
-            </a>
-            {#if like}<div class="corner">{@render like('album', album.id, album.title)}</div>{/if}
-          </div>
-        {/each}
-      </ScrollRow>
-    </section>
-  {/if}
-
   {#if found.because}
     <section>
       <h2>

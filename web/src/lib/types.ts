@@ -2273,7 +2273,6 @@ export interface Discover {
   genres: { name: string; songs: number }[]
   listen_again: Track[]
   new_albums: Album[]
-  throwbacks: Album[]
   popular_songs: Track[]
   because: { artist: ArtistSummary; similar: ArtistSummary[] } | null
   explore: ArtistSummary[]

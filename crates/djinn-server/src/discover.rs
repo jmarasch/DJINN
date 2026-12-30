@@ -121,8 +121,6 @@ struct Discover {
     /// What you played lately, each song once.
     listen_again: Vec<Track>,
     new_albums: Vec<Album>,
-    /// The oldest albums, for a look back.
-    throwbacks: Vec<Album>,
     popular_songs: Vec<Track>,
     because: Option<Because>,
     explore: Vec<ArtistSummary>,
@@ -180,11 +178,6 @@ async fn discover(
     let new_albums = state
         .store
         .albums_page_filtered(AlbumSort::Added, AlbumFilter::All, 0, SHELF)
-        .await?
-        .items;
-    let throwbacks = state
-        .store
-        .albums_page_filtered(AlbumSort::Oldest, AlbumFilter::All, 0, SHELF)
         .await?
         .items;
     let popular_songs = state
@@ -411,13 +404,9 @@ async fn discover(
     }
 
     // A few of the shelves that come and go, a different few each time.
-    let mut throwbacks = throwbacks;
     let mut because = because;
     let mut forgotten = forgotten;
     let mut roster: Vec<&str> = Vec::new();
-    if !throwbacks.is_empty() {
-        roster.push("throwbacks");
-    }
     if because.is_some() {
         roster.push("because");
     }
@@ -426,9 +415,6 @@ async fn discover(
     }
     roster.extend(candidates_more.iter().map(|shelf| shelf.kind));
     let kept: HashSet<&str> = dice.some(roster, 5).into_iter().collect();
-    if !kept.contains("throwbacks") {
-        throwbacks.clear();
-    }
     if !kept.contains("because") {
         because = None;
     }
@@ -445,7 +431,6 @@ async fn discover(
         genres,
         listen_again,
         new_albums,
-        throwbacks,
         popular_songs,
         because,
         explore,
@@ -470,7 +455,6 @@ mod tests {
             "genres",
             "listen_again",
             "new_albums",
-            "throwbacks",
             "popular_songs",
             "explore",
         ] {

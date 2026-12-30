@@ -131,7 +131,7 @@ On a phone, the bar along the bottom has:
 - **Playing:** what's on now and what's coming up, with lyrics, the
   visualizer, the mood dial and, for admins, play, pause, skip and volume.
 - **Discover:** ideas for what to play: new albums, popular songs, mixes made
-  from what you listen to, throwbacks and genres to browse.
+  from what you listen to, and genres to browse.
 - **Library:** search, and browse artists, albums, songs and genres.
 - **Favorites:** the songs, albums and artists you've hearted (for accounts,
   not guests).

@@ -570,7 +570,6 @@ data class Discover(
     val genres: List<GenreSummary> = emptyList(),
     @SerialName("listen_again") val listenAgain: List<Track> = emptyList(),
     @SerialName("new_albums") val newAlbums: List<Album> = emptyList(),
-    val throwbacks: List<Album> = emptyList(),
     @SerialName("popular_songs") val popularSongs: List<Track> = emptyList(),
     val because: Because? = null,
     val explore: List<ArtistSummary> = emptyList(),

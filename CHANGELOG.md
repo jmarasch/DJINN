@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Discover
+
+- **Throwbacks is gone** from Discover and DJINN GO's home. It only ever showed the oldest albums in the library, whatever you listen to.
+
 ### DJINN GO for Android
 
 - **Fixed: "Couldn't play this song (ERROR_CODE_IO_FILE_NOT_FOUND)".** A queued song whose copy on the phone was deleted now streams from the server instead.

@@ -2171,7 +2171,6 @@ private fun LazyListScope.discoverItems(d: Discover, nav: Nav) {
             items(more.artists) { ArtistShelfTile(it, nav) }
         }
     }
-    if (d.throwbacks.isNotEmpty()) shelf(t("discover.throwbacks")) { items(d.throwbacks) { AlbumShelfTile(it, nav) } }
     d.because?.let { because ->
         shelf(t("discover.because", "name" to because.artist.name)) { items(because.similar) { ArtistShelfTile(it, nav) } }
     }
