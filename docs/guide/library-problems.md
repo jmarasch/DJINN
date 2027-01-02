@@ -86,7 +86,7 @@ Again** brings those back. **Fix in the Editor** still opens the
 - **Wrong lyrics:** the lyrics listener heard the song sing something else, or
   you marked them as wrong (see
   [Checking lyrics by listening](lyrics.md#checking-lyrics-by-listening)).
-  **Download for Fixing** makes a zip for whoever looks after the files.
+  **Download Fix Report** makes a zip for whoever looks after the files.
 
 **Copies:**
 
@@ -271,6 +271,12 @@ each library check, and lists those with no length header, whose lengths
 players and phones may get wrong. **Read Every MP3 Again** starts it over. The
 editor can add a length header to them (see
 [Library Editor](library-editor.md#mp3-length-headers)).
+
+## Lyrics in the files
+
+The **Lyrics Checker**, below the lists, finds wrong lyrics by listening and
+takes them out of the files. **Lyrics in Tags** makes tags and `.lrc` files
+agree. See [Checking lyrics by listening](lyrics.md#checking-lyrics-by-listening).
 
 ## Genres
 

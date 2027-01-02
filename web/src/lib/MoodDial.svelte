@@ -14,7 +14,7 @@
   const mine = $derived(app.mood?.votes[String(app.me?.id ?? -1)])
   const people = $derived(Object.keys(app.mood?.votes ?? {}).length)
   /** In-order playlists keep their order, so the dial has nothing to do. */
-  const steers = $derived(!!app.player.playlist && (app.player.playlist.shuffle || app.player.playlist.id < 0))
+  const steers = $derived(!!app.player.playlist?.shuffle)
   const shown = $derived(!!app.mood?.on && app.mood.works && steers)
 
   let value = $state(0)

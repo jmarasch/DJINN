@@ -430,6 +430,8 @@ export interface SearchResults {
   ask: boolean
   /** Songs whose lyrics have the words typed (two or more words). */
   lyrics?: LyricHit[]
+  /** The party mode that's on hid something that matched. */
+  hidden?: boolean
 }
 
 export interface Described {
@@ -548,7 +550,7 @@ export interface ScheduleRule {
   /** Minutes after midnight. */
   from: number
   until: number
-  play: { kind: 'keep' } | { kind: 'wild' } | { kind: 'playlist'; id: number }
+  play: { kind: 'keep' | 'wild' | 'recent' | 'unplayed' } | { kind: 'playlist' | 'mode'; id: number }
   mood: number | null
   volume: number | null
 }
@@ -977,6 +979,55 @@ export interface LyricsClean {
   batch: number | null
 }
 
+/** What to do with lyrics tags: take them out, put .lrc files in, or both. */
+export type LyricsTagsWhat = 'strip' | 'fill' | 'match'
+
+export interface LyricsTagsAsk {
+  what: LyricsTagsWhat
+  preview: boolean
+  /** Save lyrics only a tag has as a .lrc before the tag goes. */
+  keep: boolean
+  right_only: boolean
+  /** Only songs in this folder; empty for all. */
+  folder: string
+}
+
+export interface LyricsFiles {
+  running: boolean
+  what: 'report' | LyricsTagsWhat | null
+  /** It only looked; nothing was written. */
+  preview: boolean
+  total: number
+  done: number
+  tags_out: number
+  tags_in: number
+  lrc_saved: number
+  lrc_out: number
+  database: number
+  same: number
+  left_wrong: number
+  left_unchecked: number
+  view_only: number
+  failed: number
+  rows: {
+    track_id: number
+    title: string
+    artist: string | null
+    file: string
+    start: string
+    by_hand: boolean
+    tag: boolean
+    lrc: boolean
+    database: boolean
+    view_only: boolean
+  }[]
+  report: { made_at: number; wrong: number; right: number; not_here: number; changed: number } | null
+  stopped: boolean
+  error: string | null
+  finished_at: number | null
+  batch: number | null
+}
+
 export interface ProblemCount {
   kind: ProblemKind
   count: number
@@ -1062,8 +1113,12 @@ export interface LyricsVerify {
   on: boolean
   /** Every song, not only the ones that look odd. */
   all: boolean
+  /** How much of each song is listened to, in percent. */
+  part: number
   /** There's a listener to do it. */
   ready: boolean
+  /** The listener here can't separate vocals, which checking needs. */
+  needs_vocals: boolean
   running: boolean
   held: Held | null
   counts: {
@@ -1467,17 +1522,104 @@ export interface SmartPlaySettings {
   strength: number
 }
 
-/** A party style: a separate memory of what one kind of party liked. */
+/** The party mode that isn't one: what's learned while none is on. */
+export const EVERYDAY = 1
+
+/** A party mode: what it leans into and bans, and what its parties liked. */
 export interface PartyStyle {
   id: number
   name: string
   requests: number
   plays: number
   created_at: number
+  /** Percent of its own mix that comes from what it leans into. */
+  lean_share: number
+  /** How many things it leans into and bans. */
+  leans: number
+  bans: number
+}
+
+/** The mode that's on; both null when none is. */
+export interface PartyModeOn {
+  id: number | null
+  name: string | null
+}
+
+export type ModeKind = 'artist' | 'genre' | 'track'
+
+/** One thing a mode leans into, or bans. */
+export interface ModeRule {
+  kind: ModeKind
+  /** An artist's or song's id, or a genre's name. */
+  ref: string
+  lean: boolean
+}
+
+export interface NamedModeRule extends ModeRule {
+  name: string
+  artist: string | null
+}
+
+export interface ModeDetail {
+  mode: PartyStyle
+  rules: NamedModeRule[]
+  /** How many songs the preview shows. */
+  preview: number
+}
+
+/** What matched, to add to a mode. */
+export interface ModeFound {
+  genres: { name: string; songs: number }[]
+  artists: Artist[]
+  tracks: Track[]
+}
+
+export interface GenreKind {
+  name: string
+  /** How far below the genre asked about. */
+  depth: number
+  songs: number
+}
+
+export interface GenreKinds {
+  name: string
+  songs: number
+  kinds: GenreKind[]
+  near: GenreKind[]
+}
+
+export interface ModePreviewSong extends Track {
+  genres: string[]
+  leaned: boolean
+}
+
+/** A sample of what a mode would play. */
+export interface ModePreview {
+  count: number
+  songs: ModePreviewSong[]
+  library: number
+  banned: number
+  leaned: number
+}
+
+/** The playlists that keep themselves. */
+export type BuiltIn = 'recently_added' | 'never_played'
+
+export interface BuiltInListItem {
+  list: BuiltIn
+  /** Its id as the playing playlist. */
+  id: number
+  songs: number
+  active: boolean
+}
+
+export interface BuiltInSongs {
+  total: number
+  tracks: Track[]
 }
 
 export interface SmartPlay extends SmartPlaySettings {
-  /** The style in use. */
+  /** The mode that's on. */
   active: number | null
   styles: PartyStyle[]
   /** The mood dial's switches. */

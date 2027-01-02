@@ -10,6 +10,7 @@ import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
@@ -27,6 +28,8 @@ import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.LibraryResult
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionCommand
@@ -42,6 +45,8 @@ import com.newterrastudios.djinn.go.data.PlayLinks
 import com.newterrastudios.djinn.go.data.ResumeSave
 import com.newterrastudios.djinn.go.data.PendingPlay
 import com.newterrastudios.djinn.go.data.Track
+import com.newterrastudios.djinn.go.data.isFolderId
+import com.newterrastudios.djinn.go.data.isOfflineMode
 import com.newterrastudios.djinn.go.data.scopeOf
 import com.newterrastudios.djinn.go.work.SyncWorker
 import com.newterrastudios.djinn.go.i18n.t
@@ -135,7 +140,7 @@ class PlaybackService : MediaLibraryService() {
         // Kept songs are plain files; everything else goes through the cache.
         val reading = DefaultDataSource.Factory(this, caching)
         val sources = DataSource.Factory {
-            ResolvingDataSource(reading.createDataSource(), KeptResolver(app.offline))
+            ResolvingDataSource(reading.createDataSource(), KeptResolver(app.offline, app.folder))
         }
         GoEqualizer.settings = app.prefs.equalizer
         val renderers = object : DefaultRenderersFactory(this) {
@@ -154,16 +159,21 @@ class PlaybackService : MediaLibraryService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
         val player = ExoPlayer.Builder(this, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(sources))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(this)
+                    .setDataSourceFactory(sources)
+                    .setLoadErrorHandlingPolicy(OfflinePolicy()),
+            )
             .setAudioAttributes(attributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         reporter = Reporter(player).also(player::addListener)
+        player.addListener(OfflineSkipper(player) { app.folder.look(asked = true) })
         cacheAhead = CacheAhead(scope, caching, { app.prefs.cacheAhead }) { mediaId ->
             val id = mediaId.toLongOrNull()
-            // Kept songs, here or for another server, play from their files.
-            if (id == null || app.offline.local(id) != null) null else trackKey(app.account.scope, mediaId)
+            // Kept songs, here or for another server, play from their files, and so does the Music Folder.
+            if (id == null || isFolderId(id) || app.offline.local(id) != null) null else trackKey(app.account.scope, mediaId)
         }.also(player::addListener)
         val focus = TalkOverFocus(this, player).also(player::addListener)
         talkOverFocus = focus
@@ -237,6 +247,13 @@ class PlaybackService : MediaLibraryService() {
             return
         }
         val id = mediaId?.toLongOrNull() ?: return
+        if (isFolderId(id)) {
+            scope.launch {
+                val gain = app.folder.gain(id)
+                if (player.currentMediaItem?.mediaId == mediaId) player.volume = gain
+            }
+            return
+        }
         val held = links[id]
         if (held != null) {
             player.volume = held.links.gain.coerceIn(0f, 1f)
@@ -382,12 +399,21 @@ class PlaybackService : MediaLibraryService() {
 
         private fun save() {
             lastSave = SystemClock.elapsedRealtime()
-            val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId.toLongOrNull() }
+            val all = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId.toLongOrNull() }
             // Another server's song means nothing to this one, so that's not where to carry on from.
-            if (items.getOrNull(player.currentMediaItemIndex) == null) return
+            val current = all.getOrNull(player.currentMediaItemIndex) ?: return
+            // The server and the Music Folder each hear only about their own songs.
+            val inFolder = isFolderId(current)
+            val items = all.map { id -> id?.takeIf { isFolderId(it) == inFolder } }
             val queue = items.filterNotNull()
             val at = items.take(player.currentMediaItemIndex).count { it != null }
             val save = ResumeSave(queue, at, player.currentPosition)
+            if (inFolder) {
+                app.folder.saveResume(save)
+                return
+            }
+            app.folder.playedLast = false
+            app.prefs.resume = save
             reports.launch { runCatching { app.api.saveResume(save) } }
         }
     }
@@ -486,7 +512,7 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?,
         ) = scope.future<LibraryResult<ImmutableList<MediaItem>>> {
-            LibraryResult.ofItemList(ImmutableList.copyOf(children(parentId)), params)
+            LibraryResult.ofItemList(ImmutableList.copyOf(children(parentId).page(page, pageSize)), params)
         }
 
         override fun onGetItem(
@@ -528,7 +554,7 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?,
         ) = scope.future<LibraryResult<ImmutableList<MediaItem>>> {
             val found = searches[query] ?: spoken(query)
-            LibraryResult.ofItemList(ImmutableList.copyOf(found.map { it.toMediaItem(app.api) }), params)
+            LibraryResult.ofItemList(ImmutableList.copyOf(found.page(page, pageSize).map { it.toMediaItem(app.api) }), params)
         }
 
         /** Headphones or the car asking to play with nothing loaded: where GO left off. */
@@ -548,13 +574,14 @@ class PlaybackService : MediaLibraryService() {
 
     /** Songs for spoken or typed words, or from what's kept without a server. */
     private suspend fun spoken(query: String): List<Track> {
-        val server = app.account.scope ?: return emptyList()
+        val server = app.account.scope
+        if (server == null && !local) return emptyList()
         return try {
             val found = app.api.search(query)
             found.tracks.ifEmpty { found.described?.tracks.orEmpty() }
         } catch (_: IOException) {
-            app.offline.searchPlayable(server, query).map { it.toTrack() }
-        }
+            server?.let { app.offline.searchPlayable(it, query) }.orEmpty().map { it.toTrack() }
+        }.ifEmpty { app.folder.search(query).tracks }
     }
 
     private fun folder(id: String, title: String): MediaItem = MediaItem.Builder()
@@ -568,17 +595,34 @@ class PlaybackService : MediaLibraryService() {
         )
         .build()
 
+    /** A player for the Music Folder, with no server. */
+    private val local get() = app.offlineMode.local.value
+
     private suspend fun children(parent: String): List<MediaItem> {
         val api = app.api
-        val server = app.account.scope ?: return emptyList()
+        val scope = app.account.scope
+        if (scope == null && !local) return emptyList()
+        val server = scope.orEmpty()
+        val music = app.folder
         return try {
             when {
-                parent == ROOT -> listOf(
+                parent == ROOT -> listOfNotNull(
                     folder(RECENT, t("go.played_lately")),
-                    folder(KEPT, t("kept.on_this_phone")),
+                    if (local) null else folder(KEPT, t("kept.on_this_phone")),
                     folder(PLAYLISTS, t("nav.playlists")),
                     folder(ALBUMS, t("library.albums")),
+                    when {
+                        local -> folder(FOLDER_SONGS, t("library.songs"))
+                        music.chosen -> folder(FOLDER, t("mf.title"))
+                        else -> null
+                    },
                 )
+                parent == FOLDER -> listOf(
+                    folder(FOLDER_SONGS, t("library.songs")),
+                    folder(FOLDER_PLAYLISTS, t("nav.playlists")),
+                ) + music.albums("name", "all", 0).items.map { folder("$ALBUM_PREFIX${it.id}", it.title) }
+                parent == FOLDER_SONGS -> music.everySong().map { it.toMediaItem(api) }
+                parent == FOLDER_PLAYLISTS -> music.playlists().map { folder("$PLAYLIST_PREFIX${it.id}", it.name) }
                 parent == RECENT -> api.home().recent.map { it.toMediaItem(api) }
                 parent == KEPT -> keptForCar(server)
                 parent == PLAYLISTS -> api.playlists().map { folder("$PLAYLIST_PREFIX${it.id}", it.name) }
@@ -592,7 +636,10 @@ class PlaybackService : MediaLibraryService() {
         } catch (_: IOException) {
             // Away from the server, the car still has what's kept here.
             when (parent) {
-                ROOT -> listOf(folder(KEPT, t("kept.on_this_phone")))
+                ROOT -> listOfNotNull(
+                    folder(KEPT, t("kept.on_this_phone")),
+                    if (music.chosen) folder(FOLDER, t("mf.title")) else null,
+                )
                 KEPT -> keptForCar(server)
                 else -> emptyList()
             }
@@ -626,8 +673,37 @@ class PlaybackService : MediaLibraryService() {
         const val KEPT = "kept"
         const val PLAYLISTS = "playlists"
         const val ALBUMS = "albums"
+        const val FOLDER = "music-folder"
+        const val FOLDER_SONGS = "music-folder-songs"
+        const val FOLDER_PLAYLISTS = "music-folder-playlists"
         const val PLAYLIST_PREFIX = "playlist-"
         const val ALBUM_PREFIX = "album-"
+    }
+}
+
+/** Trying again won't help while offline mode is on, so the player hears at once. */
+@UnstableApi
+private class OfflinePolicy : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+        if (loadErrorInfo.exception.isOfflineMode()) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+}
+
+/** In offline mode, songs that aren't on the phone are passed over, and always ones gone from the Music Folder. */
+@UnstableApi
+private class OfflineSkipper(private val player: Player, private val onFolderGone: () -> Unit) : Player.Listener {
+    /** Songs passed over since one last played, so repeat can't go round for ever. */
+    private var passed = 0
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        if (isPlaying) passed = 0
+    }
+
+    override fun onPlayerError(error: PlaybackException) {
+        val folderGone = error.isFolderGone(player.currentMediaItem)
+        if (folderGone) onFolderGone()
+        if (!(folderGone || error.isOfflineMode()) || !player.hasNextMediaItem() || ++passed >= player.mediaItemCount) return
+        player.seekToNextMediaItem()
+        player.prepare()
     }
 }
 

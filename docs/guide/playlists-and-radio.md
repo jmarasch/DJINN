@@ -28,6 +28,18 @@ a playlist to request it, within the usual request limits.
 
 ![The Playlists page](images/playlists.webp)
 
+### Recently added and Never played
+
+Two playlists at the top of the Playlists page keep themselves up to date:
+
+- **Recently added:** the newest 200 songs in your library, newest first.
+- **Never played:** songs nobody has played, at a party or on DJINN GO, in
+  random order.
+
+Linked servers' music isn't in them. They can't be edited, but they can play
+like any other playlist, also from the [party
+schedule](smart-play.md#party-schedule).
+
 ### Who can see a playlist
 
 A playlist is private to whoever made it, even from admins, until they share

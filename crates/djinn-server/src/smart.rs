@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{AdminUser, CurrentUser};
 use crate::error::{ApiError, ApiResult};
 use crate::jukebox::SongLinks;
+use crate::party_modes::AtTheParty;
 use crate::settings;
 use crate::state::AppState;
 
@@ -268,6 +269,15 @@ pub fn taste_genres(state: &AppState) -> std::sync::Arc<HashMap<i64, Vec<String>
         .unwrap_or_default()
 }
 
+/// Each song's artists and genres.
+pub fn song_links(state: &AppState) -> std::sync::Arc<SongLinks> {
+    state
+        .catalog
+        .read()
+        .map(|catalog| std::sync::Arc::clone(&catalog.links))
+        .unwrap_or_default()
+}
+
 /// Songs radio considers at a time.
 const RADIO_SONGS: usize = 150;
 
@@ -406,15 +416,20 @@ impl GenreShape {
 /// and the genre cloud.
 async fn genres(
     _: CurrentUser,
+    party: AtTheParty,
     State(state): State<AppState>,
     Query(asked): Query<GenreShape>,
 ) -> Json<GenreMap> {
     let shape = asked.shape();
     let map = match (state.catalog.read(), state.sound.read()) {
-        (Ok(catalog), Ok(index)) => match crate::genre_groups::shown_tags(&state, &catalog.tags) {
-            Some(folded) => djinn_library::genres::shaped(&folded, &index, shape),
-            None => djinn_library::genres::shaped(&catalog.tags, &index, shape),
-        },
+        (Ok(catalog), Ok(index)) => {
+            let left = party.tags(&catalog.tags);
+            let tags = left.as_ref().unwrap_or(&catalog.tags);
+            match crate::genre_groups::shown_tags(&state, tags) {
+                Some(folded) => djinn_library::genres::shaped(&folded, &index, shape),
+                None => djinn_library::genres::shaped(tags, &index, shape),
+            }
+        }
         _ => GenreMap::default(),
     };
     Json(map)
@@ -567,31 +582,42 @@ struct GenreStretch {
 /// A genre's first songs and artists, and the genres near it.
 async fn genre(
     _: CurrentUser,
+    party: AtTheParty,
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> ApiResult<Json<GenrePage>> {
     let name = vibe::normalize(&name);
     let pull = genre_pull(&state, &name, true).await?;
     let size = genre_page_size(&state, None).await?;
+    let songs = allowed(&pull.songs, |id| party.song(id));
+    let artists = allowed(&pull.artists, |id| party.artist(id));
     Ok(Json(GenrePage {
         name,
-        total: pull.songs.len(),
-        artist_total: pull.artists.len(),
-        tracks: state
-            .store
-            .tracks_by_ids(stretch(&pull.songs, 0, size))
-            .await?,
+        total: songs.len(),
+        artist_total: artists.len(),
+        tracks: state.store.tracks_by_ids(stretch(&songs, 0, size)).await?,
         artists: state
             .store
-            .artists_by_ids(stretch(&pull.artists, 0, size))
+            .artists_by_ids(stretch(&artists, 0, size))
             .await?,
-        related: pull.related.clone(),
+        related: pull
+            .related
+            .iter()
+            .filter(|r| party.genre(&r.name))
+            .cloned()
+            .collect(),
     }))
+}
+
+/// The ids a party mode leaves in a list.
+fn allowed(ids: &[i64], keep: impl Fn(i64) -> bool) -> Vec<i64> {
+    ids.iter().copied().filter(|&id| keep(id)).collect()
 }
 
 /// More of a genre's songs, in the same order.
 async fn genre_songs(
     _: CurrentUser,
+    party: AtTheParty,
     State(state): State<AppState>,
     Path(name): Path<String>,
     Query(asked): Query<GenreStretch>,
@@ -599,18 +625,20 @@ async fn genre_songs(
     let name = vibe::normalize(&name);
     let pull = genre_pull(&state, &name, asked.offset <= 0).await?;
     let size = genre_page_size(&state, asked.limit).await?;
+    let songs = allowed(&pull.songs, |id| party.song(id));
     Ok(Json(djinn_store::Page {
         items: state
             .store
-            .tracks_by_ids(stretch(&pull.songs, asked.offset, size))
+            .tracks_by_ids(stretch(&songs, asked.offset, size))
             .await?,
-        total: i64::try_from(pull.songs.len()).unwrap_or(i64::MAX),
+        total: i64::try_from(songs.len()).unwrap_or(i64::MAX),
     }))
 }
 
 /// More of a genre's artists, in the same order.
 async fn genre_artists(
     _: CurrentUser,
+    party: AtTheParty,
     State(state): State<AppState>,
     Path(name): Path<String>,
     Query(asked): Query<GenreStretch>,
@@ -618,12 +646,13 @@ async fn genre_artists(
     let name = vibe::normalize(&name);
     let pull = genre_pull(&state, &name, false).await?;
     let size = genre_page_size(&state, asked.limit).await?;
+    let artists = allowed(&pull.artists, |id| party.artist(id));
     Ok(Json(djinn_store::Page {
         items: state
             .store
-            .artists_by_ids(stretch(&pull.artists, asked.offset, size))
+            .artists_by_ids(stretch(&artists, asked.offset, size))
             .await?,
-        total: i64::try_from(pull.artists.len()).unwrap_or(i64::MAX),
+        total: i64::try_from(artists.len()).unwrap_or(i64::MAX),
     }))
 }
 
@@ -911,6 +940,7 @@ pub async fn refresh(state: &AppState) {
     if let Ok(mut current) = state.catalog.write() {
         *current = catalog;
     }
+    crate::party_modes::library_changed(state).await;
 }
 
 /// Songs and artists matching a description.
@@ -954,6 +984,7 @@ pub async fn describe(
     query: &str,
     plain_found: bool,
     read: Option<&Reading>,
+    party: &AtTheParty,
 ) -> ApiResult<Option<Described>> {
     let intent = {
         let Ok(catalog) = state.catalog.read() else {
@@ -1038,12 +1069,15 @@ pub async fn describe(
                         total = ids.len();
                     }
                 }
+                ids.retain(|id| party.song(*id));
+                total = total.min(ids.len());
                 ids.truncate(DESCRIBED_SONGS);
                 Some((summary, intent.unknown, ids, total))
             }
             (None, Some(sound)) => {
                 let all: Vec<i64> = catalog.heard.keys().copied().collect();
                 let mut ids = by_sound(&all, &sound, &catalog);
+                ids.retain(|id| party.song(*id));
                 let total = ids.len();
                 ids.truncate(DESCRIBED_SONGS);
                 (!ids.is_empty()).then(|| {
@@ -1372,12 +1406,18 @@ pub(crate) fn similar_track_ids(state: &AppState, id: i64, count: usize) -> Vec<
 }
 
 /// The biggest genres with how many songs each has, biggest first.
-pub(crate) fn top_genres(state: &AppState, count: usize) -> Vec<(String, usize)> {
+pub(crate) fn top_genres(
+    state: &AppState,
+    count: usize,
+    party: &AtTheParty,
+) -> Vec<(String, usize)> {
     let mut all = match (state.catalog.read(), state.sound.read()) {
         (Ok(catalog), Ok(index)) => {
-            let folded = crate::genre_groups::shown_tags(state, &catalog.tags);
+            let left = party.tags(&catalog.tags);
+            let tags = left.as_ref().unwrap_or(&catalog.tags);
+            let folded = crate::genre_groups::shown_tags(state, tags);
             djinn_library::genres::shaped(
-                folded.as_ref().unwrap_or(&catalog.tags),
+                folded.as_ref().unwrap_or(tags),
                 &index,
                 djinn_library::genres::Shape::default(),
             )

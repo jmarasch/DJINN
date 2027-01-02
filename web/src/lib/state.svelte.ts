@@ -15,6 +15,7 @@ import type {
   MoodState,
   NowPlaying,
   OutputStatus,
+  PartyModeOn,
   PlayerState,
   QueueItem,
   ScanProgress,
@@ -50,6 +51,8 @@ export const app = $state({
   output: { device: null, sample_rate: null, error: null, outputs: [] } as OutputStatus,
   /** The mood dial in this room. */
   mood: null as MoodState | null,
+  /** The party mode that's on, for the whole house. */
+  partyMode: null as { id: number; name: string } | null,
   queue: [] as QueueItem[],
   scan: null as ScanProgress | null,
   lookup: { running: false, last: null, finished_at: null } as LookupStatus,
@@ -150,6 +153,10 @@ export function connect() {
   })
   on<OutputStatus>('output_status', (data) => (app.output = data))
   on<MoodState>('mood', (data) => (app.mood = data))
+  on<PartyModeOn>('party_mode', (data) => {
+    app.partyMode = data.id ? { id: data.id, name: data.name ?? '' } : null
+    clearListCache()
+  })
   on<ScanProgress>('scan_progress', (data) => {
     app.scan = data
     if (data.done) {
@@ -246,6 +253,14 @@ export async function logout() {
   await api.logout().catch(() => {})
   disconnect()
   app.me = null
+}
+
+/** What the auto mix plays from, by name: the built-in ones in this language. */
+export function playingFrom(playlist: { id: number; name: string }): string {
+  if (playlist.id === -1 && !app.partyMode) return t('pls.wild')
+  if (playlist.id === -3) return t('pls.recently_added')
+  if (playlist.id === -4) return t('pls.never_played')
+  return playlist.name
 }
 
 export function isAdmin(): boolean {

@@ -18,6 +18,7 @@
 //! AI's best genre for a song agrees with the song's own, album's and
 //! artist's genres, by how sure the AI was.
 
+use crate::party_modes::AtTheParty;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -169,7 +170,7 @@ async fn description(state: &AppState, query: &str, count: usize) -> String {
         .model()
         .and_then(|m| m.embed_text(&query.trim().to_lowercase()).ok());
     let ask = super::worth_asking(state, query, plain_found);
-    let described = super::describe(state, query, plain_found, None)
+    let described = super::describe(state, query, plain_found, None, &AtTheParty(None))
         .await
         .unwrap();
     out.push_str(&described_rows(state, "phrase reader", described, sound.as_deref(), count).await);
@@ -182,9 +183,10 @@ async fn description(state: &AppState, query: &str, count: usize) -> String {
                     "-- AI reader ({:.1} s): {read:?}",
                     started.elapsed().as_secs_f32()
                 );
-                let described = super::describe(state, query, false, Some(&read))
-                    .await
-                    .unwrap();
+                let described =
+                    super::describe(state, query, false, Some(&read), &AtTheParty(None))
+                        .await
+                        .unwrap();
                 out.push_str(
                     &described_rows(state, "AI reader", described, sound.as_deref(), count).await,
                 );

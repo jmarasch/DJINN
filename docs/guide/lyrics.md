@@ -234,26 +234,59 @@ keep) apart from **failures** (something went wrong, or nothing came back);
 
 ### Checking lyrics by listening
 
-Some lyrics that came with your files, from LRCLIB or from an import belong to
-another song, or aren't lyrics at all. **Check Lyrics by Listening**
-(**Admin > AI > Lyrics**) has the listener hear the song and compares the words
-with the ones it has:
+Some lyrics belong to another song, or aren't lyrics at all. The **Lyrics
+Checker** (Library Editor > **Library Problems**) listens to your songs and
+finds them. It skips lyrics made by AI.
 
-- **Songs to check:** the ones whose lyrics look odd (much quicker), or every
-  song with lyrics. Songs with no lyrics are done first, and the background
-  work hours apply.
-- **Wrong** ones are listed in [Library problems](library-problems.md) as
-  **Wrong lyrics**. When the listener can't tell, or hears no singing, it says
-  so and doesn't call them wrong.
-- **What gives wrong lyrics away** counts how often each sign (the same words
-  on another song, too many words for the length, and so on) really meant wrong
-  lyrics in your library. DJINN picks the next songs by it, so it gets better
-  as it goes. Your own **These Lyrics Are Right** and **These Are Wrong** count
-  too, and stand over the listener.
-- **Download for Fixing** makes a zip to send to whoever looks after your music
-  files: a spreadsheet of the songs, what's wrong and where the lyrics came
-  from, the lyrics they have now, and what was heard. It opens on any computer
-  and needs no AI.
+It needs the lyrics listener (above), installed with **Isolate the vocals
+first**.
+
+- **What to Check:** **Flagged Suspicious Items Only** is much quicker.
+  **Everything** does those first, then the rest.
+- **How Much of Each Song:** a third is enough for most. If it can't tell, it
+  listens to the whole song.
+- **Start Checking** and **Pause Checking:** pause whenever you like, and it
+  carries on where it was. It stops by itself when it's done. Your background
+  work hours still apply, and songs with no lyrics go first if the listener is
+  writing lyrics too.
+- Lyrics are called wrong when at least half the words heard aren't in them and
+  no phrases match. They're listed under **Wrong lyrics** in
+  [Library problems](library-problems.md), where you can also say
+  **These Lyrics Are Right** or **These Are Wrong** yourself.
+- **What's turning up** shows which signs (the same words on another song, too
+  many words for the length, and so on) really meant wrong lyrics in your
+  library. DJINN uses it to pick what to check next.
+
+### Fixing wrong lyrics in the files
+
+The computer that checks and the one that fixes the files don't have to be the
+same. The one that fixes needs no AI.
+
+1. **Download Fix Report** on the DJINN that checked, and send the zip.
+2. **Open Fix Report** on the DJINN that looks after the files.
+3. Look through the list and untick any to keep.
+4. **Remove the Wrong Lyrics** takes them out of the tags, the `.lrc` files and
+   DJINN, and keeps them from coming back.
+
+Lyrics that changed since the report are skipped. Undo is in the Library
+Editor's history. If a sync program shares the files, other DJINNs pick the
+fixes up at their next library check, without analyzing the songs again.
+
+### Lyrics in tags
+
+Many files have lyrics written into their tags as well as a `.lrc` file beside
+them, and the two can differ. **Lyrics in Tags**, on the same page, makes them
+agree:
+
+- **Make Tags Match:** each song's `.lrc` goes into its tags, and any other
+  lyrics tag comes out.
+- **Take Lyrics Out of Tags:** every lyrics tag goes, the `.lrc` files stay.
+- **Put .lrc Files Into Tags:** songs with no `.lrc` keep the tags they have.
+
+Lyrics that are only in a tag are saved as a `.lrc` file first, unless you
+untick that. You can use only lyrics that passed the Lyrics Checker, and keep to
+one folder, which is a good way to try it on an album first. **Preview** counts
+before anything is written. Lyrics known to be wrong never go into a tag.
 
 ### Installing without internet
 

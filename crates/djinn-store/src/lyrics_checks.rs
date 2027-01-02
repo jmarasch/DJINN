@@ -70,6 +70,29 @@ pub struct LyricsCheckCounts {
     pub waiting: i64,
 }
 
+/// What was said of a song's lyrics, and the lyrics.
+#[derive(Clone, Debug, FromRow)]
+pub struct SaidLyrics {
+    pub track_id: i64,
+    /// "right", "wrong", or nothing certain.
+    pub said: Option<String>,
+    pub source: String,
+    pub plain: Option<String>,
+    pub synced: Option<String>,
+}
+
+/// A song for the report whose lyrics are right.
+#[derive(Clone, Debug, FromRow)]
+pub struct RightLyrics {
+    pub track_id: i64,
+    pub path: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub duration_ms: Option<i64>,
+    pub plain: String,
+}
+
 /// A song for the report of wrong lyrics.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct WrongLyrics {
@@ -78,6 +101,7 @@ pub struct WrongLyrics {
     pub title: String,
     pub artist: Option<String>,
     pub album: Option<String>,
+    pub duration_ms: Option<i64>,
     /// Where the lyrics came from (lrc, file, lrclib, bulk, edited).
     pub source: String,
     pub synced: Option<String>,
@@ -366,11 +390,55 @@ impl Store {
         .await?)
     }
 
+    /// The lyrics these songs have and what was said of them.
+    pub async fn said_of_lyrics(&self, ids: &[i64]) -> Result<Vec<SaidLyrics>> {
+        Ok(sqlx::query_as(
+            "SELECT l.track_id, coalesce(c.reviewed, c.verdict) AS said, l.source, l.plain, l.synced
+             FROM lyrics l LEFT JOIN lyrics_checks c ON c.track_id = l.track_id
+             WHERE l.track_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(crate::library::json_ids(ids))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// The songs whose lyrics are right, for the report.
+    pub async fn right_lyrics(&self) -> Result<Vec<RightLyrics>> {
+        Ok(sqlx::query_as(
+            "SELECT t.id AS track_id, t.path, t.title, t.artist, t.album, t.duration_ms, l.plain
+             FROM lyrics_checks c JOIN lyrics l ON l.track_id = c.track_id JOIN tracks t ON t.id = c.track_id
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND l.ai = 0 AND l.plain IS NOT NULL
+               AND coalesce(c.reviewed, c.verdict) = 'right'
+             ORDER BY t.path",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Another DJINN heard these songs sing their lyrics: no need to listen
+    /// here. What was settled here already stands. How many were news.
+    pub async fn take_right_lyrics(&self, ids: &[i64]) -> Result<u64> {
+        let done = sqlx::query(
+            "INSERT INTO lyrics_checks (track_id, status, verdict, model, checked_at)
+             SELECT value, 'done', 'right', 'report', ? FROM json_each(?) WHERE true
+             ON CONFLICT (track_id) DO UPDATE SET
+               status = 'done', verdict = 'right', model = 'report', error = NULL, asked = 0,
+               checked_at = excluded.checked_at
+             WHERE lyrics_checks.reviewed IS NULL
+               AND (lyrics_checks.verdict IS NULL OR lyrics_checks.verdict IN ('unsure', 'no_singing'))",
+        )
+        .bind(now_ms())
+        .bind(crate::library::json_ids(ids))
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected())
+    }
+
     /// The songs whose lyrics are wrong, for the report; `odd` adds the
     /// ones that only look it, or where no singing was heard.
     pub async fn wrong_lyrics(&self, odd: bool) -> Result<Vec<WrongLyrics>> {
         Ok(sqlx::query_as(
-            "SELECT t.id AS track_id, t.path, t.title, t.artist, t.album, l.source, l.synced, l.plain,
+            "SELECT t.id AS track_id, t.path, t.title, t.artist, t.album, t.duration_ms, l.source, l.synced, l.plain,
                     c.signs, c.verdict, c.reviewed, c.shared_pct, c.lyric_words, c.heard_words,
                     c.sure_pct, c.language, c.heard
              FROM lyrics_checks c JOIN lyrics l ON l.track_id = c.track_id JOIN tracks t ON t.id = c.track_id

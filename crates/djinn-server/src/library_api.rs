@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{AdminUser, CurrentUser};
 use crate::error::{ApiError, ApiResult};
 use crate::events::{LookupStatus, ServerEvent};
+use crate::party_modes::AtTheParty;
 use crate::settings;
 use crate::state::AppState;
 
@@ -88,13 +89,18 @@ struct SearchResponse {
     ask: bool,
     /// Songs whose lyrics have the words, with the line that matched.
     lyrics: Vec<crate::lyrics::LyricHit>,
+    /// The party mode that's on hid something that matched.
+    hidden: bool,
 }
 
 /// Songs found by their words, at most.
 const LYRIC_HITS: i64 = 20;
+/// How much further a search looks while a party mode may hide matches.
+const LOOK_FURTHER: i64 = 4;
 
 async fn search(
     CurrentUser(user): CurrentUser,
+    party: AtTheParty,
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> ApiResult<Json<SearchResponse>> {
@@ -102,22 +108,40 @@ async fn search(
         .limit
         .unwrap_or(DEFAULT_SEARCH_LIMIT)
         .clamp(1, MAX_SEARCH_LIMIT);
-    let results = state.store.search(&query.q, limit).await?;
+    let further = if party.0.is_some() { LOOK_FURTHER } else { 1 };
+    let mut results = state.store.search(&query.q, limit * further).await?;
     let plain_found =
         !results.tracks.is_empty() || !results.albums.is_empty() || !results.artists.is_empty();
     let allowed = crate::reader::allowed_for(&state, &user).await;
     let read = allowed.then(|| state.ai.reader.cached(&query.q)).flatten();
     let ask =
         allowed && read.is_none() && crate::smart::worth_asking(&state, &query.q, plain_found);
-    let described = crate::smart::describe(&state, &query.q, plain_found, read.as_ref()).await?;
-    let lyrics = crate::lyrics::search(&state, &query.q, LYRIC_HITS, false).await?;
+    let described =
+        crate::smart::describe(&state, &query.q, plain_found, read.as_ref(), &party).await?;
+    let mut lyrics = crate::lyrics::search(&state, &query.q, LYRIC_HITS * further, false).await?;
+    // Counted before hiding anything, so the search log doesn't take a
+    // banned song for a missing one.
     let found = results.tracks.len()
         + results.albums.len()
         + results.artists.len()
         + described.as_ref().map_or(0, |d| d.tracks.len())
         + lyrics.len();
     crate::wishes_api::log_search(&state, user.id, &query.q, found);
+    let matched =
+        |r: &SearchResults, l: usize| r.tracks.len() + r.albums.len() + r.artists.len() + l;
+    let before = matched(&results, lyrics.len());
+    party.tracks(&mut results.tracks);
+    results.albums.retain(|a| party.album(a.id));
+    results.artists.retain(|a| party.artist(a.id));
+    lyrics.retain(|hit| party.song(hit.track.id));
+    let hidden = matched(&results, lyrics.len()) < before;
+    let most = usize::try_from(limit).unwrap_or(0);
+    results.tracks.truncate(most);
+    results.albums.truncate(most);
+    results.artists.truncate(most);
+    lyrics.truncate(usize::try_from(LYRIC_HITS).unwrap_or(0));
     Ok(Json(SearchResponse {
+        hidden,
         described,
         results,
         ask,
@@ -128,6 +152,7 @@ async fn search(
 /// The query read by the AI reader (a few seconds), as a description.
 async fn ask(
     CurrentUser(user): CurrentUser,
+    party: AtTheParty,
     State(state): State<AppState>,
     Query(query): Query<SearchQuery>,
 ) -> ApiResult<Json<Option<crate::smart::Described>>> {
@@ -138,7 +163,7 @@ async fn ask(
         return Ok(Json(None));
     };
     Ok(Json(
-        crate::smart::describe(&state, &query.q, false, Some(&read)).await?,
+        crate::smart::describe(&state, &query.q, false, Some(&read), &party).await?,
     ))
 }
 
@@ -1621,6 +1646,7 @@ pub fn start_scan(state: &AppState) -> bool {
                 // Changed or retagged files are read again; quick when
                 // nothing changed.
                 crate::mp3_check::start(&state);
+                crate::audio_marks::start(&state);
                 // Nothing new or gone: no artists to look up, no songs to
                 // measure, and the playlist is the same.
                 if !changed {

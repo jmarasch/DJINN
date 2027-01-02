@@ -8,7 +8,7 @@
   import Icon from '../lib/Icon.svelte'
   import TrackRow from '../lib/TrackRow.svelte'
   import NotInLibrary from '../lib/NotInLibrary.svelte'
-  import { isAdmin } from '../lib/state.svelte'
+  import { app, isAdmin } from '../lib/state.svelte'
   import SearchSongActions from '../lib/SearchSongActions.svelte'
   import type { SearchResults } from '../lib/types'
   import SearchMode from '../lib/SearchMode.svelte'
@@ -60,6 +60,7 @@
   $effect(() => {
     rememberMode('djinn-search-mode', mode)
     if (mode !== 'lyrics') return
+    void app.partyMode
     lyricSearch.find(entry.ready)
   })
 
@@ -69,6 +70,8 @@
 
   $effect(() => {
     const q = entry.ready
+    // A party mode changes what's found.
+    void app.partyMode
     if (!q || mode === 'lyrics') {
       results = null
       return
@@ -213,7 +216,7 @@
     {:else if !lyricSearch.loading && entry.ready && lyricSearch.query === entry.ready}
       <div class="nothing">
         <img src="/images/nothing-found.webp" alt="" />
-        <p class="muted">{t('search.no_lyric_matches', { query: entry.ready })}</p>
+        <p class="muted">{t(lyricSearch.hidden ? 'search.not_at_party' : 'search.no_lyric_matches', { query: entry.ready })}</p>
       </div>
     {/if}
   {:else}
@@ -222,7 +225,7 @@
 {:else if empty && !loading && !thinking && !described}
   <div class="nothing">
     <img src="/images/nothing-found.webp" alt="" />
-    <p class="muted">{t('search.no_matches', { query: entry.ready })}</p>
+    <p class="muted">{t(results?.hidden ? 'search.not_at_party' : 'search.no_matches', { query: entry.ready })}</p>
   </div>
 {/if}
 
@@ -268,7 +271,7 @@
     <button class="link" onclick={() => (mode = 'lyrics')}>{t('search.more_in_lyrics')}</button>
   {/if}
   {#if !describedFirst}{@render describedSection()}{/if}
-  <NotInLibrary {query} />
+  {#if !results.hidden}<NotInLibrary {query} />{/if}
 {:else if !query.trim()}
   <Browse stuckBelow={searchBox} />
 {/if}

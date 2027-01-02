@@ -1,5 +1,6 @@
 package com.newterrastudios.djinn.go.ui
 
+import com.newterrastudios.djinn.go.DjinnApp
 import com.newterrastudios.djinn.go.i18n.t
 import kotlinx.coroutines.withContext
 import androidx.compose.material.icons.filled.Favorite
@@ -97,6 +98,13 @@ import com.newterrastudios.djinn.go.data.Dial
 import com.newterrastudios.djinn.go.data.AlbumDetail
 import com.newterrastudios.djinn.go.data.ApiException
 import com.newterrastudios.djinn.go.data.CertificateChanged
+import com.newterrastudios.djinn.go.data.KEEP_LIKED
+import com.newterrastudios.djinn.go.data.KEEP_PLAYLIST
+import com.newterrastudios.djinn.go.data.KIND_DOWNLOAD
+import com.newterrastudios.djinn.go.data.LibraryLists
+import com.newterrastudios.djinn.go.data.LyricHit
+import com.newterrastudios.djinn.go.data.isFolderId
+import com.newterrastudios.djinn.go.data.isOfflineMode
 import com.newterrastudios.djinn.go.data.ArtistDetail
 import com.newterrastudios.djinn.go.data.ArtistSummary
 import com.newterrastudios.djinn.go.data.GoHome
@@ -125,8 +133,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.AssistChip
-import androidx.work.WorkManager
-import com.newterrastudios.djinn.go.work.DOWNLOAD_TAG
 import com.newterrastudios.djinn.go.work.DownloadWorker
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -149,7 +155,11 @@ private fun <T : Any> Loaded(
         try {
             value = load()
         } catch (e: IOException) {
-            failed = if (e is ApiException || e is CertificateChanged) e.message else t("common.no_server")
+            failed = when {
+                e is ApiException || e is CertificateChanged -> e.message
+                e.isOfflineMode() -> t("off.needs_server")
+                else -> t("common.no_server")
+            }
         }
     }
     val shown = value
@@ -364,12 +374,13 @@ fun HomeScreen(nav: Nav) {
         }
     }
     Loaded(
-        key = "home",
+        key = "home-${nav.localKey()}",
         load = { nav.api.home() },
         away = { reason ->
             Column(Modifier.fillMaxSize()) {
                 HomeBar(nav)
-                Note("$reason Here's what's on this phone.")
+                Note(t("off.away", "reason" to reason.orEmpty()))
+                OfflineSwitch(nav, note = false)
                 KeptSongs(nav, wild = true)
             }
         },
@@ -377,6 +388,15 @@ fun HomeScreen(nav: Nav) {
         LazyColumn(Modifier.fillMaxSize()) {
             item { HomeBar(nav) }
             item { UpdateOffer(nav) }
+            item { OfflineSwitch(nav, note = false) }
+            if (nav.local && home.newest.isEmpty()) {
+                item { FolderStart(nav) }
+                return@LazyColumn
+            }
+            if (nav.offlineOn && home.newest.isEmpty()) {
+                item { Note(t(if (nav.offline.isLocked()) "off.locked" else "off.empty")) }
+                return@LazyColumn
+            }
             item { WildPlayRow(nav) }
             home.resume?.let { resume ->
                 resume.songs.getOrNull(resume.position)?.let { song ->
@@ -397,7 +417,7 @@ fun HomeScreen(nav: Nav) {
                 items(home.playlists) { list ->
                     Row2(
                         title = list.name,
-                        subtitle = "${list.tracks} songs",
+                        subtitle = t("count.songs", "n" to list.tracks),
                         art = { Art(null, 44.dp) },
                         onClick = { nav.push(Screen.Playlist(list.id)) },
                     )
@@ -408,7 +428,7 @@ fun HomeScreen(nav: Nav) {
                 discoverItems(shelves, nav)
             } else {
                 songSection(t("go.played_lately"), home.recent, nav)
-                songSection(t("go.new_in_library"), home.newest, nav)
+                songSection(t(if (nav.offlineOn) "off.newest" else "go.new_in_library"), home.newest, nav)
             }
         }
     }
@@ -423,17 +443,23 @@ private fun HomeBar(nav: Nav) {
 /** Wild play: songs at random from the whole library, more as it runs low. */
 @UnstableApi
 @Composable
-private fun WildPlayRow(nav: Nav) {
+internal fun WildPlayRow(nav: Nav, folder: Boolean = false) {
     val scope = rememberCoroutineScope()
     Row2(
         title = t("pls.wild"),
-        subtitle = t("gh.wild_note"),
+        subtitle = t(
+            when {
+                folder || nav.local -> "mf.wild_note"
+                nav.offlineOn -> "gh.wild_note_kept"
+                else -> "gh.wild_note"
+            },
+        ),
         art = { Icon(Icons.Default.Shuffle, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.primary) },
         onClick = {
             scope.launch {
                 try {
-                    val songs = nav.api.wild()
-                    if (songs.isEmpty()) nav.message = t("gh.wild_failed") else nav.player.playWild(songs)
+                    val songs = if (folder) nav.folder.wild(emptyList()) else nav.api.wild()
+                    if (songs.isEmpty()) nav.message = t("gh.wild_failed") else nav.player.playWild(songs, folder)
                 } catch (_: IOException) {
                     nav.message = t("gh.wild_failed")
                 }
@@ -444,7 +470,7 @@ private fun WildPlayRow(nav: Nav) {
 }
 
 /** Everything on the phone, which needs no server. With `wild`, a Wild play
- * row first shuffles them. */
+ * row first shuffles them; without, the downloads are above them. */
 @UnstableApi
 @Composable
 private fun KeptSongs(nav: Nav, wild: Boolean = false) {
@@ -452,14 +478,21 @@ private fun KeptSongs(nav: Nav, wild: Boolean = false) {
     val kept by flow.collectAsState(emptyList())
     val locked = nav.offline.isLocked()
     val songs = if (locked) emptyList() else kept.map { it.toTrack() }
+    val downloads = rememberDownloads(nav)
+    val app = LocalContext.current.applicationContext as DjinnApp
     LazyColumn(Modifier.fillMaxSize()) {
+        if (!wild) {
+            if (kept.isNotEmpty()) item { KeptSpace(kept) }
+            downloadItems(downloads, nav, app)
+        }
         if (locked && kept.isNotEmpty()) {
             item {
                 Note(t("kept.locked_away", "n" to kept.size))
             }
-        } else if (songs.isEmpty()) {
+        } else if (songs.isEmpty() && (wild || downloads.isEmpty)) {
             item { Note(t("kept.nothing")) }
         }
+        if (!wild && songs.isNotEmpty() && !downloads.isEmpty) item { Heading(t("library.songs")) }
         if (wild && songs.isNotEmpty()) {
             item {
                 Row2(
@@ -498,6 +531,7 @@ private fun AllKeptSongs(nav: Nav) {
     val shown = entries ?: return
     val songs = shown.map { it.song }
     LazyColumn(Modifier.fillMaxSize()) {
+        if (songs.isNotEmpty()) item { KeptSpace(songs) }
         if (shown.isEmpty() && locked == 0) {
             item { Note(t("kept.nothing")) }
         }
@@ -516,23 +550,34 @@ private fun AllKeptSongs(nav: Nav) {
     }
 }
 
-/** Downloads an album's or playlist's songs, when the role allows. */
+/** Downloads a page's songs, when the role allows. */
 @UnstableApi
 @Composable
-private fun DownloadAll(songs: List<Track>, nav: Nav) {
-    if (!nav.canKeepSongs || songs.isEmpty()) return
+private fun DownloadAll(nav: Nav, load: suspend () -> List<Track>) {
+    if (!nav.canKeepSongs || nav.offlineOn) return
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var warning by remember { mutableStateOf<String?>(null) }
+    var songs by remember { mutableStateOf<List<Track>>(emptyList()) }
     fun start() {
-        DownloadWorker.enqueue(context, songs, nav.prefs.wifiOnly)
+        DownloadWorker.enqueue(context, songs)
         nav.message = t(if (nav.prefs.wifiOnly) "download.many_wifi" else "download.many", "n" to songs.size)
     }
     FilledTonalButton(
         onClick = {
             scope.launch {
+                songs = try {
+                    load().filter { nav.offline.local(it.id)?.kind != KIND_DOWNLOAD }
+                } catch (_: IOException) {
+                    nav.message = t("common.no_server")
+                    return@launch
+                }
+                if (songs.isEmpty()) {
+                    nav.message = t("dl.have_all")
+                    return@launch
+                }
                 warning = try {
-                    val bytes = nav.api.versions(songs.map { it.id }).sumOf { it.size }
+                    val bytes = songs.map { it.id }.chunked(500).flatMap { nav.api.versions(it) }.sumOf { it.size }
                     val canConvert = nav.api.playLinks(songs.first().id).canConvert
                     largeDownloadWarning(bytes, nav.prefs.kbps, canConvert)
                 } catch (_: IOException) {
@@ -562,29 +607,10 @@ private fun DownloadAll(songs: List<Track>, nav: Nav) {
     }
 }
 
-/** How many songs are on their way, with a way to stop. */
-@Composable
-fun DownloadStatus() {
-    val context = LocalContext.current
-    val manager = remember { WorkManager.getInstance(context) }
-    val work by remember { manager.getWorkInfosByTagFlow(DOWNLOAD_TAG) }.collectAsState(emptyList())
-    val waiting = work.count { !it.state.isFinished }
-    if (waiting == 0) return
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(t("download.waiting", "n" to waiting), modifier = Modifier.weight(1f))
-        TextButton(onClick = { manager.cancelAllWorkByTag(DOWNLOAD_TAG) }) { Text(t("download.stop")) }
-    }
-}
-
 /** Your playlists, with a way to start a new one. */
 @UnstableApi
 @Composable
-private fun PlaylistsTab(nav: Nav) {
+internal fun PlaylistsTab(nav: Nav, folder: Boolean = false) {
     var naming by remember { mutableStateOf(false) }
     var version by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
@@ -622,18 +648,21 @@ private fun PlaylistsTab(nav: Nav) {
             }
         }
     }
-    Loaded(key = "playlists-$version", load = { nav.api.playlists() }) { lists: List<GoPlaylist> ->
+    Loaded(key = "playlists-$version", load = { if (folder) nav.folder.playlists() else nav.api.playlists() }) { lists: List<GoPlaylist> ->
         LazyColumn(Modifier.fillMaxSize()) {
-            item {
+            if (!nav.offlineOn || nav.local || folder) item {
                 Row(
                     Modifier.padding(16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FilledTonalButton(onClick = { naming = true }) { Text(t("playlist.new")) }
-                    FilledTonalButton(onClick = { pasting = true }) { Text(t("playlist.import")) }
+                    // Importing looks songs up on the server.
+                    if (!nav.offlineOn && !folder) {
+                        FilledTonalButton(onClick = { pasting = true }) { Text(t("playlist.import")) }
+                    }
                 }
             }
-            if (lists.isEmpty()) item { Note(t("playlist.none")) }
+            if (lists.isEmpty()) item { Note(t(if (nav.offlineOn && !nav.local && !folder) "off.no_playlists" else "playlist.none")) }
             items(lists) { list ->
                 Row2(
                     title = list.name,
@@ -667,7 +696,7 @@ private fun PlaylistsTab(nav: Nav) {
             if (name != null) {
                 scope.launch {
                     try {
-                        nav.api.createPlaylist(name)
+                        if (folder) nav.folder.createPlaylist(name, emptyList()) else nav.api.createPlaylist(name)
                         version++
                     } catch (e: IOException) {
                         nav.message = if (e is ApiException) e.message else t("common.no_server")
@@ -838,7 +867,7 @@ private fun SearchActions(name: String, songs: List<Track>, nav: Nav) {
             Icon(Icons.Default.PlayArrow, contentDescription = null)
             Text(t("go.play_all"))
         }
-        TextButton(enabled = !saving, onClick = {
+        if (!nav.offlineOn || songs.first().let { isFolderId(it.id) }) TextButton(enabled = !saving, onClick = {
             saving = true
             nav.scope.launch {
                 try {
@@ -863,122 +892,148 @@ internal fun playlistName(search: String): String =
 @Composable
 fun LibraryScreen(nav: Nav) {
     var tab by rememberSaveable { mutableStateOf(0) }
+    val folder by nav.folder.state.collectAsState()
+    val shown = LIBRARY_TABS.indices.filter { index ->
+        when (index) {
+            // Genres come from the server.
+            GENRES_TAB -> !nav.offlineOn
+            // Without a server the other tabs are the folder's already.
+            FOLDER_TAB -> folder.name != null && !nav.local
+            else -> true
+        }
+    }
+    if (tab !in shown) tab = 0
     Column(Modifier.fillMaxSize()) {
         val tabs: @Composable () -> Unit = {
-            LIBRARY_TABS.forEachIndexed { index, label ->
+            shown.forEach { index ->
                 Tab(
                     selected = tab == index,
                     onClick = { tab = index },
-                    text = { Text(t(label), maxLines = 1, softWrap = false) },
+                    text = { Text(t(LIBRARY_TABS[index]), maxLines = 1, softWrap = false) },
                 )
             }
         }
         // Six words only share a phone evenly at small text sizes. Rather than break them, they scroll.
         val configuration = LocalConfiguration.current
         if (configuration.screenWidthDp / configuration.fontScale >= ROOM_FOR_EVEN_TABS_DP) {
-            SecondaryTabRow(selectedTabIndex = tab, containerColor = Color.Transparent, tabs = tabs)
+            SecondaryTabRow(selectedTabIndex = shown.indexOf(tab), containerColor = Color.Transparent, tabs = tabs)
         } else {
             // No minimum width: each tab just fits its word, so the next one shows at the edge when they scroll.
-            SecondaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp, minTabWidth = 0.dp, containerColor = Color.Transparent, tabs = tabs)
+            SecondaryScrollableTabRow(selectedTabIndex = shown.indexOf(tab), edgePadding = 0.dp, minTabWidth = 0.dp, containerColor = Color.Transparent, tabs = tabs)
         }
+        val key = nav.shelfKey()
         when (tab) {
-            0 -> {
-                val sort = nav.artistSort
-                PagedList<ArtistSummary>(
-                    "artists-$sort",
-                    { nav.api.artists(sort, it) },
-                    options = { Column { ViewToggle(nav); Choices(ARTIST_SORTS, nav.artistSort) { nav.artistSort = it } } },
-                    jumps = { jumpEntries(nav.api.artistJumps(sort), sort) },
-                    grid = nav.libraryGrid,
-                    tile = { artist ->
-                        Tile(
-                            art = { TileArt(nav.api.artUrl(artist.artHash, 256), CircleShape) },
-                            title = artist.name,
-                            subtitle = (listOfNotNull(if (artist.albums > 0) "${artist.albums} albums" else null, "${artist.trackCount} songs")).joinToString(" · "),
-                            onClick = { nav.push(Screen.Artist(artist.id)) },
-                            corner = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
-                        )
-                    },
-                ) { artist ->
-                    Row2(
-                        title = artist.name,
-                        subtitle = listOfNotNull(
-                            if (artist.albums > 0) "${artist.albums} albums" else null,
-                            "${artist.trackCount} songs",
-                        ).joinToString(" · "),
-                        extra = (listOfNotNull(artist.genres?.split(",")?.take(2)?.joinToString(", ") { it.trim() }) + countParts(artist.plays, artist.likes))
-                            .joinToString(" · "),
-                        art = { Art(nav.api.artUrl(artist.artHash), 52.dp, CircleShape) },
-                        onClick = { nav.push(Screen.Artist(artist.id)) },
-                        end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
-                    )
-                }
-            }
-            1 -> {
-                val sort = nav.albumSort
-                val filter = nav.albumFilter
-                PagedList<Album>(
-                    "albums-$sort-$filter",
-                    { nav.api.albums(sort, filter, it) },
-                    options = {
-                        Column {
-                            ViewToggle(nav)
-                            Choices(ALBUM_FILTERS, nav.albumFilter) { nav.albumFilter = it }
-                            Choices(ALBUM_SORTS, nav.albumSort) { nav.albumSort = it }
-                        }
-                    },
-                    jumps = { jumpEntries(nav.api.albumJumps(sort, filter), sort) },
-                    grid = nav.libraryGrid,
-                    tile = { album ->
-                        Tile(
-                            art = { TileArt(nav.api.artUrl(album.artHash, 256), RoundedCornerShape(16.dp)) },
-                            title = album.title,
-                            subtitle = listOfNotNull(album.artist, album.year?.toString()).joinToString(" · "),
-                            onClick = { nav.push(Screen.Album(album.id)) },
-                            corner = { LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav, "album") },
-                        )
-                    },
-                ) { album ->
-                    AlbumRow(album, nav)
-                }
-            }
-            2 -> {
-                val sort = nav.songSort
-                PagedList<Track>(
-                    "songs-$sort",
-                    { nav.api.songs(sort, it) },
-                    options = { Column { ViewToggle(nav); Choices(SONG_SORTS, nav.songSort) { nav.songSort = it } } },
-                    jumps = { jumpEntries(nav.api.songJumps(sort), sort) },
-                    grid = nav.libraryGrid,
-                    tile = { song ->
-                        Tile(
-                            art = { TileArt(nav.api.artUrl(song.artHash, 256), RoundedCornerShape(16.dp)) },
-                            title = song.title,
-                            subtitle = song.artist,
-                            onClick = { nav.startRadio(song) },
-                            corner = {
-                                if (nav.isBlocked("track", song.id.toString())) {
-                                    UnblockHeart("track", song.id.toString(), song.title, nav, 20.dp, Modifier.size(36.dp))
-                                    return@Tile
-                                }
-                                val liked = song.id in nav.liked
-                                IconButton(onClick = { nav.scope.launch { nav.setLiked(song.id, !liked) } }, modifier = Modifier.size(36.dp)) {
-                                    Icon(
-                                        if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                        contentDescription = if (liked) t("go.unlike_named", "name" to song.title) else t("go.like_named", "name" to song.title),
-                                        tint = if (liked) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.White,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            },
-                        )
-                    },
-                ) { song ->
-                    SongRow(song, nav) { nav.startRadio(song) }
-                }
-            }
-            else -> GenresTab(nav)
+            0 -> ArtistList(nav.api, key, nav)
+            1 -> AlbumList(nav.api, key, nav, filters = !nav.offlineOn)
+            2 -> SongList(nav.api, key, nav)
+            GENRES_TAB -> GenresTab(nav)
+            else -> FolderTab(nav)
         }
+    }
+}
+
+/** A library's artists. Another [key] starts the list over. */
+@UnstableApi
+@Composable
+internal fun ArtistList(lists: LibraryLists, key: String, nav: Nav) {
+    val sort = nav.artistSort
+    PagedList<ArtistSummary>(
+        "artists-$sort-$key",
+        { lists.artists(sort, it) },
+        options = { Column { ViewToggle(nav); Choices(ARTIST_SORTS, nav.artistSort) { nav.artistSort = it } } },
+        jumps = { jumpEntries(lists.artistJumps(sort), sort) },
+        grid = nav.libraryGrid,
+        tile = { artist ->
+            Tile(
+                art = { TileArt(nav.api.artUrl(artist.artHash, 256), CircleShape) },
+                title = artist.name,
+                subtitle = (listOfNotNull(if (artist.albums > 0) "${artist.albums} albums" else null, "${artist.trackCount} songs")).joinToString(" · "),
+                onClick = { nav.push(Screen.Artist(artist.id)) },
+                corner = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
+            )
+        },
+    ) { artist ->
+        Row2(
+            title = artist.name,
+            subtitle = listOfNotNull(
+                if (artist.albums > 0) "${artist.albums} albums" else null,
+                "${artist.trackCount} songs",
+            ).joinToString(" · "),
+            extra = (listOfNotNull(artist.genres?.split(",")?.take(2)?.joinToString(", ") { it.trim() }) + countParts(artist.plays, artist.likes))
+                .joinToString(" · "),
+            art = { Art(nav.api.artUrl(artist.artHash), 52.dp, CircleShape) },
+            onClick = { nav.push(Screen.Artist(artist.id)) },
+            end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
+        )
+    }
+}
+
+@UnstableApi
+@Composable
+internal fun AlbumList(lists: LibraryLists, key: String, nav: Nav, filters: Boolean) {
+    val sort = nav.albumSort
+    val filter = if (filters) nav.albumFilter else "all"
+    PagedList<Album>(
+        "albums-$sort-$filter-$key",
+        { lists.albums(sort, filter, it) },
+        options = {
+            Column {
+                ViewToggle(nav)
+                if (filters) Choices(ALBUM_FILTERS, nav.albumFilter) { nav.albumFilter = it }
+                Choices(ALBUM_SORTS, nav.albumSort) { nav.albumSort = it }
+            }
+        },
+        jumps = { jumpEntries(lists.albumJumps(sort, filter), sort) },
+        grid = nav.libraryGrid,
+        tile = { album ->
+            Tile(
+                art = { TileArt(nav.api.artUrl(album.artHash, 256), RoundedCornerShape(16.dp)) },
+                title = album.title,
+                subtitle = listOfNotNull(album.artist, album.year?.toString()).joinToString(" · "),
+                onClick = { nav.push(Screen.Album(album.id)) },
+                corner = { LikeHeart(album.id, nav.likedAlbums, album.title, nav.api::setAlbumLike, nav, "album") },
+            )
+        },
+    ) { album ->
+        AlbumRow(album, nav)
+    }
+}
+
+@UnstableApi
+@Composable
+internal fun SongList(lists: LibraryLists, key: String, nav: Nav, above: @Composable () -> Unit = {}) {
+    val sort = nav.songSort
+    PagedList<Track>(
+        "songs-$sort-$key",
+        { lists.songs(sort, it) },
+        options = { Column { above(); ViewToggle(nav); Choices(SONG_SORTS, nav.songSort) { nav.songSort = it } } },
+        jumps = { jumpEntries(lists.songJumps(sort), sort) },
+        grid = nav.libraryGrid,
+        tile = { song ->
+            Tile(
+                art = { TileArt(nav.api.artUrl(song.artHash, 256), RoundedCornerShape(16.dp)) },
+                title = song.title,
+                subtitle = song.artist,
+                onClick = { nav.startRadio(song) },
+                corner = {
+                    if (nav.isBlocked("track", song.id.toString())) {
+                        UnblockHeart("track", song.id.toString(), song.title, nav, 20.dp, Modifier.size(36.dp))
+                        return@Tile
+                    }
+                    val liked = song.id in nav.liked
+                    IconButton(onClick = { nav.scope.launch { nav.setLiked(song.id, !liked) } }, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            if (liked) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = if (liked) t("go.unlike_named", "name" to song.title) else t("go.like_named", "name" to song.title),
+                            tint = if (liked) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.White,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                },
+            )
+        },
+    ) { song ->
+        SongRow(song, nav) { nav.startRadio(song) }
     }
 }
 
@@ -987,15 +1042,28 @@ fun LibraryScreen(nav: Nav) {
 @UnstableApi
 @Composable
 fun YourMusicScreen(nav: Nav) {
-    var tab by rememberSaveable { mutableStateOf(0) }
+    val shown = MINE_TABS.indices.filter { index ->
+        when {
+            // The Music Folder keeps its own history; nothing's downloaded without a server.
+            nav.local -> index < 3
+            nav.offlineOn -> index !in MINE_ONLINE
+            else -> true
+        }
+    }
+    val tab = nav.mineTab.takeIf { it in shown } ?: 0
     Column(Modifier.fillMaxSize()) {
         PageTitle(t("go.your_music"))
-        SecondaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp, minTabWidth = 0.dp, containerColor = Color.Transparent) {
-            MINE_TABS.forEachIndexed { index, label ->
+        SecondaryScrollableTabRow(
+            selectedTabIndex = shown.indexOf(tab),
+            edgePadding = 0.dp,
+            minTabWidth = 0.dp,
+            containerColor = Color.Transparent,
+        ) {
+            shown.forEach { index ->
                 Tab(
                     selected = tab == index,
-                    onClick = { tab = index },
-                    text = { Text(t(label), maxLines = 1, softWrap = false) },
+                    onClick = { nav.mineTab = index },
+                    text = { Text(t(MINE_TABS[index]), maxLines = 1, softWrap = false) },
                 )
             }
         }
@@ -1005,7 +1073,6 @@ fun YourMusicScreen(nav: Nav) {
             2 -> HistoryTab(nav)
             3 -> YearScreen(nav)
             else -> Column {
-                DownloadStatus()
                 Choices(KEPT_VIEWS, nav.keptView) { nav.keptView = it }
                 if (nav.keptView == "all") AllKeptSongs(nav) else KeptSongs(nav)
             }
@@ -1014,12 +1081,16 @@ fun YourMusicScreen(nav: Nav) {
 }
 
 private val MINE_TABS = listOf("go.liked", "nav.playlists", "go.history", "go.your_year", "go.on_phone")
+/** Where On phone is in them. */
+internal const val MINE_ON_PHONE = 4
+/** History and Your year, which only the server knows. */
+private val MINE_ONLINE = 2..3
 
 /** The artists, albums and songs you like. Taking a heart off leaves the list at once. */
 @UnstableApi
 @Composable
-private fun LikedTab(nav: Nav) {
-    Loaded(key = "liked", load = { nav.api.liked() }) { liked: Liked ->
+internal fun LikedTab(nav: Nav, folder: Boolean = false) {
+    Loaded(key = "liked-${nav.localKey()}", load = { if (folder) nav.folder.liked() else nav.api.liked() }) { liked: Liked ->
         val artists = liked.artists.filter { it.id in nav.likedArtists }
         val albums = liked.albums.filter { it.id in nav.likedAlbums }
         val songs = liked.tracks.filter { it.id in nav.liked }
@@ -1056,6 +1127,10 @@ private fun LikedTab(nav: Nav) {
                     ) {
                         Box(Modifier.weight(1f)) { Heading(t("library.songs")) }
                         TextButton(onClick = { nav.player.play(songs, 0) }) { Text(t("go.play_all")) }
+                    }
+                    if (!folder) {
+                        Row(Modifier.padding(horizontal = 16.dp)) { DownloadAll(nav) { songs } }
+                        KeepToggle(KEEP_LIKED, 0, "", nav)
                     }
                 }
                 itemsIndexed(songs, key = { _, song -> "song-${song.id}" }) { index, song ->
@@ -1101,7 +1176,9 @@ private fun HistoryTab(nav: Nav) {
 }
 
 /** Translation keys of the library tabs. */
-private val LIBRARY_TABS = listOf("library.artists", "library.albums", "library.songs", "library.genres")
+private val LIBRARY_TABS = listOf("library.artists", "library.albums", "library.songs", "library.genres", "mf.title")
+private const val GENRES_TAB = 3
+private const val FOLDER_TAB = 4
 private const val ROOM_FOR_EVEN_TABS_DP = 576
 
 // Choices as (value the server knows, translation key of the label).
@@ -1194,11 +1271,14 @@ internal fun LikeHeart(id: Long, likes: MutableList<Long>, name: String, set: su
     IconButton(onClick = {
         val on = !liked
         if (on) likes.add(id) else likes.remove(id)
+        nav.saveLikes()
         nav.scope.launch {
             try {
                 set(id, on)
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                if (nav.offline.sendLater("/api/go/likes/$kind/$id", on, e)) return@launch nav.syncLater()
                 if (on) likes.remove(id) else likes.add(id)
+                nav.saveLikes()
                 nav.message = t("settings.not_changed")
             }
         }
@@ -1213,7 +1293,7 @@ internal fun LikeHeart(id: Long, likes: MutableList<Long>, name: String, set: su
 
 /** A row of choices above a list, which scrolls if they don't all fit. */
 @Composable
-private fun Choices(choices: List<Pair<String, String>>, chosen: String, choose: (String) -> Unit) {
+internal fun Choices(choices: List<Pair<String, String>>, chosen: String, choose: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1242,6 +1322,19 @@ private fun AlbumRow(album: Album, nav: Nav) {
     )
 }
 
+/** Lists of what's on the phone start over when that changes. */
+@UnstableApi
+@Composable
+private fun Nav.shelfKey(): String = if (offlineOn && !local) "phone-${keptIds.size}" else localKey()
+
+/** Changes with the Music Folder's songs when they're all there is. */
+@UnstableApi
+@Composable
+private fun Nav.localKey(): String {
+    val version by folder.songsVersion.collectAsState()
+    return if (local) "folder-$version" else ""
+}
+
 /** A tap in a big list plays that song, then songs like it. */
 @UnstableApi
 private fun Nav.startRadio(song: Track) {
@@ -1268,7 +1361,7 @@ fun AlbumScreen(id: Long, nav: Nav) {
                         listOfNotNull(album.year?.toString(), album.label).joinToString(" · "),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    GenreLinks(album.genres, nav)
+                    if (!isFolderId(id)) GenreLinks(album.genres, nav)
                     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         FilledTonalButton(
                             onClick = { nav.player.play(album.tracks) },
@@ -1295,7 +1388,7 @@ fun AlbumScreen(id: Long, nav: Nav) {
                             }) { Text(t("menu.add_to_end")) }
                         }
                     }
-                    DownloadAll(album.tracks, nav)
+                    if (album.tracks.isNotEmpty() && !isFolderId(id)) DownloadAll(nav) { album.tracks }
                 }
             }
             itemsIndexed(album.tracks) { index, song ->
@@ -1333,7 +1426,7 @@ fun ArtistScreen(id: Long, nav: Nav) {
                 Column(Modifier.padding(16.dp)) {
                     Art(nav.api.artUrl(artist.artHash, 512), 160.dp, CircleShape)
                     Text(artist.name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(top = 12.dp))
-                    GenreLinks(artist.genres, nav)
+                    if (!isFolderId(id)) GenreLinks(artist.genres, nav)
                     Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         FilledTonalButton(
                             enabled = total > 0,
@@ -1357,6 +1450,7 @@ fun ArtistScreen(id: Long, nav: Nav) {
                         LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist")
                         BlockButton("artist", artist.id.toString(), artist.name, nav)
                     }
+                    if (total > 0 && !isFolderId(id)) DownloadAll(nav) { nav.api.artistSongs(id, 0, 5000).tracks }
                     artist.bio?.let {
                         Text(
                             it,
@@ -1764,11 +1858,12 @@ fun PlaylistScreen(id: Long, nav: Nav) {
                         enabled = list.songs.isNotEmpty(),
                         modifier = Modifier.padding(top = 8.dp),
                     ) { Text(t("player.play")) }
-                    DownloadAll(list.songs, nav)
-                    if (list.mine) {
+                    if (list.songs.isNotEmpty() && !isFolderId(id)) DownloadAll(nav) { list.songs }
+                    KeepToggle(KEEP_PLAYLIST, id, list.name, nav)
+                    if (list.mine && (!nav.offlineOn || isFolderId(id))) {
                         Row {
                             TextButton(onClick = { renaming = true }) { Text(t("playlist.rename")) }
-                            if (nav.canShare || list.shared) {
+                            if (!isFolderId(id) && (nav.canShare || list.shared)) {
                                 TextButton(onClick = { sharing = true }) { Text(t("playlist.share")) }
                             }
                             TextButton(onClick = { deleting = true }) { Text(t("playlist.delete")) }
@@ -1892,6 +1987,14 @@ fun SearchScreen(nav: Nav) {
         ready = query.trim()
         keyboard?.hide()
     }
+    /** The Music Folder's, shown apart from the server's. Without a server they're the results. */
+    var inFolder by remember { mutableStateOf(SearchResults()) }
+    var wordsInFolder by remember { mutableStateOf<List<LyricHit>>(emptyList()) }
+    LaunchedEffect(ready, lyricsMode) {
+        val look = ready.isNotEmpty() && !nav.local
+        inFolder = if (look && !lyricsMode) nav.folder.search(ready) else SearchResults()
+        wordsInFolder = if (look && lyricsMode) nav.folder.searchLyrics(ready, LYRIC_PAGE).hits else emptyList()
+    }
     var lyricLimit by remember(ready) { mutableStateOf(LYRIC_PAGE) }
     LaunchedEffect(ready, lyricsMode, lyricLimit) {
         if (!lyricsMode || ready.isEmpty()) {
@@ -1927,7 +2030,7 @@ fun SearchScreen(nav: Nav) {
         } catch (_: IOException) {
             // Away from the server: what's on this phone.
             results = SearchResults(
-                tracks = nav.offline.dao.search(nav.server, "%$ready%").map { it.toTrack() },
+                tracks = nav.offline.searchPlayable(nav.server, ready).map { it.toTrack() },
             )
             return@LaunchedEffect
         }
@@ -1950,7 +2053,13 @@ fun SearchScreen(nav: Nav) {
             value = query,
             onValueChange = { query = it },
             singleLine = true,
-            placeholder = { Text(t(if (lyricsMode) "search.lyrics_placeholder" else "search.placeholder")) },
+            placeholder = { Text(t(
+                        when {
+                            lyricsMode -> "search.lyrics_placeholder"
+                            nav.offlineOn -> "off.search"
+                            else -> "search.placeholder"
+                        },
+                    )) },
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { searchNow() }),
@@ -1971,9 +2080,9 @@ fun SearchScreen(nav: Nav) {
             when {
                 words.isEmpty() -> Note(t("search.lyrics_hint"))
                 got == null -> Unit
-                got.hits.isEmpty() -> Note(t("search.no_lyric_matches", "query" to words))
+                got.hits.isEmpty() && wordsInFolder.isEmpty() -> Note(t("search.no_lyric_matches", "query" to words))
                 else -> LazyColumn(Modifier.fillMaxSize()) {
-                    item { Heading(t("search.lyric_matches")) }
+                    if (got.hits.isNotEmpty()) item { Heading(t("search.lyric_matches")) }
                     val songs = got.hits.map { it.track }
                     itemsIndexed(got.hits, key = { _, hit -> hit.track.id }) { index, hit ->
                         Column {
@@ -1988,6 +2097,16 @@ fun SearchScreen(nav: Nav) {
                             }
                         }
                     }
+                    if (wordsInFolder.isNotEmpty()) {
+                        item { Heading(t("mf.title")) }
+                        val here = wordsInFolder.map { it.track }
+                        itemsIndexed(wordsInFolder, key = { _, hit -> hit.track.id }) { index, hit ->
+                            Column {
+                                SongRow(hit.track, nav) { nav.player.play(here, index) }
+                                LyricQuote(hit.line, words, hit.how)
+                            }
+                        }
+                    }
                 }
             }
             return@Column
@@ -1997,7 +2116,7 @@ fun SearchScreen(nav: Nav) {
             return@Column
         }
         val empty = found.tracks.isEmpty() && found.albums.isEmpty() && found.artists.isEmpty() &&
-            found.described?.tracks.isNullOrEmpty() && found.lyrics.isEmpty()
+            found.described?.tracks.isNullOrEmpty() && found.lyrics.isEmpty() && inFolder.isEmpty()
         LazyColumn(Modifier.fillMaxSize()) {
             if (thinking) {
                 item {
@@ -2006,22 +2125,7 @@ fun SearchScreen(nav: Nav) {
                 }
             }
             if (empty && !thinking) item { Note(t("go.no_songs")) }
-            if (found.artists.isNotEmpty()) {
-                item { Heading(t("library.artists")) }
-                items(found.artists) { artist ->
-                    Row2(
-                        title = artist.name,
-                        subtitle = null,
-                        art = { Art(nav.api.artUrl(artist.artHash), 44.dp, CircleShape) },
-                        onClick = { nav.push(Screen.Artist(artist.id)) },
-                        end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
-                    )
-                }
-            }
-            if (found.albums.isNotEmpty()) {
-                item { Heading(t("library.albums")) }
-                items(found.albums) { AlbumRow(it, nav) }
-            }
+            foundHeads(found, nav)
             songSection(t("library.songs"), found.tracks, nav, saveAs = ready)
             if (found.lyrics.isNotEmpty()) {
                 item { Heading(t("search.lyric_matches")) }
@@ -2039,8 +2143,36 @@ fun SearchScreen(nav: Nav) {
                 }
             }
             found.described?.let { songSection(it.summary.joinToString(", "), it.tracks, nav, saveAs = it.summary.joinToString(" ")) }
+            if (!inFolder.isEmpty()) {
+                item { Heading(t("mf.title")) }
+                foundHeads(inFolder, nav)
+                songSection(t("library.songs"), inFolder.tracks, nav, saveAs = ready)
+            }
             if (canWish) item { AskForSong(ready, nav) }
         }
+    }
+}
+
+private fun SearchResults.isEmpty() = artists.isEmpty() && albums.isEmpty() && tracks.isEmpty()
+
+/** The artists and albums a search found. */
+@UnstableApi
+private fun LazyListScope.foundHeads(found: SearchResults, nav: Nav) {
+    if (found.artists.isNotEmpty()) {
+        item { Heading(t("library.artists")) }
+        items(found.artists) { artist ->
+            Row2(
+                title = artist.name,
+                subtitle = null,
+                art = { Art(nav.api.artUrl(artist.artHash), 44.dp, CircleShape) },
+                onClick = { nav.push(Screen.Artist(artist.id)) },
+                end = { LikeHeart(artist.id, nav.likedArtists, artist.name, nav.api::setArtistLike, nav, "artist") },
+            )
+        }
+    }
+    if (found.albums.isNotEmpty()) {
+        item { Heading(t("library.albums")) }
+        items(found.albums) { AlbumRow(it, nav) }
     }
 }
 
@@ -2298,6 +2430,7 @@ private fun GenrePill(name: String, songs: Long, onClick: () -> Unit) {
 /** An artist's or album's genres, each opening its page. */
 @Composable
 private fun GenreLinks(genres: String?, nav: Nav) {
+    if (nav.offlineOn) return
     val names = genres?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
     if (names.isEmpty()) return
     FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

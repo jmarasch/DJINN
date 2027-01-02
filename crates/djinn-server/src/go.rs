@@ -504,7 +504,6 @@ const ROUTES: &[(Method, &str, Access)] = &[
     (Method::GET, "/api/go/blocks", Access::Listener),
     (Method::PUT, "/api/go/blocks/*/*", Access::Listener),
     (Method::DELETE, "/api/go/blocks/*/*", Access::Listener),
-    (Method::POST, "/api/go/party/*", Access::Listener),
     (Method::GET, "/api/go/submissions", Access::Listener),
     (Method::POST, "/api/go/submissions", Access::Listener),
     (Method::DELETE, "/api/go/submissions/*", Access::Listener),
@@ -3032,9 +3031,9 @@ mod tests {
         )
         .await;
 
-        // Away from home (tests have no address), the party is out of reach.
+        // GO has nothing to do with the party's queue.
         let (status, _, _) = call(Method::POST, format!("/api/go/party/{}", ids[1]), None).await;
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(status, StatusCode::NOT_FOUND);
 
         // These only exist on the GO port.
         let (status, _) = crate::test_util::get_body(&state, "/api/go/home", &sam).await;

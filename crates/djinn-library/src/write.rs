@@ -368,6 +368,72 @@ pub fn read_lyrics_raw(path: &Path) -> Result<Option<String>, String> {
         .map(str::to_owned))
 }
 
+/// One lyrics item of a tag: "lyrics" (a Vorbis comment's LYRICS) or
+/// "unsync" (an MP3's USLT), kept to put back exactly.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LyricsItem {
+    pub key: String,
+    pub text: String,
+}
+
+/// Every lyrics item in the file: the main tag's, else the first tag's that
+/// has any.
+pub fn lyrics_items(path: &Path) -> Result<Vec<LyricsItem>, String> {
+    let file = crate::tag_repair::read(path).map_err(|e| e.to_string())?;
+    let items = |tag: &Tag| -> Vec<LyricsItem> {
+        let mut out: Vec<LyricsItem> = Vec::new();
+        for (key, name) in [
+            (ItemKey::Lyrics, "lyrics"),
+            (ItemKey::UnsyncLyrics, "unsync"),
+        ] {
+            for text in tag.get_strings(key) {
+                // In MP4 both keys are one item.
+                if !out.iter().any(|i| i.text == text) {
+                    out.push(LyricsItem {
+                        key: name.to_owned(),
+                        text: text.to_owned(),
+                    });
+                }
+            }
+        }
+        out
+    };
+    let main = file.primary_tag().map(items).unwrap_or_default();
+    if !main.is_empty() {
+        return Ok(main);
+    }
+    Ok(file
+        .tags()
+        .iter()
+        .map(items)
+        .find(|i| !i.is_empty())
+        .unwrap_or_default())
+}
+
+/// Puts lyrics items back as they were, in place of what the file has now.
+pub fn restore_lyrics(path: &Path, items: &[LyricsItem]) -> Result<(), String> {
+    replace_lyrics(path, None)?;
+    if items.is_empty() {
+        return Ok(());
+    }
+    let file = crate::tag_repair::read(path).map_err(|e| e.to_string())?;
+    let mut main = file
+        .primary_tag()
+        .cloned()
+        .unwrap_or_else(|| Tag::new(file.primary_tag_type()));
+    for item in items {
+        let key = if item.key == "lyrics" {
+            ItemKey::Lyrics
+        } else {
+            ItemKey::UnsyncLyrics
+        };
+        if !main.insert_text(key, item.text.clone()) {
+            main.insert_text(ItemKey::UnsyncLyrics, item.text.clone());
+        }
+    }
+    save(&main, path)
+}
+
 /// Replaces the lyrics in the file with `lyrics` in its main tag, taking any
 /// out of the other tags; None takes the lyrics out altogether. For cleaning
 /// junk (web page code, a watermark) out of the lyrics field while keeping the
@@ -387,7 +453,16 @@ pub fn replace_lyrics(path: &Path, lyrics: Option<&str>) -> Result<bool, String>
         .iter()
         .any(|t| t.tag_type() != main_type && lyrics_in(t).is_some());
     let main_right = match lyrics {
-        Some(l) => main_now.as_deref() == Some(l),
+        // Another text beside it would be one more for a player to pick.
+        Some(l) => {
+            main_now.as_deref() == Some(l)
+                && file.tag(main_type).is_some_and(|t| {
+                    [ItemKey::Lyrics, ItemKey::UnsyncLyrics]
+                        .into_iter()
+                        .flat_map(|k| t.get_strings(k))
+                        .all(|text| text == l)
+                })
+        }
         None => main_now.is_none(),
     };
     if main_right && !others_have {
@@ -410,7 +485,11 @@ pub fn replace_lyrics(path: &Path, lyrics: Option<&str>) -> Result<bool, String>
         main.remove_key(ItemKey::Lyrics);
         main.remove_key(ItemKey::UnsyncLyrics);
         if let Some(l) = lyrics {
-            main.insert_text(ItemKey::UnsyncLyrics, l.to_owned());
+            // LYRICS in a Vorbis comment is what players read; an MP3 has
+            // only its one kind.
+            if !main.insert_text(ItemKey::Lyrics, l.to_owned()) {
+                main.insert_text(ItemKey::UnsyncLyrics, l.to_owned());
+            }
         }
         save(&main, path)?;
     }
@@ -599,6 +678,39 @@ mod tests {
         assert_eq!(read(&path, true).unwrap().genre, None);
         assert!(!replace_genre(&path, Some("  ")).unwrap());
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn lyrics_go_back_exactly_as_they_were() {
+        for name in ["gapless_a.mp3", "gapless_a.flac"] {
+            let path = copy_of(name, "lyrics-back");
+            let flac = name.ends_with("flac");
+            let mut items = vec![LyricsItem {
+                key: "unsync".into(),
+                text: "plain words".into(),
+            }];
+            if flac {
+                items.insert(
+                    0,
+                    LyricsItem {
+                        key: "lyrics".into(),
+                        text: "[00:01.00]timed words".into(),
+                    },
+                );
+            }
+            restore_lyrics(&path, &items).unwrap();
+            assert_eq!(lyrics_items(&path).unwrap(), items, "{name}");
+            assert!(replace_lyrics(&path, Some("new words")).unwrap());
+            let now = lyrics_items(&path).unwrap();
+            assert_eq!(now.len(), 1, "{name}: {now:?}");
+            assert_eq!(now[0].key, if flac { "lyrics" } else { "unsync" });
+            assert!(!replace_lyrics(&path, Some("new words")).unwrap());
+            restore_lyrics(&path, &items).unwrap();
+            assert_eq!(lyrics_items(&path).unwrap(), items, "{name} back");
+            restore_lyrics(&path, &[]).unwrap();
+            assert!(lyrics_items(&path).unwrap().is_empty());
+            std::fs::remove_file(&path).ok();
+        }
     }
 
     #[test]

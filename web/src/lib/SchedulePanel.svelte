@@ -6,11 +6,12 @@
   import Icon from './Icon.svelte'
   import { app, toast } from './state.svelte'
   import { locale, t } from './i18n.svelte'
-  import type { PartySchedule, PlaylistListItem, ScheduleRule } from './types'
+  import { EVERYDAY, type PartySchedule, type PartyStyle, type PlaylistListItem, type ScheduleRule } from './types'
 
   let room = $state(1)
   let schedule = $state<PartySchedule | null>(null)
   let playlists = $state<PlaylistListItem[]>([])
+  let modes = $state<PartyStyle[]>([])
   let saving = $state(false)
   let changed = $state(false)
 
@@ -34,10 +35,11 @@
   })
 
   async function load(which: number) {
-    const [found, lists] = await Promise.all([api.partySchedule(which), api.playlists()])
+    const [found, lists, smart] = await Promise.all([api.partySchedule(which), api.playlists(), api.smartPlay()])
     if (which !== room) return
     schedule = found
     playlists = lists
+    modes = smart.styles.filter((m) => m.id !== EVERYDAY)
     changed = false
   }
 
@@ -81,14 +83,14 @@
   }
 
   /** The play choice as one select value. */
-  const playValue = (rule: ScheduleRule) => (rule.play.kind === 'playlist' ? `playlist:${rule.play.id}` : rule.play.kind)
+  const playValue = (rule: ScheduleRule) => ('id' in rule.play ? `${rule.play.kind}:${rule.play.id}` : rule.play.kind)
   function setPlay(rule: ScheduleRule, value: string) {
     edit(() => {
-      rule.play = value.startsWith('playlist:')
-        ? { kind: 'playlist', id: Number(value.slice(9)) }
-        : value === 'wild'
-          ? { kind: 'wild' }
-          : { kind: 'keep' }
+      const [kind, id] = value.split(':')
+      rule.play =
+        kind === 'playlist' || kind === 'mode'
+          ? { kind, id: Number(id) }
+          : { kind: kind as 'keep' | 'wild' | 'recent' | 'unplayed' }
     })
   }
 
@@ -160,6 +162,11 @@
           <select value={playValue(rule)} onchange={(e) => setPlay(rule, e.currentTarget.value)}>
             <option value="keep">{t('sch.keep')}</option>
             <option value="wild">{t('sch.wild')}</option>
+            <option value="recent">{t('pls.recently_added')}</option>
+            <option value="unplayed">{t('pls.never_played')}</option>
+            {#each modes as mode (mode.id)}
+              <option value="mode:{mode.id}">{t('sch.mode', { name: mode.name })}</option>
+            {/each}
             {#each playlists as list (list.id)}
               <option value="playlist:{list.id}">{t('sch.playlist', { name: list.name })}</option>
             {/each}

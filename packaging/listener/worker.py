@@ -16,8 +16,8 @@ Two kinds of job: "listen" makes the lyrics from the audio (they are
 guesses, tagged AI-generated), "sync" times lyrics DJINN already has (tagged
 AI-synced, with how well the audio matched the words).
 
-A third, "verify", only listens: DJINN compares what was heard with the
-lyrics the song has, and says which lyrics aren't the song's.
+A third, "verify", only listens, usually to part of the song: DJINN compares
+what was heard with the lyrics it has, and says which aren't the song's.
 
 Nodes help too: DJINN may ask this computer (when it has vocal isolation)
 to "prepare" a song, isolating its vocals into a small 16 kHz FLAC for a
@@ -29,6 +29,7 @@ import argparse
 import dataclasses
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -112,7 +113,9 @@ class Djinn:
         return urllib.request.urlopen(req, timeout=timeout)
 
     def next(self, count: int, can_isolate: bool, role: str = "all") -> dict:
-        body = {"max": count, "can_isolate": can_isolate, "role": role, "verifies": True}
+        # Checking lyrics takes separated vocals, also when making them doesn't.
+        checks = detect_available_backends().get("demucs", False)
+        body = {"max": count, "can_isolate": can_isolate, "role": role, "checks": checks}
         with self._request("POST", "/api/ai-work/next", body) as res:
             return json.load(res)
 
@@ -126,9 +129,11 @@ class Djinn:
         with self._request("POST", f"/api/ai-work/result/{track_id}", body):
             pass
 
-    def checked(self, track_id: int, heard: dict) -> None:
-        with self._request("POST", f"/api/ai-work/checked/{track_id}", heard):
-            pass
+    def checked(self, track_id: int, heard: dict) -> str:
+        """Hands in what was heard; what to do next with the song: "done",
+        "isolate" (listen closer) or "whole" (listen to all of it)."""
+        with self._request("POST", f"/api/ai-work/checked/{track_id}", heard) as res:
+            return json.load(res).get("next", "done")
 
     def vocals(self, track_id: int, flac: Path) -> None:
         req = urllib.request.Request(
@@ -241,9 +246,50 @@ def listen(engine: ListenerEngine, job: dict, audio: Path, min_similarity: float
     return format_lrc_file(query, result)
 
 
-def hear(engine: ListenerEngine, audio: Path) -> dict:
-    """What's sung in a song, for DJINN to compare with the lyrics it has."""
-    transcript = engine.transcribe(str(audio))
+def cut(audio: Path, part: list, work: Path) -> Path:
+    """Only the part of a song DJINN wants heard (from and to, in ms), or the
+    whole song when it can't be cut."""
+    start, length = part[0] / 1000, (part[1] - part[0]) / 1000
+    out = work / "part.wav"
+    if shutil.which("ffmpeg"):
+        cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-ss", str(start), "-i", str(audio),
+               "-t", str(length), "-vn", "-ac", "2", "-ar", "44100", str(out)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode == 0 and out.is_file() and out.stat().st_size > 44100:
+            return out
+        return audio
+    try:
+        import wave
+
+        import numpy as np
+        from faster_whisper.audio import decode_audio
+
+        sound = decode_audio(str(audio), sampling_rate=16000)
+        sound = sound[int(start * 16000):int((start + length) * 16000)]
+        if len(sound) < 16000:
+            return audio
+        with wave.open(str(out), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes((np.clip(sound, -1, 1) * 32767).astype("<i2").tobytes())
+        return out
+    except Exception as e:  # listening to it all is always right
+        print(f"couldn't cut the song ({e}); listening to all of it", flush=True)
+        return audio
+
+
+def hear(engine: ListenerEngine, audio: Path, isolate: bool) -> dict:
+    """What's sung in a song, for DJINN to compare with the lyrics it has.
+    With `isolate` its vocals are separated first, whatever the setting for
+    making lyrics: in music as it is, most singing goes unheard. Without, it's
+    a quick listen, good enough to recognize right lyrics."""
+    saved = (engine.separate_vocals_mode, engine.vocal_filter, engine.vad_filter)
+    engine.separate_vocals_mode, engine.vocal_filter, engine.vad_filter = isolate, False, isolate
+    try:
+        transcript = engine.transcribe(str(audio))
+    finally:
+        engine.separate_vocals_mode, engine.vocal_filter, engine.vad_filter = saved
     if transcript.model_name == "energy-onset":
         raise Skip("the listening model isn't installed, so words can't be heard")
     sure = confidence(transcript)
@@ -253,7 +299,27 @@ def hear(engine: ListenerEngine, audio: Path) -> dict:
         "sure_pct": None if sure is None else round(sure * 100),
         "language": transcript.language,
         "model": transcript.model_name,
+        "quick": not isolate,
     }
+
+
+def verify(djinn: Djinn, engine: ListenerEngine, job: dict, audio: Path, work: Path) -> None:
+    """Checks a song's lyrics: a quick listen to part of it, then a closer one,
+    then all of it, for as long as DJINN can't tell."""
+    piece = cut(audio, job["part"], work) if job.get("part") else audio
+    isolate = False
+    while True:
+        started = time.time()
+        heard = hear(engine, piece, isolate)
+        heard["part"] = piece != audio
+        heard["elapsed_ms"] = int((time.time() - started) * 1000)
+        after = djinn.checked(job["track_id"], heard)
+        if after == "isolate" and not isolate:
+            isolate = True
+        elif after == "whole" and piece != audio:
+            piece = audio
+        else:
+            return
 
 
 def run(args) -> int:
@@ -318,9 +384,7 @@ def run(args) -> int:
                         continue
                     listened = time.time()
                     if job["kind"] == "verify":
-                        heard = hear(engine, audio)
-                        heard["elapsed_ms"] = int((time.time() - listened) * 1000)
-                        djinn.checked(job["track_id"], heard)
+                        verify(djinn, engine, job, audio, Path(tmp))
                         print(f"checked: {job.get('artist')} - {job.get('title')} ({time.time() - started:.0f}s)", flush=True)
                         continue
                     lrc = listen(engine, job, audio, min_similarity)

@@ -37,6 +37,9 @@ import com.newterrastudios.djinn.go.player.PlayerState
 import com.newterrastudios.djinn.go.player.Spectrum
 import com.newterrastudios.djinn.go.work.SmartCacheWorker
 import com.newterrastudios.djinn.go.work.SyncWorker
+import com.newterrastudios.djinn.go.work.DownloadWorker
+import com.newterrastudios.djinn.go.data.Offline
+import com.newterrastudios.djinn.go.ui.LastPlace
 import kotlinx.coroutines.flow.MutableSharedFlow
 import com.newterrastudios.djinn.go.ui.ConnectScreen
 import com.newterrastudios.djinn.go.ui.DjinnTheme
@@ -62,6 +65,7 @@ class MainActivity : ComponentActivity() {
     private val cast by lazy { CastState(this, player) }
     private val spokenRequests = MutableSharedFlow<String>(replay = 1, extraBufferCapacity = 1)
 
+    private var asked = false
     private var asking: CompletableDeferred<Boolean>? = null
     private val askPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -102,6 +106,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @androidx.compose.runtime.Composable
     private fun Root() {
         val account = app.account
@@ -109,8 +114,11 @@ class MainActivity : ComponentActivity() {
         val signedIn by account.signedIn.collectAsState()
         val server by account.current.collectAsState()
         val scope = rememberCoroutineScope()
-        if (server == null) {
+        // A player for the Music Folder needs no server and no sign-in.
+        val local by app.offlineMode.local.collectAsState()
+        if (server == null && !local) {
             ConnectScreen(
+                app.offlineMode,
                 account,
                 api,
                 app.offline,
@@ -119,12 +127,16 @@ class MainActivity : ComponentActivity() {
             )
             return
         }
-        if (!signedIn) {
-            SignInScreen(account, api, onChangeServer = account::leave)
+        if (!signedIn && !local) {
+            SignInScreen(app.offlineMode, account, api, onChangeServer = account::leave)
             return
         }
-        // Everything below belongs to one account on one server, and starts over on another.
-        key(account.scope) {
+        val offlineNow by app.offlineMode.now.collectAsState()
+        val offlineOn = offlineNow != Offline.No
+        val place = remember(account.scope) { LastPlace() }
+        // Everything below belongs to one account on one server, and starts over on another,
+        // or when offline mode changes where the screens get what they show.
+        key(account.scope, offlineOn, local) {
         val nav = remember {
             Nav(
                 api = api,
@@ -143,6 +155,7 @@ class MainActivity : ComponentActivity() {
                 ownMilk = ownMilkPresets(app),
                 switchServer = {
                     player.stop()
+                    app.offlineMode.chooseLocal(false)
                     account.leave()
                 },
                 scope = lifecycleScope,
@@ -160,6 +173,16 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onOfflineChange = { SyncWorker.enqueue(this@MainActivity) },
+                mode = app.offlineMode,
+                offlineOn = offlineOn,
+                place = place,
+                folder = app.folder,
+                local = local,
+                playLocally = {
+                    player.stop()
+                    app.offlineMode.chooseLocal(true)
+                    account.leave()
+                },
                 askStorage = {
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ||
                         ask(Manifest.permission.WRITE_EXTERNAL_STORAGE)
@@ -168,13 +191,18 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(Unit) {
             player.connect(this@MainActivity)
-            askLocalNetwork()
+            // Once is enough, however often offline mode comes and goes.
+            if (asked) return@LaunchedEffect
+            asked = true
+            if (!local) askLocalNetwork()
             // The music plays either way; this only decides the notification.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 ask(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
         LaunchedEffect(Unit) { player.followPosition() }
+        // A TV fetches its songs from the server.
+        LaunchedEffect(Unit) { if (offlineOn) cast.stop() }
         // A TV keeps playing what it was given until it's told otherwise.
         LaunchedEffect(Unit) {
             app.account.signedIn.drop(1).filter { !it }.collect { cast.stop() }
@@ -186,6 +214,10 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(Unit) {
+            // Songs may have been copied to the folder meanwhile.
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { app.folder.look() }
+        }
+        LaunchedEffect(Unit) {
             // The admin may have renamed it since.
             api.hello()?.let {
                 account.setServerName(it.name)
@@ -193,30 +225,36 @@ class MainActivity : ComponentActivity() {
             }
         }
         LaunchedEffect(Unit) {
-            nav.blocked.addAll(app.prefs.blocked)
+            nav.blocked.addAll(app.prefs.blocked + app.folder.blocked)
             try {
+                app.offline.sync()
                 val blocks = api.blocks().map { blockId(it.kind, it.ref) }
                 nav.blocked.clear()
-                nav.blocked.addAll(blocks)
+                nav.blocked.addAll(blocks + app.folder.blocked)
                 app.prefs.blocked = blocks.toSet()
             } catch (_: IOException) {
                 // Kept as last seen.
             }
         }
         LaunchedEffect(Unit) {
-            nav.liked.addAll(app.prefs.likedIds)
+            nav.liked.addAll(app.prefs.likedIds + app.folder.likedIds)
+            nav.likedAlbums.addAll(app.prefs.likedAlbumIds + app.folder.likedAlbumIds)
+            nav.likedArtists.addAll(app.prefs.likedArtistIds + app.folder.likedArtistIds)
+            nav.likedGenres.addAll(app.prefs.likedGenreKeys)
             try {
+                // Hearts given offline first, or the server's list would take them back.
+                app.offline.sync()
                 val ids = api.likedIds()
                 val liked = ids.tracks
                 nav.liked.clear()
-                nav.liked.addAll(liked)
-                app.prefs.likedIds = liked.toSet()
+                nav.liked.addAll(liked + app.folder.likedIds)
                 nav.likedAlbums.clear()
-                nav.likedAlbums.addAll(ids.albums)
+                nav.likedAlbums.addAll(ids.albums + app.folder.likedAlbumIds)
                 nav.likedArtists.clear()
-                nav.likedArtists.addAll(ids.artists)
+                nav.likedArtists.addAll(ids.artists + app.folder.likedArtistIds)
                 nav.likedGenres.clear()
                 nav.likedGenres.addAll(ids.genres)
+                nav.saveLikes()
             } catch (_: IOException) {
                 // Hearts stay as they were last seen.
             }
@@ -224,7 +262,11 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             // Whether songs may stay on this phone, and anything to send from offline.
             app.offline.checkAccess()
-            app.offline.sync()
+            try {
+                app.offline.sync()
+            } catch (_: IOException) {
+                // SyncWorker sends it when it can.
+            }
             nav.canKeepSongs = try {
                 val permissions = api.me().permissions
                 nav.canShare = permissions.sharePlaylists
@@ -232,7 +274,10 @@ class MainActivity : ComponentActivity() {
             } catch (_: IOException) {
                 app.offline.dao.songs(nav.server).isNotEmpty()
             }
-            if (nav.canKeepSongs) SmartCacheWorker.schedule(this@MainActivity)
+            if (nav.canKeepSongs) {
+                SmartCacheWorker.schedule(this@MainActivity)
+                DownloadWorker.schedule(app)
+            }
         }
         LaunchedEffect(Unit) {
             try {
@@ -255,12 +300,14 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             // "Play ... on DJINN GO" from the assistant.
             spokenRequests.collect { query ->
+                // Dealt with: going offline or back mustn't play it again.
+                spokenRequests.resetReplayCache()
                 val found = try {
                     val results = api.search(query)
                     results.tracks.ifEmpty { results.described?.tracks.orEmpty() }
                 } catch (_: IOException) {
                     app.offline.searchPlayable(nav.server, query).map { it.toTrack() }
-                }
+                }.ifEmpty { app.folder.search(query).tracks }
                 if (found.isEmpty()) nav.message = t("search.no_matches", "query" to query) else player.play(found)
             }
         }

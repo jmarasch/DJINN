@@ -22,6 +22,7 @@ import com.newterrastudios.djinn.go.data.FoundServer
 import com.newterrastudios.djinn.go.data.OfflineStore
 import com.newterrastudios.djinn.go.data.Probed
 import com.newterrastudios.djinn.go.data.SavedServer
+import com.newterrastudios.djinn.go.data.OfflineMode
 import com.newterrastudios.djinn.go.data.ServerFinder
 import com.newterrastudios.djinn.go.data.pinFromQr
 import com.newterrastudios.djinn.go.data.securityCode
@@ -71,7 +72,7 @@ private fun explain(e: IOException): String = when (e) {
 }
 
 @Composable
-private fun Form(title: String, note: String?, content: @Composable () -> Unit) {
+private fun Form(mode: OfflineMode, title: String, note: String?, content: @Composable () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
@@ -85,6 +86,7 @@ private fun Form(title: String, note: String?, content: @Composable () -> Unit) 
         if (note != null) {
             Text(note, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        OfflineNotice(mode)
         content()
     }
 }
@@ -95,6 +97,7 @@ private const val LOOKING_MS = 8_000L
 /** Which server: one heard on this network, a QR code, or the address from Admin > GO. */
 @Composable
 fun ConnectScreen(
+    mode: OfflineMode,
     account: Account,
     api: GoApi,
     offline: OfflineStore,
@@ -191,7 +194,7 @@ fun ConnectScreen(
         return
     }
 
-    Form(
+    Form(mode,
         "DJINN GO",
         t("signin.nearby_note"),
     ) {
@@ -291,6 +294,13 @@ fun ConnectScreen(
                 }
             },
         ) { Text(t("signin.scan_qr")) }
+        Text(t("mf.no_server"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+        Text(t("mf.no_server_note"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedButton(
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { mode.chooseLocal(true) },
+        ) { Text(t("mf.local")) }
     }
 
     unencrypted?.let { probed ->
@@ -361,7 +371,7 @@ fun ConnectScreen(
 
 /** Username and password, then the two-step code if the account has one. */
 @Composable
-fun SignInScreen(account: Account, api: GoApi, onChangeServer: () -> Unit) {
+fun SignInScreen(mode: OfflineMode, account: Account, api: GoApi, onChangeServer: () -> Unit) {
     val scope = rememberCoroutineScope()
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
@@ -409,7 +419,7 @@ fun SignInScreen(account: Account, api: GoApi, onChangeServer: () -> Unit) {
     }
 
     if (ticket != null) {
-        Form(t("signin.two_step"), t("signin.two_step_help")) {
+        Form(mode, t("signin.two_step"), t("signin.two_step_help")) {
             OutlinedTextField(
                 value = code,
                 onValueChange = { code = it },
@@ -427,7 +437,7 @@ fun SignInScreen(account: Account, api: GoApi, onChangeServer: () -> Unit) {
         return
     }
 
-    Form(
+    Form(mode,
         account.serverName?.let { t("signin.sign_in_to", "name" to it) } ?: t("signin.sign_in"),
         account.server + "\n" + when {
             account.pin != null -> t("signin.encrypted_code", "code" to (account.pin?.let(::securityCode) ?: ""))

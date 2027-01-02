@@ -87,6 +87,7 @@ pub fn read(
         path: path_str.to_owned(),
         size,
         mtime,
+        audio_mark: Some(crate::audio_mark::of(path).unwrap_or_default()),
         ..Default::default()
     };
 

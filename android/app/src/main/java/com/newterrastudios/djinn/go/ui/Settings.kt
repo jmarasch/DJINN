@@ -47,6 +47,8 @@ import com.newterrastudios.djinn.go.data.KIND_DOWNLOAD
 import com.newterrastudios.djinn.go.data.KIND_SMART
 import com.newterrastudios.djinn.go.data.OfflineSong
 import com.newterrastudios.djinn.go.player.Spectrum
+import com.newterrastudios.djinn.go.DjinnApp
+import com.newterrastudios.djinn.go.work.DownloadWorker
 import com.newterrastudios.djinn.go.work.SmartCacheWorker
 import com.newterrastudios.djinn.go.i18n.t
 import java.io.IOException
@@ -130,6 +132,13 @@ fun SettingsScreen(nav: Nav) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             PageTitle(t("settings.title"))
+            if (nav.local) {
+                Note(t("mf.local_on"))
+                OutlinedButton(onClick = nav.switchServer, modifier = Modifier.padding(horizontal = 16.dp)) {
+                    Text(t("mf.connect"))
+                }
+                return@item
+            }
             Text(
                 t("settings.signed_in_to", "server" to (nav.serverName?.let { "$it (${nav.address})" } ?: nav.address)),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -170,19 +179,22 @@ fun SettingsScreen(nav: Nav) {
                 ) { Text(t("settings.delete_those")) }
             }
         }
+        if (nav.local) item { FolderSettings(nav) }
+        item { OfflineSettings(nav) }
+        if (!nav.local) item { FolderSettings(nav) }
         item { LanguageSettings(nav) }
         item {
             UpdateOffer(nav)
             var askUpdates by remember { mutableStateOf(prefs.askAboutUpdates) }
-            Toggle(t("settings.ask_updates"), null, askUpdates) {
+            if (!nav.local) Toggle(t("settings.ask_updates"), null, askUpdates) {
                 askUpdates = it
                 prefs.askAboutUpdates = it
             }
             Note(t("settings.app_version", "version" to BuildConfig.VERSION_NAME))
         }
         item { TapSettings(nav) }
-        item { WanderSettings(nav) }
-        item { NeverPlayedSettings(nav) }
+        if (!nav.local) item { WanderSettings(nav) }
+        if (!nav.offlineOn || nav.local) item { NeverPlayedSettings(nav) }
         item { TalkOverSettings(nav) }
         item { VisualsSettings(nav) }
         item { EqualizerSettings(nav) }
@@ -211,10 +223,14 @@ fun SettingsScreen(nav: Nav) {
             }
             item {
                 Heading(t("settings.storage"))
-                DownloadStatus()
+                DownloadStatus(nav)
                 Toggle(t("settings.wifi_only"), null, wifi) {
                     wifi = it
                     prefs.wifiOnly = it
+                    // What's lined up goes by the new choice.
+                    val app = context.applicationContext as DjinnApp
+                    DownloadWorker.schedule(app)
+                    DownloadWorker.start(app, afresh = true)
                 }
                 Text(
                     t("settings.fetch_ahead"),
@@ -312,7 +328,7 @@ fun SettingsScreen(nav: Nav) {
                     },
                 )
             }
-        } else {
+        } else if (!nav.local) {
             item { Note(t("settings.no_downloads")) }
         }
     }

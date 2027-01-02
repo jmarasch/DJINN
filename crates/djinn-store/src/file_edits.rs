@@ -157,6 +157,19 @@ impl Store {
             .await?)
     }
 
+    /// Only a song's tags were written: its new size and change time, so the
+    /// next library check doesn't read it again. Call it after recording the
+    /// edit, which is what keeps its analysis.
+    pub async fn note_retagged(&self, track_id: i64, size: i64, mtime: i64) -> Result<()> {
+        sqlx::query("UPDATE tracks SET size = ?, mtime = ? WHERE id = ?")
+            .bind(size)
+            .bind(mtime)
+            .bind(track_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// A song set aside comes back.
     pub async fn mark_restored(&self, track_id: i64) -> Result<()> {
         sqlx::query("UPDATE tracks SET removed_at = NULL WHERE id = ?")

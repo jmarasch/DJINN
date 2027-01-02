@@ -572,6 +572,12 @@ pub(crate) fn undo_dir(state: &AppState) -> PathBuf {
     crate::backup::data_dir(state).join("editor-undo")
 }
 
+/// What `lyrics_files` keeps of a lyrics change; None for the older shape
+/// (the junk cleaning's and the lyrics editor's).
+fn lyrics_before(edit: &djinn_store::FileEdit) -> Option<crate::lyrics_files::Before> {
+    serde_json::from_str(&edit.before).ok()
+}
+
 /// Puts back what an approval changed in the files, newest first.
 async fn undo(
     Elevated(user): Elevated,
@@ -600,6 +606,10 @@ async fn undo(
     // or replacement puts it back (a folder may have become view only since).
     let mut touched: Vec<String> = Vec::new();
     for edit in &edits {
+        // Lyrics that were only DJINN's own are put back without the file.
+        if edit.kind == "lyrics" && lyrics_before(edit).is_some_and(|b| !b.in_files()) {
+            continue;
+        }
         touched.push(edit.path.clone());
         match edit.kind.as_str() {
             "rename" | "delete" | "folder" => {
@@ -742,6 +752,12 @@ async fn undo(
                 .await
                 .map_err(|e| e.to_string())
                 .and_then(|r| r)
+            }
+            "lyrics" if lyrics_before(&edit).is_some() => {
+                let before = lyrics_before(&edit).unwrap_or_default();
+                crate::lyrics_files::undo_one(&state, edit.track_id, &edit.path, before)
+                    .await
+                    .map(|()| (edit.path.clone(), "{}".to_owned(), "{}".to_owned()))
             }
             "lyrics" => {
                 #[derive(Default, serde::Deserialize)]

@@ -11,12 +11,13 @@ use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use djinn_store::{
     AddEntryError, EntryKind, PlaylistDetail, PlaylistEntry, PlaylistSummary, Role, ShareTarget,
-    User,
+    Track, User,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::auth::{AdminUser, CurrentUser};
 use crate::error::{ApiError, ApiResult};
+use crate::party_modes::AtTheParty;
 use crate::state::AppState;
 
 pub(crate) const MAX_NAME: usize = 60;
@@ -27,6 +28,9 @@ pub fn router() -> Router<AppState> {
         .route("/playlists/stop", post(stop))
         .route("/playlists/wild/play", post(play_wild))
         .route("/playlists/radio/play", post(play_radio))
+        .route("/playlists/built-in", get(built_in_lists))
+        .route("/playlists/built-in/{list}", get(built_in_songs))
+        .route("/playlists/built-in/{list}/play", post(play_built_in))
         .route("/playlists/from-songs", post(from_songs))
         .route("/playlists/share-targets", get(share_targets))
         .route("/playlists/{id}", get(detail).patch(update).delete(remove))
@@ -285,6 +289,121 @@ async fn play_wild(
         .lock()
         .await
         .play_playlist(crate::jukebox::WILD_PLAY, None)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The lists that keep themselves up to date.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BuiltIn {
+    /// This library's newest songs.
+    RecentlyAdded,
+    /// Songs nobody has played, at the party or in DJINN GO.
+    NeverPlayed,
+}
+
+impl BuiltIn {
+    /// Its id as the auto mix's playlist.
+    fn id(self) -> i64 {
+        match self {
+            Self::RecentlyAdded => crate::jukebox::RECENTLY_ADDED,
+            Self::NeverPlayed => crate::jukebox::NEVER_PLAYED,
+        }
+    }
+
+    /// Its songs, without the ones the party mode bans.
+    async fn songs(self, state: &AppState, party: &AtTheParty) -> ApiResult<Vec<i64>> {
+        let mut ids = match self {
+            Self::RecentlyAdded => {
+                state
+                    .store
+                    .recently_added_ids(crate::jukebox::RECENT_SONGS)
+                    .await?
+            }
+            Self::NeverPlayed => state.store.never_played_ids().await?,
+        };
+        ids.retain(|id| party.song(*id));
+        Ok(ids)
+    }
+}
+
+/// Songs of a built-in list shown at once.
+const BUILT_IN_SHOWN: usize = 200;
+
+#[derive(Serialize)]
+struct BuiltInList {
+    list: BuiltIn,
+    /// Its id as the playing playlist.
+    id: i64,
+    songs: usize,
+    active: bool,
+}
+
+async fn built_in_lists(
+    Member(user): Member,
+    party: AtTheParty,
+    State(state): State<AppState>,
+) -> ApiResult<Json<Vec<BuiltInList>>> {
+    let active = state
+        .jukebox_of(user.id)
+        .await
+        .lock()
+        .await
+        .active_playlist();
+    let mut lists = Vec::new();
+    for list in [BuiltIn::RecentlyAdded, BuiltIn::NeverPlayed] {
+        lists.push(BuiltInList {
+            list,
+            id: list.id(),
+            songs: list.songs(&state, &party).await?.len(),
+            active: active == Some(list.id()),
+        });
+    }
+    Ok(Json(lists))
+}
+
+#[derive(Serialize)]
+struct BuiltInSongs {
+    /// All of them; `tracks` has the first 200, or 200 of the never played
+    /// ones, different each time.
+    total: usize,
+    tracks: Vec<Track>,
+}
+
+async fn built_in_songs(
+    Member(_): Member,
+    party: AtTheParty,
+    State(state): State<AppState>,
+    Path(list): Path<BuiltIn>,
+) -> ApiResult<Json<BuiltInSongs>> {
+    use rand::seq::SliceRandom;
+    let mut ids = list.songs(&state, &party).await?;
+    let total = ids.len();
+    if list == BuiltIn::NeverPlayed {
+        ids.shuffle(&mut rand::rng());
+    }
+    ids.truncate(BUILT_IN_SHOWN);
+    Ok(Json(BuiltInSongs {
+        total,
+        tracks: state.store.tracks_by_ids(&ids).await?,
+    }))
+}
+
+/// Makes a built-in list what plays when the requests run out.
+async fn play_built_in(
+    Member(user): Member,
+    State(state): State<AppState>,
+    Path(list): Path<BuiltIn>,
+    Json(body): Json<Play>,
+) -> ApiResult<StatusCode> {
+    must_start_auto_mix(&state, &user).await?;
+    state
+        .jukebox_of(user.id)
+        .await
+        .lock()
+        .await
+        .play_playlist(list.id(), body.from_track_id)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

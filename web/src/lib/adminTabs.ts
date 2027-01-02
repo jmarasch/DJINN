@@ -214,7 +214,7 @@ export function isAdvancedTab(id: AdminTab): boolean {
 
 /** Sub-tabs shown only on the Advanced level, by section. */
 export const advancedSubtabs: Record<string, string[]> = {
-  smart: ['styles', 'schedule'],
+  smart: ['schedule'],
 }
 
 /** The sub-tabs of the sections that have them, as [id, name]. */

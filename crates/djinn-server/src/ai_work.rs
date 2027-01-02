@@ -644,9 +644,10 @@ struct Next {
     /// What the worker does; older workers don't say.
     #[serde(default)]
     role: Role,
-    /// It knows how to check lyrics ("verify"); older workers don't.
+    /// It can check lyrics ("verify"): it knows how, and can separate
+    /// vocals. Older workers, which listened without, don't say this.
     #[serde(default)]
-    verifies: bool,
+    checks: bool,
 }
 
 /// This computer runs two workers while it strips vocals: one separating
@@ -671,6 +672,9 @@ struct Job {
     prepare: bool,
     /// The song's audio is its isolated vocals already: listen as it is.
     vocals: bool,
+    /// Only this part of the song needs listening to, from and to in
+    /// milliseconds (checks; workers that don't know it listen to it all).
+    part: Option<(i64, i64)>,
 }
 
 #[derive(Serialize)]
@@ -1059,7 +1063,7 @@ async fn hand_out(state: &AppState, name: &str, asker: Asker, body: Next) -> Api
         None
     };
     let background = work_on && held.is_none();
-    let verifies = body.verifies && asker == Asker::Keyed && body.role != Role::Prepare;
+    let verifies = body.checks && asker == Asker::Keyed && body.role != Role::Prepare;
     let max_usize = body.max.clamp(1, BATCH_MAX);
     let max = i64::try_from(max_usize).unwrap_or(1);
     let listen = background && settings::flag(&state.store, WORK_NEW, true).await?;
@@ -1196,9 +1200,16 @@ async fn hand_out(state: &AppState, name: &str, asker: Asker, body: Next) -> Api
         }
         return Ok(nothing(if work_on || checking { held } else { None }));
     }
+    let mut parts = HashMap::new();
+    for job in jobs.iter().filter(|j| j.kind == "verify") {
+        if let Some(part) = crate::lyrics_verify::part(state, job).await? {
+            parts.insert(job.track_id, part);
+        }
+    }
     let jobs = jobs
         .into_iter()
         .map(|job| {
+            let part = parts.get(&job.track_id).copied();
             let vocals = job.track_id > 0
                 && !prepare
                 && job.kind != "verify"
@@ -1207,6 +1218,7 @@ async fn hand_out(state: &AppState, name: &str, asker: Asker, body: Next) -> Api
                 job,
                 prepare,
                 vocals,
+                part,
             }
         })
         .collect();
@@ -1551,7 +1563,7 @@ async fn checked(
     State(state): State<AppState>,
     UrlPath(id): UrlPath<i64>,
     Json(body): Json<crate::lyrics_verify::Heard>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Json<serde_json::Value>> {
     if state.store.lyrics_check_holder(id).await?.as_deref() != Some(name.as_str()) {
         return Err(ApiError::conflict(
             "that song isn't held by a worker any more",
@@ -1564,14 +1576,16 @@ async fn checked(
         .and_then(|t| t.duration_ms)
         .and_then(|d| u64::try_from(d).ok());
     let (elapsed_ms, failed) = (body.elapsed_ms, body.error.is_some());
-    crate::lyrics_verify::take(&state, id, body).await?;
-    record_seen(
-        &name,
-        if failed { Tally::Failed } else { Tally::Done },
-        elapsed_ms,
-        audio_ms,
-    );
-    Ok(StatusCode::NO_CONTENT)
+    let next = crate::lyrics_verify::take(&state, id, body).await?;
+    if next == crate::lyrics_verify::Next::Done {
+        record_seen(
+            &name,
+            if failed { Tally::Failed } else { Tally::Done },
+            elapsed_ms,
+            audio_ms,
+        );
+    }
+    Ok(Json(serde_json::json!({ "next": next })))
 }
 
 /// This computer's listener sends a song's isolated vocals (16 kHz mono

@@ -22,6 +22,7 @@ import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.common.images.WebImage
 import com.newterrastudios.djinn.go.DjinnApp
+import com.newterrastudios.djinn.go.data.isFolderId
 import com.newterrastudios.djinn.go.i18n.t
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +87,8 @@ class CastState(private val context: Context, private val player: PlayerState) {
 
     /** Starts looking for devices. Nothing happens without Play services. */
     fun start() {
+        // Casting has the TV fetch songs from the server.
+        if (app.offlineMode.blocks()) return
         if (cast == null) {
             CastContext.getSharedInstance(context, Executors.newSingleThreadExecutor())
                 .addOnSuccessListener { shared ->
@@ -126,10 +129,10 @@ class CastState(private val context: Context, private val player: PlayerState) {
         player.pauseForCast()
         scope.launch {
             try {
-                // Another server's kept songs only exist here, so there's nothing to send a TV.
-                val castable = items.filter { it.mediaId.toLongOrNull() != null }
+                // Another server's kept songs and the Music Folder's only exist here, so there's nothing to send a TV.
+                val castable = items.filter { item -> item.mediaId.toLongOrNull()?.let { !isFolderId(it) } == true }
                 if (castable.isEmpty()) {
-                    player.error = t("cast.other_server")
+                    player.error = t(if (items.first().mediaId.toLongOrNull() != null) "mf.no_cast" else "cast.other_server")
                     stop()
                     return@launch
                 }

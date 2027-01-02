@@ -15,18 +15,6 @@
   let reporting = $state<{ id: number; title: string } | null>(null)
   let viewing = $state<{ id: number; title: string } | null>(null)
 
-  async function sendToParty() {
-    if (!track) return
-    const song = track
-    close()
-    try {
-      const { outcome } = await api.goSendToParty(song.id)
-      toast(outcome === 'backed' ? t('gm.backed', { title: song.title }) : t('gm.sent', { title: song.title }))
-    } catch (e) {
-      toast(e instanceof Error ? e.message : t('gm.send_failed'), true)
-    }
-  }
-
   async function download() {
     if (!track) return
     const song = track
@@ -68,7 +56,6 @@
       {@render never('track', song.id, song.title)}
       {#if song.artist_id && song.artist}{@render never('artist', song.artist_id, song.artist)}{/if}
       {#if song.album_id && song.album}{@render never('album', song.album_id, song.album)}{/if}
-      <button onclick={sendToParty}>{t('menu.send_to_party')}</button>
       {#if app.me?.permissions?.downloads}<button onclick={download}>{t('menu.download')}</button>{/if}
       <button onclick={() => act(() => (reporting = { id: song.id, title: song.title }))}>{t('menu.report')}</button>
     </div>

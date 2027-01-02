@@ -97,6 +97,19 @@ WantedBy=multi-user.target
 UNIT
 ln -sf /etc/systemd/system/djinn-auto-updates.service "$root/etc/systemd/system/multi-user.target.wants/djinn-auto-updates.service"
 
+# Wi-Fi power saving off: a card that naps between packets answers seconds
+# late, too late for a node's sound. The rule covers every Wi-Fi card as it
+# appears (iw comes with the PC disc and Raspberry Pi OS); NetworkManager,
+# on a Pi, sets it again on each connection, so it's told too.
+install -d -m 755 "$root/etc/udev/rules.d" "$root/etc/NetworkManager/conf.d"
+cat > "$root/etc/udev/rules.d/99-djinn-wifi.rules" <<'RULE'
+ACTION=="add", SUBSYSTEM=="net", ENV{DEVTYPE}=="wlan", RUN+="/usr/sbin/iw dev $name set power_save off"
+RULE
+cat > "$root/etc/NetworkManager/conf.d/djinn-wifi.conf" <<'NM'
+[connection]
+wifi.powersave = 2
+NM
+
 cat > "$root/etc/tmpfiles.d/djinn.conf" <<'TMP'
 d /run/issue.d 0755 root root -
 f /run/issue.d/djinn.issue 0644 djinn djinn -

@@ -87,7 +87,7 @@ download a backup before using one (there's a link under each button).
   it is again, in the background.
 - **Let the AI Listen Again:** the AI listens to every song again.
 - **Clear Play and Request History:** forgets every play and request, and
-  what the auto mix learned, for every party style.
+  what the auto mix learned, for every party mode.
 - **Reset Settings:** puts the rules, sound, smart play, AI and update
   options back to their defaults. Accounts, music folders, playlists,
   speakers, casts and online service details stay.

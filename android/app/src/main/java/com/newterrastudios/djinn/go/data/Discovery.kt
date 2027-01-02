@@ -174,13 +174,19 @@ internal fun announcedAs(servers: List<FoundServer>, id: String): FoundServer? =
  * follows it there. Only servers with a pinned certificate move: the new
  * address still has to present that certificate before anything is sent.
  */
-class ServerSeeker(private val context: Context, private val account: Account) {
+class ServerSeeker(
+    private val context: Context,
+    private val account: Account,
+    /** False in offline mode, when nothing may be sent. */
+    private val allowed: () -> Boolean,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     @Volatile
     private var lastLook = 0L
 
     /** Any thread. Looks at most every SEEK_EVERY_MS. */
     fun lost() {
+        if (!allowed()) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastLook < SEEK_EVERY_MS) return
         lastLook = now
@@ -195,6 +201,7 @@ class ServerSeeker(private val context: Context, private val account: Account) {
             }
             finder.stop()
             val found = heard?.let { announcedAs(it, id) } ?: return@launch
+            if (!allowed()) return@launch
             Log.i(TAG, "${current.name ?: id} is at ${found.address} now")
             account.followIfSame(id, found.address)
         }

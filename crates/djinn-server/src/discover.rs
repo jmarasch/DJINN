@@ -128,6 +128,7 @@ struct Discover {
 
 async fn discover(
     CurrentUser(user): CurrentUser,
+    party: crate::party_modes::AtTheParty,
     State(state): State<AppState>,
 ) -> ApiResult<Json<Discover>> {
     // The shelves change as often as the admin chose: every visit, or every so many minutes.
@@ -144,7 +145,7 @@ async fn discover(
         usize::try_from(djinn_store::now_ms() / (minutes * 60_000)).unwrap_or(0)
     };
 
-    let genres = crate::smart::top_genres(&state, 18)
+    let genres = crate::smart::top_genres(&state, 18, &party)
         .into_iter()
         .map(|(name, songs)| GenreChip { name, songs })
         .collect();
@@ -155,7 +156,12 @@ async fn discover(
         let mut played = state.store.go_history(user.id, 0, 600).await?;
         played.extend(state.store.requested_history(user.id, 600).await?);
         played.sort_by_key(|p| std::cmp::Reverse(p.played_at));
-        played.into_iter().take(600).map(|p| p.track).collect()
+        played
+            .into_iter()
+            .take(600)
+            .map(|p| p.track)
+            .filter(|t| party.song(t.id))
+            .collect()
     };
     let mut dice = Dice::new(seed);
     let listen_again: Vec<Track> = {
@@ -175,19 +181,29 @@ async fn discover(
         dice.some(spread, usize::try_from(SHELF).unwrap_or(14))
     };
 
-    let new_albums = state
+    // Looks further while a party mode hides some of them.
+    let further = if party.0.is_some() { SHELF * 8 } else { SHELF };
+    let shelf = usize::try_from(SHELF).unwrap_or(14);
+    let mut new_albums = state
         .store
-        .albums_page_filtered(AlbumSort::Added, AlbumFilter::All, 0, SHELF)
+        .albums_page_filtered(AlbumSort::Added, AlbumFilter::All, 0, further)
         .await?
         .items;
-    let popular_songs = state
+    new_albums.retain(|a| party.album(a.id));
+    new_albums.truncate(shelf);
+    let mut popular_songs = state
         .store
-        .tracks_page_filtered(TrackSort::Popular, LyricsFilter::All, 0, SHELF)
+        .tracks_page_filtered(TrackSort::Popular, LyricsFilter::All, 0, further)
         .await?
         .items;
+    party.tracks(&mut popular_songs);
+    popular_songs.truncate(shelf);
 
     // A different favorite artist each time, and the artists most like them.
-    let liked = state.store.liked(user.id).await?;
+    let mut liked = state.store.liked(user.id).await?;
+    party.tracks(&mut liked.tracks);
+    liked.albums.retain(|a| party.album(a.id));
+    liked.artists.retain(|a| party.artist(a.id));
     let because = match liked
         .artists
         .get(seed.checked_rem(liked.artists.len()).unwrap_or(0))
@@ -195,6 +211,7 @@ async fn discover(
         Some(artist) => {
             let ids: Vec<i64> = crate::smart::similar_artist_ids(&state, artist.id)
                 .into_iter()
+                .filter(|id| party.artist(*id))
                 .take(usize::try_from(SHELF).unwrap_or(14))
                 .collect();
             let similar = state.store.artists_by_ids(&ids).await?;
@@ -213,11 +230,13 @@ async fn discover(
         .await?;
     let room = (artists.total - SHELF).max(1);
     let offset = i64::try_from(seed).unwrap_or(0).wrapping_mul(7919) % room;
-    let explore = state
+    let mut explore = state
         .store
-        .artists_page_filtered(ArtistSort::Name, show, offset, SHELF)
+        .artists_page_filtered(ArtistSort::Name, show, offset, further)
         .await?
         .items;
+    party.artists(&mut explore);
+    explore.truncate(shelf);
 
     // The speed dial: favorites first, a few at a time that change, then fillers.
     let mut speed_dial: Vec<Dial> = Vec::new();
@@ -293,7 +312,8 @@ async fn discover(
         if let Some(artist) = track.artist_id {
             artist_plays.entry(artist).or_insert((0, track)).0 += 1;
         }
-        for genre in genres_of.get(&track.id).into_iter().flatten().take(2) {
+        let genres = genres_of.get(&track.id).into_iter().flatten();
+        for genre in genres.take(2).filter(|g| party.genre(g)) {
             genre_plays.entry(genre.clone()).or_insert((0, track)).0 += 1;
         }
     }
@@ -332,7 +352,7 @@ async fn discover(
         .await?
         .items;
     let mut by_decade: HashMap<i64, Vec<Album>> = HashMap::new();
-    for album in years {
+    for album in years.into_iter().filter(|a| party.album(a.id)) {
         if let Some(year) = album.year.filter(|y| *y > 1900) {
             by_decade.entry(year / 10 * 10).or_default().push(album);
         }
@@ -354,9 +374,10 @@ async fn discover(
         });
     }
     // More of a genre.
-    let genre_pool = crate::smart::top_genres(&state, 20);
+    let genre_pool = crate::smart::top_genres(&state, 20, &party);
     if let Some((genre, _)) = genre_pool.get(dice.below(genre_pool.len())) {
-        let ids = crate::smart::genre_song_ids(&state, genre, 80).await;
+        let mut ids = crate::smart::genre_song_ids(&state, genre, 80).await;
+        ids.retain(|id| party.song(*id));
         let songs = state
             .store
             .tracks_by_ids(&dice.some(ids, shelf_len))
@@ -375,6 +396,7 @@ async fn discover(
     if let Some((id, (_, track))) = top_artists.get(dice.below(top_artists.len().min(6))) {
         let similar_ids: Vec<i64> = crate::smart::similar_artist_ids(&state, *id)
             .into_iter()
+            .filter(|id| party.artist(*id))
             .take(shelf_len)
             .collect();
         let artists = state.store.artists_by_ids(&similar_ids).await?;
@@ -390,7 +412,8 @@ async fn discover(
     }
     // Songs like one you played.
     if let Some(track) = history.get(dice.below(history.len().min(40))) {
-        let similar_ids = crate::smart::similar_track_ids(&state, track.id, shelf_len);
+        let mut similar_ids = crate::smart::similar_track_ids(&state, track.id, shelf_len);
+        similar_ids.retain(|id| party.song(*id));
         let songs = state.store.tracks_by_ids(&similar_ids).await?;
         if !songs.is_empty() {
             candidates_more.push(Shelf {

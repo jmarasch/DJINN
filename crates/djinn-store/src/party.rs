@@ -1,6 +1,7 @@
-//! Party styles: separate memories of what each kind of party liked
-//! ("Halloween", "Family BBQ"). One style is in use at a time; requests and
-//! plays count toward it as they're recorded.
+//! Party styles, which the app calls party modes: separate memories of what
+//! each kind of party liked ("Halloween", "Family BBQ"). One style is in use
+//! at a time; requests and plays count toward it as they're recorded. What a
+//! mode leans into and bans is in `party_modes`.
 
 use serde::Serialize;
 use sqlx::FromRow;
@@ -9,6 +10,8 @@ use crate::{now_ms, Result, Store, StoreError};
 
 /// Setting: the style in use.
 pub const PARTY_STYLE: &str = "party_style";
+/// The style in use while no party mode is on ("Everyday").
+pub const EVERYDAY_STYLE: i64 = 1;
 
 /// The style requests and plays count toward right now, for the history
 /// inserts: `NULL` if the setting names a style that's gone.
@@ -28,6 +31,11 @@ pub struct PartyStyle {
     pub requests: i64,
     pub plays: i64,
     pub created_at: i64,
+    /// Percent of the mode's own mix that comes from what it leans into.
+    pub lean_share: i64,
+    /// How many things it leans into and bans.
+    pub leans: i64,
+    pub bans: i64,
 }
 
 /// What parties of one style did with a song.
@@ -44,17 +52,21 @@ pub struct SongHistory {
 
 #[derive(Debug, thiserror::Error)]
 pub enum PartyStyleError {
-    #[error("there's already a style with that name")]
+    #[error("there's already a party mode with that name")]
     NameTaken,
-    #[error("that style is in use; use another one first")]
+    #[error("that party mode is on; turn it off first")]
     InUse,
+    #[error("everyday learning can be cleared, not deleted")]
+    Everyday,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
 macro_rules! style_select {
     () => {
-        "SELECT s.id, s.name, s.created_at, \
+        "SELECT s.id, s.name, s.created_at, s.lean_share, \
+                (SELECT count(*) FROM party_mode_rules m WHERE m.style_id = s.id AND m.lean = 1) AS leans, \
+                (SELECT count(*) FROM party_mode_rules m WHERE m.style_id = s.id AND m.lean = 0) AS bans, \
                 (SELECT count(*) FROM request_events r WHERE r.style_id = s.id) AS requests, \
                 (SELECT count(*) FROM play_events p WHERE p.style_id = s.id) AS plays \
          FROM party_styles s"
@@ -155,11 +167,14 @@ impl Store {
         Ok(found)
     }
 
-    /// Deletes a style and what it learned. The style in use can't be
-    /// deleted. Returns false if there's no such style.
+    /// Deletes a style and what it learned. The style in use and the
+    /// everyday one can't be deleted. Returns false if there's no such style.
     pub async fn delete_party_style(&self, id: i64) -> Result<bool, PartyStyleError> {
         if self.active_party_style().await? == Some(id) {
             return Err(PartyStyleError::InUse);
+        }
+        if id == EVERYDAY_STYLE {
+            return Err(PartyStyleError::Everyday);
         }
         // Its events' style_id goes back to NULL (ON DELETE SET NULL).
         let result = sqlx::query("DELETE FROM party_styles WHERE id = ?")

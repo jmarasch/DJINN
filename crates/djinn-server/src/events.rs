@@ -42,6 +42,12 @@ pub enum ServerEvent {
     Address {
         url: String,
     },
+    /// A party mode was turned on, changed or turned off (none when off):
+    /// lists hide what it bans.
+    PartyMode {
+        id: Option<i64>,
+        name: Option<String>,
+    },
     /// The house's default language changed (Admin > System); empty is
     /// each device's own.
     Language {
@@ -68,6 +74,7 @@ impl ServerEvent {
             Self::IdentifyStatus(_) => "identify_status",
             Self::Lyrics(_) => "lyrics",
             Self::Address { .. } => "address",
+            Self::PartyMode { .. } => "party_mode",
             Self::Language { .. } => "language",
         }
     }

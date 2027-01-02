@@ -9,7 +9,6 @@
   import { locale, t } from './i18n.svelte'
   import type { AiHelper, AiListenerStatus, AiWorkStatus } from './types'
   import { aiWhy } from './nodeInfo'
-  import LyricsVerify from './LyricsVerify.svelte'
 
   let work = $state<AiWorkStatus | null>(null)
   let listener = $state<AiListenerStatus | null>(null)
@@ -449,8 +448,6 @@
     </details>
   {/if}
 </section>
-
-<LyricsVerify />
 
 <style>
   .chips {

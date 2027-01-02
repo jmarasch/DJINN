@@ -47,7 +47,7 @@ pub(crate) fn queue_error(err: QueueError) -> ApiError {
             | AddRequestError::QueueFull(_)),
         ) => ApiError::conflict(e.to_string()),
         QueueError::NothingPlaying | QueueError::SkipResting => ApiError::conflict(err.to_string()),
-        QueueError::NotYours | QueueError::SkipVotesOff => {
+        QueueError::NotYours | QueueError::SkipVotesOff | QueueError::NotAtThisParty => {
             ApiError::new(StatusCode::FORBIDDEN, err.to_string())
         }
         QueueError::Add(AddRequestError::Store(e)) | QueueError::Store(e) => e.into(),
@@ -216,7 +216,7 @@ async fn pause(AdminUser(admin): AdminUser, State(state): State<AppState>) -> St
 }
 
 /// Ends the party in every room: the request queues empty, the auto mix
-/// switches off and the music stops, leaving the house idle (not paused) so
+/// and the party mode switch off and the music stops, leaving the house idle (not paused) so
 /// background work and the nodes' AI help can run.
 async fn end_party(
     AdminUser(admin): AdminUser,
@@ -227,6 +227,7 @@ async fn end_party(
     for jukebox in state.all_jukeboxes() {
         jukebox.lock().await.end_party().await?;
     }
+    crate::party_modes::stop(&state).await?;
     // Nobody's searching now: free the AI reader's memory until someone does.
     crate::reader::rest(&state, "the party ended").await;
     Ok(StatusCode::NO_CONTENT)

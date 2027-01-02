@@ -277,6 +277,7 @@ fn to_save(server_id: &str, song: SharedSong, version: String) -> Option<LinkedS
         their_id: song.id,
         version,
         track: ScannedTrack {
+            audio_mark: None,
             path: format!("{LINKED_PATH_PREFIX}{server_id}/{}", song.path),
             size: song.size,
             mtime: song.mtime,

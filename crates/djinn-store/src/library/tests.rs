@@ -1532,3 +1532,45 @@ async fn songs_show_their_lyrics_and_can_be_picked_by_them() {
         (2, "B Words")
     );
 }
+
+#[tokio::test]
+async fn built_in_lists_hold_the_newest_and_the_never_played() {
+    use crate::{PlaySource, Role, MAIN_ROOM};
+    let store = Store::open_in_memory().await.unwrap();
+    let mut songs = vec![
+        scanned("/m/1.flac", "One", "Abba", "Arrival"),
+        scanned("/m/2.flac", "Two", "Abba", "Arrival"),
+        scanned("/m/3.flac", "Three", "Zappa", "Apostrophe"),
+        scanned("/m/4.flac", "Old", "Cher", "Believe"),
+    ];
+    songs[0].track_no = Some(1);
+    songs[1].track_no = Some(2);
+    store.save_scanned(&songs).await.unwrap();
+    for (path, at) in [("1", 3000), ("2", 2000), ("3", 2500), ("4", 1000)] {
+        sqlx::query("UPDATE tracks SET added_at = ? WHERE path = '/m/' || ? || '.flac'")
+            .bind(at)
+            .bind(path)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+    }
+    let titles = |ids: Vec<i64>| {
+        let store = store.clone();
+        async move {
+            let tracks = store.tracks_by_ids(&ids).await.unwrap();
+            tracks.into_iter().map(|t| t.title).collect::<Vec<_>>()
+        }
+    };
+    // The newest album first, its songs together and in order.
+    let newest = store.recently_added_ids(3).await.unwrap();
+    assert_eq!(titles(newest.clone()).await, ["One", "Two", "Three"]);
+
+    let user = store.create_user("bo", "h", Role::User).await.unwrap().id;
+    store
+        .start_play_event(MAIN_ROOM, newest[0], PlaySource::Pool, None)
+        .await
+        .unwrap();
+    store.record_go_play(user, newest[2], 60_000).await.unwrap();
+    let never = store.never_played_ids().await.unwrap();
+    assert_eq!(titles(never).await, ["Two", "Old"]);
+}

@@ -69,6 +69,7 @@
         }
         const status = await api.bootstrapStatus()
         mains = status.mains ?? []
+        address = status.address ?? null
         if (onScreen && !status.needed) location.replace('/tv')
       } catch {
         // Restarting; the next look finds out.
@@ -155,7 +156,7 @@
         <b>{t('setup.node')}</b><br /><span class="small">{t('setup.node_note')}</span>
       </button>
     </div>
-    {#if onScreen && address}
+    {#if onScreen && address && !address.includes('://127.')}
       <p class="muted">{t('setup.no_keyboard', { address: `${address}/setup` })}</p>
     {/if}
   </div>

@@ -17,7 +17,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use djinn_library::lyrics_check::{self as check, Sign, Verdict};
-use djinn_store::{AiHeld, AiJob, CheckedLyrics, LyricsCheck, LyricsCheckCounts, WrongLyrics};
+use djinn_store::{
+    AiHeld, AiJob, CheckedLyrics, LyricsCheck, LyricsCheckCounts, RightLyrics, WrongLyrics,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AdminUser;
@@ -26,10 +28,16 @@ use crate::problems_api::csv_cell;
 use crate::settings;
 use crate::state::AppState;
 
-/// Setting key: check lyrics in the background; off unless "1".
+/// Setting key: a check is under way. Set by Start Checking, cleared by Pause
+/// Checking and once nothing is left ([`finish_if_done`]).
 pub const ON: &str = "lyrics_verify";
 /// Setting key: check every song, not only the ones that look odd.
 pub const ALL: &str = "lyrics_verify_all";
+
+/// Setting key: how much of each song to listen to, in percent. The rest is
+/// only heard when the part doesn't settle it.
+pub const PART: &str = "lyrics_verify_part";
+pub const PART_DEFAULT: i64 = 33;
 
 /// Songs read at a time while looking for signs.
 const PAGE: i64 = 2_000;
@@ -81,6 +89,42 @@ pub async fn claim(
         .await?)
 }
 
+/// Ends the check once every song asked for has been listened to. Songs added
+/// later wait for the next time someone starts one.
+pub async fn finish_if_done(state: &AppState) -> anyhow::Result<()> {
+    if !is_on(state).await? || LOOKING.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let left = state
+        .store
+        .lyrics_checks_waiting(true, odd_only(state).await?, HELD_MS)
+        .await?;
+    let held = state
+        .store
+        .lyrics_checks_held(djinn_store::now_ms() - HELD_MS)
+        .await?;
+    if !left && held.is_empty() {
+        settings::set_flag(&state.store, ON, false).await?;
+        tracing::info!("lyrics check finished");
+    }
+    Ok(())
+}
+
+/// The part of a song its check needs to hear, from and to in milliseconds;
+/// None for all of it.
+pub async fn part(state: &AppState, job: &AiJob) -> anyhow::Result<Option<(i64, i64)>> {
+    let percent = settings::number(&state.store, PART, PART_DEFAULT).await?;
+    if percent >= 100 {
+        return Ok(None);
+    }
+    let synced = state
+        .store
+        .lyrics(job.track_id)
+        .await?
+        .and_then(|l| l.synced);
+    Ok(check::part_of(job.duration_ms, percent, synced.as_deref()))
+}
+
 /// What a worker heard, or why it couldn't listen.
 #[derive(Deserialize)]
 pub struct Heard {
@@ -96,6 +140,13 @@ pub struct Heard {
     model: Option<String>,
     #[serde(default)]
     pub elapsed_ms: Option<u64>,
+    /// It only listened to the part it was told to.
+    #[serde(default)]
+    part: bool,
+    /// It listened to the music as it is, its vocals not separated: quick,
+    /// but it mishears and misses a lot.
+    #[serde(default)]
+    quick: bool,
     #[serde(default)]
     pub error: Option<String>,
 }
@@ -103,20 +154,50 @@ pub struct Heard {
 static LISTENED: AtomicU64 = AtomicU64::new(0);
 static LISTENED_MS: AtomicU64 = AtomicU64::new(0);
 
-/// Compares what was heard with the song's lyrics and keeps the verdict.
-pub async fn take(state: &AppState, id: i64, body: Heard) -> anyhow::Result<()> {
+/// What a worker does next with the song it listened to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Next {
+    /// The song is settled, or as settled as it gets.
+    Done,
+    /// Separate the vocals and listen again.
+    Isolate,
+    /// Listen to the whole song.
+    Whole,
+}
+
+/// Compares what was heard with the song's lyrics and keeps the verdict, or
+/// asks for a closer listen: a quick one only ever settles that lyrics are
+/// right, and part of a song only when it matches or nothing does.
+pub async fn take(state: &AppState, id: i64, body: Heard) -> anyhow::Result<Next> {
     if let Some(error) = &body.error {
         let error: String = error.chars().take(200).collect();
         state.store.fail_lyrics_check(id, &error).await?;
-        return Ok(());
+        return Ok(Next::Done);
     }
     let Some(plain) = state.store.lyrics(id).await?.and_then(|l| l.plain) else {
         // Removed while it was being listened to; its row went with them.
-        return Ok(());
+        return Ok(Next::Done);
     };
     let heard: String = body.heard.chars().take(MAX_HEARD).collect();
     let found = check::compare(&plain, &heard);
-    let verdict = check::judge(&found, body.sure_pct, body.instrumental);
+    if let Some(ms) = body.elapsed_ms {
+        LISTENED_MS.fetch_add(ms, Ordering::Relaxed);
+    }
+    let settled = check::judge_part(&found, body.sure_pct, body.instrumental);
+    let verdict = if body.quick {
+        match settled {
+            Some(Verdict::Right) => Verdict::Right,
+            _ => return Ok(Next::Isolate),
+        }
+    } else if body.part {
+        match settled {
+            Some(verdict) => verdict,
+            None => return Ok(Next::Whole),
+        }
+    } else {
+        check::judge(&found, body.sure_pct, body.instrumental)
+    };
     let count = |n: usize| i64::try_from(n).unwrap_or(i64::MAX);
     let short = |t: &Option<String>| {
         t.as_ref()
@@ -143,13 +224,12 @@ pub async fn take(state: &AppState, id: i64, body: Heard) -> anyhow::Result<()> 
     if matches!(verdict, Verdict::Wrong | Verdict::NoSinging) {
         tracing::info!(track_id = id, verdict = verdict.as_str(), "lyrics flagged");
     }
-    if let Some(ms) = body.elapsed_ms {
-        LISTENED_MS.fetch_add(ms, Ordering::Relaxed);
-        if (LISTENED.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(RETUNE_EVERY) {
-            retune(state).await?;
-        }
+    if body.elapsed_ms.is_some()
+        && (LISTENED.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(RETUNE_EVERY)
+    {
+        retune(state).await?;
     }
-    Ok(())
+    Ok(Next::Done)
 }
 
 // --- What the signs mean ---
@@ -321,8 +401,13 @@ struct SignView {
 struct Status {
     on: bool,
     all: bool,
+    /// How much of each song is listened to, in percent.
+    part: i64,
     /// The listener is installed on this computer, or another one helps.
     ready: bool,
+    /// It's installed here without what separates vocals, which checking
+    /// needs, and no other computer helps.
+    needs_vocals: bool,
     running: bool,
     held: Option<crate::background::Held>,
     counts: LyricsCheckCounts,
@@ -349,11 +434,16 @@ async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<S
         })
         .collect();
     signs.sort_by_key(|s| std::cmp::Reverse(s.chance));
+    let dir = crate::ai_listener::dir(&state);
+    let others = crate::ai_work::has_other_keys(&state).await?;
     Ok(Json(Status {
+        needs_vocals: crate::ai_listener::installed(&dir)
+            && !crate::ai_listener::can_isolate(&dir)
+            && !others,
         on: is_on(&state).await?,
         all: !odd_only(&state).await?,
-        ready: crate::ai_listener::installed(&crate::ai_listener::dir(&state))
-            || crate::ai_work::has_other_keys(&state).await?,
+        part: settings::number(&state.store, PART, PART_DEFAULT).await?,
+        ready: crate::ai_listener::installed(&dir) || others,
         running: crate::ai_listener::is_running(),
         held: crate::background::held(&state).await,
         counts: state.store.lyrics_check_counts().await?,
@@ -370,6 +460,8 @@ async fn status(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json<S
 struct Choice {
     on: bool,
     all: bool,
+    #[serde(default)]
+    part: Option<i64>,
 }
 
 async fn put_settings(
@@ -378,6 +470,12 @@ async fn put_settings(
     Json(body): Json<Choice>,
 ) -> ApiResult<StatusCode> {
     let was_on = is_on(&state).await?;
+    if let Some(part) = body.part {
+        if !(10..=100).contains(&part) {
+            return Err(ApiError::bad_request("10 to 100 percent of each song"));
+        }
+        state.store.set_setting(PART, &part.to_string()).await?;
+    }
     settings::set_flag(&state.store, ON, body.on).await?;
     settings::set_flag(&state.store, ALL, body.all).await?;
     if body.on && !was_on {
@@ -461,6 +559,10 @@ struct ReportAsk {
 
 const README: &str = "Songs whose lyrics are not the song's own words, found by DJINN.\r\n\
 \r\n\
+To fix them with DJINN: Library Editor, Library Problems, Open Fix Report, and\r\n\
+choose this zip as it is. DJINN shows what it would take out before it changes anything.\r\n\
+\r\n\
+djinn-report.json What DJINN reads: the wrong lyrics, and the songs whose lyrics are right.\r\n\
 wrong-lyrics.csv  The list, for a spreadsheet: each song's file, what is wrong, and where\r\n\
                   the lyrics came from.\r\n\
 lyrics            The lyrics each song has now, as .lrc files laid out like the music folders.\r\n\
@@ -477,8 +579,9 @@ async fn report(
     Query(ask): Query<ReportAsk>,
 ) -> ApiResult<Response> {
     let songs = state.store.wrong_lyrics(ask.odd).await?;
+    let right = state.store.right_lyrics().await?;
     let roots = crate::folders::library_roots(&state).await?;
-    let zip = tokio::task::spawn_blocking(move || report_zip(&songs, &roots)).await??;
+    let zip = tokio::task::spawn_blocking(move || report_zip(&songs, &right, &roots)).await??;
     Ok((
         [
             (header::CONTENT_TYPE, "application/zip"),
@@ -529,12 +632,96 @@ fn sign_words(signs: &str) -> String {
         .join("; ")
 }
 
-fn report_zip(songs: &[WrongLyrics], roots: &[std::path::PathBuf]) -> anyhow::Result<Vec<u8>> {
+/// The report's name for itself, in its JSON.
+pub const REPORT: &str = "djinn-lyrics-report";
+
+/// The report as another DJINN reads it (`lyrics_files`).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Report {
+    pub kind: String,
+    pub version: u32,
+    /// When it was made, Unix ms.
+    pub made_at: i64,
+    pub songs: Vec<ReportSong>,
+}
+
+/// One song's lyrics and the verdict on them.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReportSong {
+    /// Under its music folder's name, with `/` between folders.
+    pub file: String,
+    pub title: String,
+    #[serde(default)]
+    pub artist: Option<String>,
+    #[serde(default)]
+    pub album: Option<String>,
+    #[serde(default)]
+    pub duration_ms: Option<i64>,
+    /// The lyrics aren't the song's (else they are).
+    pub wrong: bool,
+    /// A person said so, not only the listener.
+    #[serde(default)]
+    pub by_hand: bool,
+    /// The fingerprint of the words (`djinn_store::words_key`).
+    pub words: String,
+    /// The words themselves, for wrong ones.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+fn report_of(wrong: &[WrongLyrics], right: &[RightLyrics], roots: &[std::path::PathBuf]) -> Report {
+    let file = |path: &str| crate::editor_api::relative(roots, path).replace('\\', "/");
+    let wrong = wrong
+        .iter()
+        // Ones that only look odd are for a person to look at.
+        .filter(|s| s.reviewed.as_deref().or(s.verdict.as_deref()) == Some("wrong"))
+        .filter_map(|s| {
+            let plain = s.plain.as_deref()?;
+            Some(ReportSong {
+                file: file(&s.path),
+                title: s.title.clone(),
+                artist: s.artist.clone(),
+                album: s.album.clone(),
+                duration_ms: s.duration_ms,
+                wrong: true,
+                by_hand: s.reviewed.is_some(),
+                words: djinn_store::words_key(plain)?,
+                text: Some(plain.to_owned()),
+            })
+        });
+    let right = right.iter().filter_map(|s| {
+        Some(ReportSong {
+            file: file(&s.path),
+            title: s.title.clone(),
+            artist: s.artist.clone(),
+            album: s.album.clone(),
+            duration_ms: s.duration_ms,
+            wrong: false,
+            by_hand: false,
+            words: djinn_store::words_key(&s.plain)?,
+            text: None,
+        })
+    });
+    Report {
+        kind: REPORT.into(),
+        version: 1,
+        made_at: djinn_store::now_ms(),
+        songs: wrong.chain(right).collect(),
+    }
+}
+
+fn report_zip(
+    songs: &[WrongLyrics],
+    right: &[RightLyrics],
+    roots: &[std::path::PathBuf],
+) -> anyhow::Result<Vec<u8>> {
     use zip::write::SimpleFileOptions;
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     zip.start_file("README.txt", options)?;
     zip.write_all(README.as_bytes())?;
+    zip.start_file("djinn-report.json", options)?;
+    zip.write_all(&serde_json::to_vec(&report_of(songs, right, roots))?)?;
     // The mark spreadsheets need to read accents.
     let mut csv = String::from(
         "\u{feff}file,artist,title,album,what is wrong,lyrics from,odd about the text,words in the lyrics,words heard,in common %,how sure of the words heard %,language heard\r\n",
@@ -590,7 +777,7 @@ mod tests {
     use djinn_store::{NewLyrics, ProblemKind, Role, ScannedTrack};
 
     const OWN: &str = "The kettle sings at half past nine\nI hang the washing on the line\nAnd every sheet's a little sail\nThat's bound for somewhere past the rail\nAnd nobody asks me where I've been";
-    const OTHER: &str = "Seven engines in the yard tonight\nBurning diesel under yellow light\nMy brother counts the wagons as they go\nHe never tells me what the numbers show";
+    const OTHER: &str = "Seven engines in the yard tonight\nBurning diesel under yellow light\nMy brother counts the wagons as they go\nHe never tells me what the numbers show\nRoll on, roll on, you heavy iron train\nAnd bring my sister home to me again";
 
     async fn library(songs: &[(&str, &str)]) -> (AppState, Vec<i64>) {
         let state = AppState::for_tests().await;
@@ -627,8 +814,66 @@ mod tests {
             language: Some("en".into()),
             model: Some("test".into()),
             elapsed_ms: None,
+            part: false,
+            quick: false,
             error: None,
         }
+    }
+
+    #[tokio::test]
+    async fn part_of_a_song_settles_it_or_all_of_it_is_heard() {
+        let (state, ids) =
+            library(&[("Garden Wall", OWN), ("Iron Train", OWN), ("Sail", OWN)]).await;
+        find_signs(&state).await.unwrap();
+        let part = |text: &str| Heard {
+            part: true,
+            ..heard(text)
+        };
+        assert_eq!(take(&state, ids[0], part(OWN)).await.unwrap(), Next::Done);
+        // A quick listen never makes lyrics wrong.
+        let quick = Heard {
+            quick: true,
+            ..part(OTHER)
+        };
+        assert_eq!(take(&state, ids[1], quick).await.unwrap(), Next::Isolate);
+        assert_eq!(take(&state, ids[1], part(OTHER)).await.unwrap(), Next::Done);
+        // One line of it: not settled, so everything is heard.
+        let some = part(&format!("{OTHER} and every sheet's a little sail"));
+        assert_eq!(take(&state, ids[2], some).await.unwrap(), Next::Whole);
+        let said = |id| {
+            let store = state.store.clone();
+            async move { store.lyrics_check(id).await.unwrap().unwrap().verdict }
+        };
+        assert_eq!(said(ids[0]).await.as_deref(), Some("right"));
+        assert_eq!(said(ids[1]).await.as_deref(), Some("wrong"));
+        assert_eq!(said(ids[2]).await, None);
+        let job = state
+            .store
+            .claim_lyrics_check("w", true, false, 1000)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(job.track_id, ids[2]);
+        // A third of the song, unless told otherwise.
+        let (from, to) = super::part(&state, &job).await.unwrap().unwrap();
+        assert_eq!(to - from, 66_000);
+    }
+
+    #[tokio::test]
+    async fn a_check_ends_by_itself_once_nothing_is_left() {
+        let (state, ids) = library(&[("Garden Wall", OWN)]).await;
+        find_signs(&state).await.unwrap();
+        settings::set_flag(&state.store, ON, true).await.unwrap();
+        settings::set_flag(&state.store, ALL, true).await.unwrap();
+        finish_if_done(&state).await.unwrap();
+        assert!(is_on(&state).await.unwrap(), "a song is waiting");
+        let job = claim(&state, "w", true, HELD_MS).await.unwrap().unwrap();
+        assert_eq!(job.track_id, ids[0]);
+        finish_if_done(&state).await.unwrap();
+        assert!(is_on(&state).await.unwrap(), "it's being listened to");
+        take(&state, ids[0], heard(OWN)).await.unwrap();
+        finish_if_done(&state).await.unwrap();
+        assert!(!is_on(&state).await.unwrap());
     }
 
     #[tokio::test]
@@ -672,7 +917,7 @@ mod tests {
         find_signs(&state).await.unwrap();
         take(&state, ids[0], heard(OTHER)).await.unwrap();
         let songs = state.store.wrong_lyrics(false).await.unwrap();
-        let bytes = report_zip(&songs, &[std::path::PathBuf::from("/m")]).unwrap();
+        let bytes = report_zip(&songs, &[], &[std::path::PathBuf::from("/m")]).unwrap();
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let mut read = |name: &str| {
             let mut text = String::new();

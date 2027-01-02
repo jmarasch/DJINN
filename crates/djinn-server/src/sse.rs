@@ -235,6 +235,7 @@ async fn snapshot(state: &AppState, room: i64) -> anyhow::Result<Vec<ServerEvent
     };
     events.push(ServerEvent::OutputStatus(output));
     events.push(ServerEvent::Mood(mood));
+    events.push(crate::party_modes::event(state));
     events.push(ServerEvent::QueueChanged(state.store.queue(room).await?));
     events.push(ServerEvent::ArtistLookup(
         crate::library_api::lookup_status(state),

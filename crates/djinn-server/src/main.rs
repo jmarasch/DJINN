@@ -22,6 +22,7 @@ mod ai_work;
 mod api;
 mod appearance;
 mod audio_api;
+mod audio_marks;
 mod auth;
 mod background;
 mod backup;
@@ -67,6 +68,7 @@ mod link_reports;
 mod links;
 mod logs;
 mod lyrics;
+mod lyrics_files;
 mod lyrics_import;
 mod lyrics_verify;
 mod milkdrop;
@@ -80,6 +82,7 @@ mod node_mode;
 mod node_offline;
 mod nodes;
 mod party_api;
+mod party_modes;
 mod pinned;
 mod player_api;
 mod playlist_api;
@@ -407,6 +410,9 @@ async fn run() -> anyhow::Result<()> {
     link_files::start(state.clone());
     link_copies::start(state.clone());
     duplicates::refresh(&state);
+    if let Err(e) = party_modes::load(&state).await {
+        tracing::error!(error = %format!("{e:#}"), "loading the party mode failed");
+    }
     // A player for each room playing its own music.
     if let Err(e) = rooms_rt::sync(&state).await {
         tracing::error!(error = %format!("{e:#}"), "starting the rooms failed");
@@ -524,6 +530,7 @@ async fn run() -> anyhow::Result<()> {
     schedule::start(state.clone());
     lyrics::start(&state);
     mp3_check::start(&state);
+    audio_marks::start(&state);
     genre_groups::reload(&state).await;
     ai_listener::resume(&state).await;
     ai_listener::watch(state.clone());

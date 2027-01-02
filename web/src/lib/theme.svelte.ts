@@ -15,11 +15,17 @@ function stored(): ThemeMode {
 
 export const theme = $state({ mode: stored() })
 
+/** A DJINN box's own screen (the kiosk opens its pages with ?screen=1) is
+ * always dark: its browser reports light, which nobody there chose. */
+const onBoxScreen = new URLSearchParams(location.search).get('screen') === '1'
+
 export function applyTheme() {
   const root = document.documentElement
-  if (theme.mode === 'auto') delete root.dataset.theme
+  if (onBoxScreen) root.dataset.theme = 'dark'
+  else if (theme.mode === 'auto') delete root.dataset.theme
   else root.dataset.theme = theme.mode
   const dark =
+    onBoxScreen ||
     theme.mode === 'dark' ||
     (theme.mode === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches)
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#14111f' : '#f6f4fb')

@@ -13,8 +13,8 @@ use djinn_store::PlaySource;
 use super::bag::ShuffleBag;
 use super::mix::{self, Copies, Learned, Mixer, Radio, RadioSeed, SongLinks};
 use super::{
-    Jukebox, Pending, ACTIVE_PLAYLIST, AVOID_COPIES, DEFAULT_HISTORY_WINDOW, HISTORY_WINDOW,
-    PLAYLIST_CURSOR, RADIO, WILD_PLAY,
+    Jukebox, Pending, RunningMode, ACTIVE_PLAYLIST, AVOID_COPIES, DEFAULT_HISTORY_WINDOW,
+    HISTORY_WINDOW, NEVER_PLAYED, PLAYLIST_CURSOR, RADIO, RECENTLY_ADDED, RECENT_SONGS, WILD_PLAY,
 };
 use crate::events::{PlaylistRef, ServerEvent};
 use crate::settings;
@@ -48,6 +48,21 @@ impl Jukebox {
     /// given song. Requests still play first, and a request that is playing
     /// is not cut off.
     pub async fn play_playlist(&mut self, id: i64, from_track: Option<i64>) -> anyhow::Result<()> {
+        self.start_playlist(id, from_track, true).await
+    }
+
+    /// Starts the party mode's own mix. The song playing finishes first.
+    pub async fn play_mode(&mut self) -> anyhow::Result<()> {
+        self.start_playlist(WILD_PLAY, None, false).await
+    }
+
+    /// `cut` skips the auto mix song playing.
+    async fn start_playlist(
+        &mut self,
+        id: i64,
+        from_track: Option<i64>,
+        cut: bool,
+    ) -> anyhow::Result<()> {
         self.store
             .set_setting(
                 &super::room_key(self.room, ACTIVE_PLAYLIST),
@@ -71,7 +86,7 @@ impl Jukebox {
             .playing
             .as_ref()
             .is_some_and(|p| p.pending.source == PlaySource::Request);
-        if self.playing.is_some() && !request_playing {
+        if cut && self.playing.is_some() && !request_playing {
             self.skip_requested_by = None;
             (self.engine)(Command::Skip);
         }
@@ -87,6 +102,42 @@ impl Jukebox {
 
     pub fn set_copies(&mut self, copies: Arc<dyn Copies>) {
         self.copies = Some(copies);
+    }
+
+    /// Shares the house's party mode with this room.
+    pub fn set_running_mode(&mut self, mode: Arc<RunningMode>) {
+        self.mode = mode;
+    }
+
+    /// The party mode, if one is on, lets this song play.
+    pub(super) fn allowed(&self, id: i64) -> bool {
+        self.mode.get().is_none_or(|mode| mode.allows(id))
+    }
+
+    /// Call after a party mode starts, changes or ends: requests it bans go,
+    /// and what's planned is drawn again. The song playing finishes.
+    pub async fn mode_changed(&mut self) -> anyhow::Result<()> {
+        self.party_changed();
+        let mut removed = 0;
+        for item in self.store.queue(self.room).await? {
+            let on_its_way = self.in_flight.iter().any(|p| p.request_id == Some(item.id));
+            if !on_its_way && !self.allowed(item.track.id) {
+                self.store.remove_request(item.id).await?;
+                removed += 1;
+            }
+        }
+        // Reads the auto mix's name again and forgets its plan.
+        self.load_active().await?;
+        if removed > 0 {
+            tracing::info!(
+                room = self.room,
+                removed,
+                "requests the party mode bans removed"
+            );
+        }
+        self.queue_changed().await?;
+        self.send(ServerEvent::PlayerState(self.player_state()));
+        Ok(())
     }
 
     /// Starts a radio from `seed` (named `name`), like a playlist: a song
@@ -140,7 +191,20 @@ impl Jukebox {
             }
             WILD_PLAY => Some(PlaylistRef {
                 id: WILD_PLAY,
-                name: "Wild play".to_owned(),
+                name: self
+                    .mode
+                    .get()
+                    .map_or_else(|| "Wild play".to_owned(), |mode| mode.name.clone()),
+                shuffle: true,
+            }),
+            RECENTLY_ADDED => Some(PlaylistRef {
+                id: RECENTLY_ADDED,
+                name: "Recently added".to_owned(),
+                shuffle: false,
+            }),
+            NEVER_PLAYED => Some(PlaylistRef {
+                id: NEVER_PLAYED,
+                name: "Never played".to_owned(),
                 shuffle: true,
             }),
             id => self.store.playlist_summary(id).await?.map(|p| PlaylistRef {
@@ -153,16 +217,34 @@ impl Jukebox {
     }
 
     /// Songs the active playlist covers, in order, with weights (1 for a
-    /// playlist's songs; radio's from the mixer).
+    /// playlist's songs; radio's from the mixer). Songs the party mode bans
+    /// are left out, and wild play leans where the mode does.
     pub(super) async fn auto_mix(&self) -> anyhow::Result<Vec<(i64, f32)>> {
         let even = |ids: Vec<i64>| ids.into_iter().map(|id| (id, 1.0)).collect();
-        Ok(match &self.active {
-            Some(playlist) if playlist.id == WILD_PLAY => {
-                even(self.store.library_track_ids().await?)
+        let Some(playlist) = &self.active else {
+            return Ok(Vec::new());
+        };
+        let mut pool: Vec<(i64, f32)> = match playlist.id {
+            WILD_PLAY => even(self.store.library_track_ids().await?),
+            RADIO => self.radio_pool().await?,
+            id => even(self.list_ids(id).await?),
+        };
+        if let Some(mode) = self.mode.get() {
+            if playlist.id == WILD_PLAY {
+                pool = mode.mix(pool);
+            } else {
+                pool.retain(|(id, _)| mode.allows(*id));
             }
-            Some(playlist) if playlist.id == RADIO => self.radio_pool().await?,
-            Some(playlist) => even(self.store.playlist_track_ids(playlist.id).await?),
-            None => Vec::new(),
+        }
+        Ok(pool)
+    }
+
+    /// A playlist's or built-in list's playable songs, in order.
+    async fn list_ids(&self, id: i64) -> anyhow::Result<Vec<i64>> {
+        Ok(match id {
+            RECENTLY_ADDED => self.store.recently_added_ids(RECENT_SONGS).await?,
+            NEVER_PLAYED => self.store.never_played_ids().await?,
+            id => self.store.playlist_track_ids(id).await?,
         })
     }
 
@@ -256,7 +338,7 @@ impl Jukebox {
         } else {
             None
         };
-        let id = match start.filter(|id| radio || ids.contains(id)) {
+        let id = match start.filter(|id| (radio && self.allowed(*id)) || ids.contains(id)) {
             Some(id) => Some(id),
             None if self.weighted() => self.weighted_draw(pool, ahead).await?,
             None if self.active.as_ref().is_some_and(|p| !p.shuffle) => {
@@ -304,7 +386,10 @@ impl Jukebox {
         if playable.contains(&anchor_id) {
             return Ok(anchor);
         }
-        let order = self.store.playlist_order_ids(playlist.id).await?;
+        let order = match playlist.id {
+            RECENTLY_ADDED => self.list_ids(RECENTLY_ADDED).await?,
+            id => self.store.playlist_order_ids(id).await?,
+        };
         Ok(previous_playable(&order, playable, anchor_id))
     }
 
@@ -313,7 +398,8 @@ impl Jukebox {
     pub(super) fn take_planned(&mut self, pool: &[(i64, f32)]) -> Option<Pending> {
         let radio = self.active.as_ref().is_some_and(|p| p.id == RADIO);
         while let Some(next) = self.planned.pop_front() {
-            if radio || pool.iter().any(|(id, _)| *id == next.track.id) {
+            let id = next.track.id;
+            if (radio && self.allowed(id)) || pool.iter().any(|p| p.0 == id) {
                 return Some(next);
             }
             self.bag.put_back(next.track.id);

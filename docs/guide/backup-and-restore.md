@@ -4,7 +4,7 @@
 to one file, and puts it back, on this computer or a new one.
 
 A backup holds your settings, accounts, playlists, play and request history,
-party styles, speakers and casts, tag corrections, song analysis, and the
+party modes, speakers and casts, tag corrections, song analysis, and the
 artwork DJINN collected. It doesn't hold your music, the AI models (DJINN
 downloads them again when you turn AI back on), or `config.toml`, which
 belongs to the computer.

@@ -1,5 +1,6 @@
-//! Smart play (admin): party styles, the switches for learning from the
-//! party, and what each style has learned.
+//! Smart play (admin): the switches for learning from the party, and what
+//! each party mode (a "style" here and in the database) has learned.
+//! `party_modes.rs` has what a mode leans into and bans.
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
@@ -25,7 +26,6 @@ pub fn router() -> Router<AppState> {
         .route("/party/go-taste", get(go_taste).put(set_go_taste))
         .route("/party/styles", post(create))
         .route("/party/styles/{id}", patch(rename).delete(remove))
-        .route("/party/styles/{id}/use", post(use_style))
         .route("/party/styles/{id}/clear", post(clear))
         .route("/party/styles/{id}/learned", get(learned))
 }
@@ -44,7 +44,7 @@ struct Settings {
 struct Overview {
     #[serde(flatten)]
     settings: Settings,
-    /// The style in use.
+    /// The mode that's on.
     active: Option<i64>,
     styles: Vec<PartyStyle>,
     /// The mood dial's switches.
@@ -59,7 +59,7 @@ async fn overview(_: AdminUser, State(state): State<AppState>) -> ApiResult<Json
             smart_playlists: settings::flag(store, SMART_PLAYLISTS, false).await?,
             strength: settings::number(store, SMART_STRENGTH, 100).await?,
         },
-        active: store.active_party_style().await?,
+        active: store.party_mode().await?,
         styles: store.party_styles().await?,
         mood: crate::mood_api::mood_settings(&state).await?,
     }))
@@ -136,6 +136,7 @@ async fn rename(
     {
         return Err(ApiError::not_found());
     }
+    crate::party_modes::changed(&state, id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -151,20 +152,6 @@ async fn remove(
         .map_err(style_error)?
     {
         return Err(ApiError::not_found());
-    }
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn use_style(
-    _: AdminUser,
-    State(state): State<AppState>,
-    Path(id): Path<i64>,
-) -> ApiResult<StatusCode> {
-    if !state.store.use_party_style(id).await? {
-        return Err(ApiError::not_found());
-    }
-    for jukebox in state.all_jukeboxes() {
-        jukebox.lock().await.party_changed();
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -318,7 +305,7 @@ fn validate_name(name: &str) -> ApiResult<String> {
     let length = name.chars().count();
     if length == 0 || length > MAX_NAME || name.chars().any(char::is_control) {
         return Err(ApiError::bad_request(format!(
-            "style names are 1 to {MAX_NAME} characters"
+            "party mode names are 1 to {MAX_NAME} characters"
         )));
     }
     Ok(name.to_owned())
@@ -326,7 +313,9 @@ fn validate_name(name: &str) -> ApiResult<String> {
 
 fn style_error(e: PartyStyleError) -> ApiError {
     match e {
-        PartyStyleError::NameTaken | PartyStyleError::InUse => ApiError::conflict(e.to_string()),
+        PartyStyleError::NameTaken | PartyStyleError::InUse | PartyStyleError::Everyday => {
+            ApiError::conflict(e.to_string())
+        }
         PartyStyleError::Store(e) => e.into(),
     }
 }
@@ -385,14 +374,20 @@ mod tests {
         let halloween = state.store.party_styles().await.unwrap()[1].id;
         assert_eq!(halloween, 2);
         assert_eq!(
-            send(Method::POST, "/api/party/styles/2/use", None, admin.clone()).await,
+            send(
+                Method::POST,
+                "/api/party/modes/2/start",
+                None,
+                admin.clone()
+            )
+            .await,
             StatusCode::NO_CONTENT
         );
         assert_eq!(state.store.active_party_style().await.unwrap(), Some(2));
         assert_eq!(
             send(Method::DELETE, "/api/party/styles/2", None, admin.clone()).await,
             StatusCode::CONFLICT,
-            "the style in use stays"
+            "the mode that's on stays"
         );
         assert_eq!(
             send(

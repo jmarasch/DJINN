@@ -29,7 +29,9 @@
   import Playlists from './screens/Playlists.svelte'
   import Favorites from './screens/Favorites.svelte'
   import DiscoverScreen from './screens/DiscoverScreen.svelte'
+  import BuiltInList from './screens/BuiltInList.svelte'
   import PlaylistView from './screens/PlaylistView.svelte'
+  import type { BuiltIn } from './lib/types'
   import Queue from './screens/Queue.svelte'
   import Search from './screens/Search.svelte'
   import NotSetUp from './lib/NotSetUp.svelte'
@@ -94,6 +96,7 @@
     return m ? Number(m[1]) : null
   })
   const playlistId = $derived(param('/playlist'))
+  const builtIn = $derived(route.path.match(/^\/playlists\/(recently_added|never_played)$/)?.[1] as BuiltIn | undefined)
   const similarId = $derived(param('/similar'))
   const adminTab = $derived(adminTabFor(route.path))
   /** Wide screens have the side menu; the header only holds the back button. */
@@ -312,6 +315,8 @@
       <ArtistSongs id={artistSongsId} />
     {:else if playlistId && hasPlaylists()}
       <PlaylistView id={playlistId} />
+    {:else if builtIn && hasPlaylists()}
+      <BuiltInList list={builtIn} />
     {:else if tab === 'discover'}
       <DiscoverScreen />
     {:else if route.path === '/favorites' && hasPlaylists()}

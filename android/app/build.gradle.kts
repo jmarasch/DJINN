@@ -131,6 +131,7 @@ dependencies {
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)
     implementation(libs.media3.okhttp)
+    implementation(libs.media3.inspector)
     implementation(libs.okhttp)
     implementation(libs.serialization.json)
     implementation(libs.coil.compose)

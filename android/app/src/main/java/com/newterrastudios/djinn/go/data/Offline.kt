@@ -21,6 +21,7 @@ import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Insert
+import androidx.room.InvalidationTracker
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -28,14 +29,24 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import okhttp3.ResponseBody
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import com.newterrastudios.djinn.go.player.TalkOver
 import com.newterrastudios.djinn.go.i18n.t
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,6 +111,71 @@ data class PendingLike(
     val server: String,
     @ColumnInfo(name = "track_id") val trackId: Long,
     val liked: Boolean,
+)
+
+/** An album, artist or genre liked, or something never to play, changed while the server couldn't be reached. */
+@Entity(tableName = "pending_changes", primaryKeys = ["server", "path"])
+data class PendingChange(
+    val server: String,
+    /** The address of the like or block itself. */
+    val path: String,
+    val on: Boolean,
+)
+
+const val SAVED_ALBUM = "album"
+const val SAVED_ARTIST = "artist"
+const val SAVED_LYRICS = "lyrics"
+const val SAVED_PLAYLIST = "playlist"
+
+/** What GO shows around the songs kept here (albums, artists, lyrics, playlists), for offline mode. */
+@Entity(tableName = "saved", primaryKeys = ["server", "kind", "id"])
+data class SavedItem(
+    val server: String,
+    val kind: String,
+    val id: Long,
+    val json: String,
+    /** For lyrics: 0 none, 1 words, 2 timed. */
+    val level: Int,
+    val at: Long,
+)
+
+data class SavedLevel(val id: Long, val level: Int)
+
+data class SavedAge(val kind: String, val id: Long, val level: Int, val at: Long)
+
+const val WAITING = "waiting"
+const val FAILED = "failed"
+/** Taken off the phone by hand, so a list kept downloaded doesn't bring it back. */
+const val DROPPED = "dropped"
+
+/** A song to fetch, or that couldn't be. */
+@Entity(tableName = "downloads", primaryKeys = ["server", "id"])
+data class Download(
+    val server: String,
+    val id: Long,
+    val title: String,
+    val artist: String?,
+    /** The whole song, as the server described it. */
+    val track: String,
+    val kind: String,
+    val state: String,
+    /** Why it failed: gone, refused, space, broken or server. */
+    val reason: String?,
+    val tries: Int,
+    @ColumnInfo(name = "added_at") val addedAt: Long,
+)
+
+const val KEEP_PLAYLIST = "playlist"
+const val KEEP_LIKED = "liked"
+
+/** A list kept downloaded: songs added to it are fetched too. */
+@Entity(tableName = "keeps", primaryKeys = ["server", "kind", "id"])
+data class KeptList(
+    val server: String,
+    val kind: String,
+    /** The playlist's number; 0 for what you like. */
+    val id: Long,
+    val name: String,
 )
 
 /** A song added to a playlist while the server couldn't be reached. */
@@ -175,11 +251,105 @@ interface OfflineDao {
 
     @Query("DELETE FROM pending_likes WHERE server = :server AND track_id = :trackId")
     suspend fun deleteLike(server: String, trackId: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putChange(change: PendingChange)
+
+    @Query("SELECT * FROM pending_changes")
+    suspend fun changes(): List<PendingChange>
+
+    @Query("DELETE FROM pending_changes WHERE server = :server AND path = :path")
+    suspend fun deleteChange(server: String, path: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun save(item: SavedItem)
+
+    @Query("SELECT * FROM saved WHERE server = :server AND kind = :kind")
+    suspend fun saved(server: String, kind: String): List<SavedItem>
+
+    @Query("SELECT * FROM saved WHERE server = :server AND kind = :kind AND level >= :level")
+    suspend fun savedAtLeast(server: String, kind: String, level: Int): List<SavedItem>
+
+    @Query("SELECT * FROM saved WHERE server = :server AND kind = :kind AND id = :id")
+    suspend fun savedItem(server: String, kind: String, id: Long): SavedItem?
+
+    @Query("SELECT id, level FROM saved WHERE server = :server AND kind = :kind")
+    suspend fun levels(server: String, kind: String): List<SavedLevel>
+
+    @Query("SELECT kind, id, level, at FROM saved WHERE server = :server")
+    suspend fun savedAges(server: String): List<SavedAge>
+
+    @Query("DELETE FROM saved WHERE server = :server AND kind = :kind AND id = :id")
+    suspend fun deleteSaved(server: String, kind: String, id: Long)
+
+    @Query("DELETE FROM saved WHERE server = :server")
+    suspend fun deleteAllSaved(server: String)
+
+    @Query("SELECT DISTINCT server FROM saved UNION SELECT DISTINCT server FROM downloads UNION SELECT DISTINCT server FROM keeps")
+    suspend fun savedServers(): List<String>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putDownloads(downloads: List<Download>)
+
+    @Query("SELECT * FROM downloads WHERE server = :server AND state != 'dropped' ORDER BY added_at, id")
+    fun downloadsFlow(server: String): Flow<List<Download>>
+
+    @Query("SELECT COUNT(*) FROM downloads WHERE server = :server AND state = 'waiting'")
+    fun waitingFlow(server: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM downloads WHERE server = :server AND state = 'waiting'")
+    suspend fun waiting(server: String): Int
+
+    /** Ones that have given trouble go to the back. */
+    @Query("SELECT * FROM downloads WHERE server = :server AND state = 'waiting' ORDER BY tries, added_at, id LIMIT 1")
+    suspend fun nextDownload(server: String): Download?
+
+    @Query("SELECT id FROM downloads WHERE server = :server")
+    suspend fun downloadIds(server: String): List<Long>
+
+    @Query("UPDATE downloads SET state = :state, reason = :reason, tries = :tries WHERE server = :server AND id = :id AND state = 'waiting'")
+    suspend fun markDownload(server: String, id: Long, state: String, reason: String?, tries: Int)
+
+    @Query("UPDATE downloads SET state = 'failed', reason = :reason WHERE server = :server AND state = 'waiting'")
+    suspend fun failWaiting(server: String, reason: String)
+
+    @Query("UPDATE downloads SET state = 'waiting', reason = NULL, tries = 0 WHERE server = :server AND state = 'failed'")
+    suspend fun retryFailed(server: String)
+
+    @Query("DELETE FROM downloads WHERE server = :server AND id = :id")
+    suspend fun deleteDownload(server: String, id: Long)
+
+    @Query("DELETE FROM downloads WHERE server = :server AND id = :id AND state = 'waiting'")
+    suspend fun finishDownload(server: String, id: Long)
+
+    @Query("DELETE FROM downloads WHERE server = :server AND state = :state")
+    suspend fun clearDownloads(server: String, state: String)
+
+    @Query("DELETE FROM downloads WHERE server = :server")
+    suspend fun deleteAllDownloads(server: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun keep(list: KeptList)
+
+    @Query("SELECT * FROM keeps WHERE server = :server ORDER BY kind, name")
+    fun keepsFlow(server: String): Flow<List<KeptList>>
+
+    @Query("SELECT * FROM keeps WHERE server = :server")
+    suspend fun keeps(server: String): List<KeptList>
+
+    @Query("DELETE FROM keeps WHERE server = :server AND kind = :kind AND id = :id")
+    suspend fun stopKeeping(server: String, kind: String, id: Long)
+
+    @Query("DELETE FROM keeps WHERE server = :server")
+    suspend fun deleteAllKeeps(server: String)
 }
 
 @Database(
-    entities = [OfflineSong::class, SavedSound::class, PendingPlay::class, PendingLike::class, PendingAdd::class],
-    version = 3,
+    entities = [
+        OfflineSong::class, SavedSound::class, PendingPlay::class, PendingLike::class, PendingAdd::class,
+        PendingChange::class, SavedItem::class, Download::class, KeptList::class,
+    ],
+    version = 4,
     exportSchema = false,
 )
 abstract class OfflineDb : RoomDatabase() {
@@ -202,9 +372,33 @@ abstract class OfflineDb : RoomDatabase() {
             }
         }
 
+        private val ADD_OFFLINE_MODE = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `pending_changes` (`server` TEXT NOT NULL, `path` TEXT NOT NULL, " +
+                        "`on` INTEGER NOT NULL, PRIMARY KEY(`server`, `path`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `saved` (`server` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                        "`id` INTEGER NOT NULL, `json` TEXT NOT NULL, `level` INTEGER NOT NULL, `at` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`server`, `kind`, `id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `downloads` (`server` TEXT NOT NULL, `id` INTEGER NOT NULL, " +
+                        "`title` TEXT NOT NULL, `artist` TEXT, `track` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                        "`state` TEXT NOT NULL, `reason` TEXT, `tries` INTEGER NOT NULL, `added_at` INTEGER NOT NULL, " +
+                        "PRIMARY KEY(`server`, `id`))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `keeps` (`server` TEXT NOT NULL, `kind` TEXT NOT NULL, " +
+                        "`id` INTEGER NOT NULL, `name` TEXT NOT NULL, PRIMARY KEY(`server`, `kind`, `id`))",
+                )
+            }
+        }
+
         fun open(context: Context) =
             Room.databaseBuilder(context, OfflineDb::class.java, "offline.db")
-                .addMigrations(ADD_PENDING_ADDS, ADD_PLAY_LESS)
+                .addMigrations(ADD_PENDING_ADDS, ADD_PLAY_LESS, ADD_OFFLINE_MODE)
                 .build()
     }
 }
@@ -302,6 +496,34 @@ class Prefs(context: Context, private val scope: () -> String = { "" }) {
     var likedIds: Set<Long>
         get() = prefs.getStringSet(own("liked"), emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
         set(value) = prefs.edit { putStringSet(own("liked"), value.map { it.toString() }.toSet()) }
+    private fun ids(name: String): Set<Long> =
+        prefs.getStringSet(own(name), emptySet()).orEmpty().mapNotNull { it.toLongOrNull() }.toSet()
+    private fun putIds(name: String, ids: Set<Long>) =
+        prefs.edit { putStringSet(own(name), ids.map { it.toString() }.toSet()) }
+    var likedAlbumIds: Set<Long>
+        get() = ids("liked_albums")
+        set(value) = putIds("liked_albums", value)
+    var likedArtistIds: Set<Long>
+        get() = ids("liked_artists")
+        set(value) = putIds("liked_artists", value)
+    var likedGenreKeys: Set<String>
+        get() = prefs.getStringSet(own("liked_genres"), emptySet()).orEmpty()
+        set(value) = prefs.edit { putStringSet(own("liked_genres"), value) }
+    /** The queue and where it is, for carrying on in offline mode. */
+    var resume: ResumeSave?
+        get() = prefs.getString(own("resume"), null)
+            ?.let { runCatching { lookJson.decodeFromString<ResumeSave>(it) }.getOrNull() }
+        set(value) = prefs.edit { putString(own("resume"), value?.let { lookJson.encodeToString(it) }) }
+    /** The house's background, as last seen. */
+    var appearance: Appearance
+        get() = prefs.getString(own("appearance"), null)
+            ?.let { runCatching { lookJson.decodeFromString<Appearance>(it) }.getOrNull() }
+            ?: Appearance()
+        set(value) = prefs.edit { putString(own("appearance"), lookJson.encodeToString(value)) }
+    /** When lists kept downloaded were last compared with the server's. */
+    var listsChecked: Long
+        get() = prefs.getLong(own("lists_checked"), 0)
+        set(value) = prefs.edit { putLong(own("lists_checked"), value) }
     /** What you asked never to hear, as `kind:ref`, for shuffling kept songs offline. */
     var blocked: Set<String>
         get() = prefs.getStringSet(own("blocked"), emptySet()).orEmpty()
@@ -444,6 +666,30 @@ fun whenAway(lastContact: Long, now: Long, rules: KeepRules): WhenAway {
     }
 }
 
+/**
+ * When kept songs lock (or are deleted) if the server isn't reached before
+ * then, or null when they don't.
+ */
+fun awayDeadline(lastContact: Long, rules: KeepRules): Long? =
+    if (lastContact == 0L || rules.away == "off") null else lastContact + rules.awayDays * DAY_MS
+
+/** How close the deadline is before it's worth saying on every screen. */
+const val DEADLINE_SOON_MS = 5 * DAY_MS
+
+/** A song's file stopped arriving part way. */
+class DownloadBroken(cause: IOException) : IOException(cause)
+
+/** No room left for another song. */
+class NoSpace : IOException("No space left on the phone")
+
+/** Less than this left and a failed write was for want of room. */
+private const val LEAST_SPACE = 64L * 1024 * 1024
+
+/** Lyrics a song didn't have may turn up; albums and artists get new years and bios. */
+private const val LOOK_AGAIN_MS = 30 * DAY_MS
+
+private val ART_HASH = Regex("^[0-9a-f]{8,64}$")
+
 /** Keeps songs on this phone, and tells the server what happened while it couldn't. */
 class OfflineStore(
     private val context: Context,
@@ -451,7 +697,33 @@ class OfflineStore(
     private val api: GoApi,
     private val prefs: Prefs,
 ) {
-    val dao = OfflineDb.open(context).dao()
+    private val db = OfflineDb.open(context)
+    val dao = db.dao()
+
+    /** Goes up whenever what's on the phone changes. */
+    val changes = AtomicLong()
+
+    /** How far along each song being fetched is; null when its size isn't known. */
+    val progress = MutableStateFlow<Map<Long, Float?>>(emptyMap())
+
+    private val compact = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = false
+    }
+
+    init {
+        CoroutineScope(Dispatchers.IO).launch {
+            db.invalidationTracker.addObserver(
+                object : InvalidationTracker.Observer("songs", "saved", "pending_adds") {
+                    override fun onInvalidated(tables: Set<String>) {
+                        changes.incrementAndGet()
+                    }
+                },
+            )
+        }
+    }
+
+    fun scope(): String? = account.scope
 
     /** The songs in the player's queue (account and number), which smart cache leaves alone. */
     @Volatile
@@ -522,14 +794,25 @@ class OfflineStore(
         }
         val extension = MimeTypeMap.getSingleton().getExtensionFromMimeType(link.mime.substringBefore(';')) ?: "audio"
         val file = File(folder(server), "${track.id}.$extension")
-        val part = File(file.path + ".part")
+        // Its own name each time: one called off may still be writing.
+        val part = File(file.path + ".${System.nanoTime()}.part")
         val request = Request.Builder().url(address + link.url).build()
-        slow.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw ApiException(response.code, "The server answered ${response.code}")
-            part.outputStream().use { out -> response.body.byteStream().copyTo(out) }
+        try {
+            slow.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw ApiException(response.code, "The server answered ${response.code}")
+                try {
+                    receive(response.body, part) { done -> progress.update { it + (track.id to done) } }
+                } catch (e: IOException) {
+                    if (e.isOfflineMode()) throw e
+                    throw if (part.parentFile!!.usableSpace < LEAST_SPACE) NoSpace() else DownloadBroken(e)
+                }
+            }
+            if (existing != null && existing.path != file.path) File(existing.path).delete()
+            if (!part.renameTo(file)) throw DownloadBroken(IOException("Couldn't save the song"))
+        } finally {
+            part.delete()
+            progress.update { it - track.id }
         }
-        if (existing != null && existing.path != file.path) File(existing.path).delete()
-        if (!part.renameTo(file)) throw IOException("Couldn't save the song")
         val song = OfflineSong(
             server = server,
             id = track.id,
@@ -553,10 +836,191 @@ class OfflineStore(
         song
     }
 
+    /** Writes a song's file as it arrives, stopping when it's called off. */
+    private suspend fun receive(body: ResponseBody, to: File, tell: (Float?) -> Unit) {
+        val whole = body.contentLength()
+        var done = 0L
+        var told = -1
+        tell(if (whole > 0) 0f else null)
+        to.outputStream().use { out ->
+            val bytes = body.byteStream()
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val read = bytes.read(buffer)
+                if (read < 0) break
+                out.write(buffer, 0, read)
+                done += read
+                if (whole <= 0) continue
+                val percent = (done * 100 / whole).toInt()
+                if (percent != told) {
+                    told = percent
+                    tell(percent / 100f)
+                }
+            }
+        }
+    }
+
     suspend fun remove(id: Long) {
         val server = account.scope ?: return
         dao.song(server, id)?.let { File(it.path).delete() }
         dao.deleteSong(server, id)
+        changes.incrementAndGet()
+    }
+
+    /** Takes a song off the phone because someone asked. A list kept downloaded won't bring it back. */
+    suspend fun removeByHand(track: Track) {
+        val server = account.scope ?: return
+        remove(track.id)
+        if (dao.keeps(server).isEmpty()) dao.deleteDownload(server, track.id)
+        else dao.putDownloads(listOf(download(server, track, KIND_DOWNLOAD, DROPPED)))
+    }
+
+    private fun download(server: String, track: Track, kind: String, state: String = WAITING) = Download(
+        server = server,
+        id = track.id,
+        title = track.title,
+        artist = track.artist,
+        track = compact.encodeToString(track),
+        kind = kind,
+        state = state,
+        reason = null,
+        tries = 0,
+        addedAt = System.currentTimeMillis(),
+    )
+
+    /** Lines songs up to be fetched. */
+    suspend fun lineUp(tracks: List<Track>, kind: String = KIND_DOWNLOAD) {
+        val server = account.scope ?: return
+        dao.putDownloads(tracks.map { download(server, it, kind) })
+    }
+
+    fun trackOf(download: Download): Track = compact.decodeFromString(download.track)
+
+    /** The cover kept for a picture's hash, if there is one. */
+    fun keptArt(hash: String): File? {
+        val server = account.scope ?: return null
+        if (!ART_HASH.matches(hash)) return null
+        return File(artFolder(server), hash).takeIf { it.length() > 0 }
+    }
+
+    private fun artFolder(server: String) = File(folder(server), "art").apply { mkdirs() }
+
+    /**
+     * Brings lists kept downloaded in line with the server, lining up songs
+     * added to them, and saves which songs are in each playlist.
+     */
+    suspend fun updateLists() = withContext(Dispatchers.IO) {
+        val server = account.scope ?: return@withContext
+        val lists = api.playlists()
+        val known = lists.mapTo(HashSet()) { it.id }
+        prefs.playlists = api.json.encodeToString(lists)
+        val keeps = dao.keeps(server)
+        val wanted = LinkedHashMap<Long, Track>()
+        for (list in lists) {
+            val detail = try {
+                api.playlist(list.id)
+            } catch (e: ApiException) {
+                if (e.status == 401) throw e
+                continue
+            }
+            val saved = SavedPlaylist(
+                list.id, detail.name, detail.mine, detail.owner, detail.shared, detail.songs.map { it.id },
+            )
+            dao.save(SavedItem(server, SAVED_PLAYLIST, list.id, compact.encodeToString(saved), 0, System.currentTimeMillis()))
+            if (keeps.any { it.kind == KEEP_PLAYLIST && it.id == list.id }) detail.songs.forEach { wanted[it.id] = it }
+        }
+        // Playlists deleted, or no longer shared with you.
+        dao.levels(server, SAVED_PLAYLIST).filter { it.id !in known }.forEach { dao.deleteSaved(server, SAVED_PLAYLIST, it.id) }
+        keeps.filter { it.kind == KEEP_PLAYLIST && it.id !in known }.forEach { dao.stopKeeping(server, it.kind, it.id) }
+        if (keeps.any { it.kind == KEEP_LIKED }) api.liked().tracks.forEach { wanted[it.id] = it }
+        // Ones that failed or were taken off by hand stay as they are.
+        val settled = dao.downloadIds(server).toSet() +
+            dao.songs(server).filter { it.kind == KIND_DOWNLOAD && File(it.path).exists() }.map { it.id }
+        lineUp(wanted.values.filter { it.id !in settled })
+        prefs.listsChecked = System.currentTimeMillis()
+    }
+
+    /**
+     * Saves what offline mode shows around the songs kept here: albums,
+     * artists, covers and lyrics. Only asks for what's missing or old, and
+     * clears out what belonged to songs since removed.
+     */
+    suspend fun saveAround() = withContext(Dispatchers.IO) {
+        val server = account.scope ?: return@withContext
+        val songs = dao.songs(server)
+        val now = System.currentTimeMillis()
+        val ages = dao.savedAges(server).groupBy { it.kind }.mapValues { (_, of) -> of.associateBy { it.id } }
+        fun stale(kind: String, id: Long) = ages[kind]?.get(id).let { it == null || now - it.at > LOOK_AGAIN_MS }
+
+        val albums = songs.mapNotNullTo(LinkedHashSet()) { it.albumId }
+        for (id in albums.filter { stale(SAVED_ALBUM, it) }) {
+            val album = orNone { api.album(id) } ?: continue
+            // Only the order of its songs: which are here can change.
+            val small = album.copy(tracks = album.tracks.map { Track(it.id, "") })
+            dao.save(SavedItem(server, SAVED_ALBUM, id, compact.encodeToString(small), 0, now))
+        }
+        val artists = songs.mapNotNullTo(LinkedHashSet()) { it.artistId }
+        for (id in artists.filter { stale(SAVED_ARTIST, it) }) {
+            val artist = orNone { api.artist(id) } ?: continue
+            val small = ArtistDetail(artist.id, artist.name, artist.artHash, artist.bio, genres = artist.genres)
+            dao.save(SavedItem(server, SAVED_ARTIST, id, compact.encodeToString(small), 0, now))
+        }
+        val art = artFolder(server)
+        val pictures = songs.mapNotNullTo(LinkedHashSet()) { it.artHash }
+        dao.saved(server, SAVED_ALBUM).filter { it.id in albums }
+            .mapNotNullTo(pictures) { runCatching { compact.decodeFromString<AlbumDetail>(it.json).artHash }.getOrNull() }
+        dao.saved(server, SAVED_ARTIST).filter { it.id in artists }
+            .mapNotNullTo(pictures) { runCatching { compact.decodeFromString<ArtistDetail>(it.json).artHash }.getOrNull() }
+        for (hash in pictures.filter { ART_HASH.matches(it) && !File(art, it).exists() }) {
+            val bytes = orNone { api.bytes("/api/art/$hash?size=$KEPT_ART_SIZE") } ?: continue
+            val part = File(art, "$hash.${System.nanoTime()}.part")
+            part.writeBytes(bytes)
+            part.renameTo(File(art, hash))
+        }
+        for (song in songs.filter { stale(SAVED_LYRICS, it.id) }) {
+            val lyrics = try {
+                api.lyrics(song.id)
+            } catch (e: ApiException) {
+                if (e.status == 404) null else if (e.status == 401) throw e else continue
+            }
+            val level = when {
+                lyrics == null || lyrics.instrumental -> 0
+                !lyrics.lines.isNullOrEmpty() -> 2
+                !lyrics.plain.isNullOrBlank() -> 1
+                else -> 0
+            }
+            dao.save(SavedItem(server, SAVED_LYRICS, song.id, compact.encodeToString(lyrics), level, now))
+        }
+
+        // Songs may have come or gone meanwhile, so what to clear goes by what's here now.
+        val left = dao.songs(server)
+        val keep = mapOf(
+            SAVED_ALBUM to left.mapNotNullTo(HashSet()) { it.albumId },
+            SAVED_ARTIST to left.mapNotNullTo(HashSet()) { it.artistId },
+            SAVED_LYRICS to left.mapTo(HashSet()) { it.id },
+        )
+        for (age in dao.savedAges(server)) {
+            if (keep[age.kind]?.contains(age.id) == false) dao.deleteSaved(server, age.kind, age.id)
+        }
+        left.mapNotNullTo(pictures) { it.artHash }
+        art.listFiles()?.filter { it.name !in pictures }?.forEach { it.delete() }
+    }
+
+    /** What the server gives, or null when it says no to this one thing. */
+    private suspend fun <T> orNone(ask: suspend () -> T): T? = try {
+        ask()
+    } catch (e: ApiException) {
+        if (e.status == 401) throw e
+        null
+    }
+
+    /** A like or block that couldn't be sent waits for the server. False when the server itself said no. */
+    suspend fun sendLater(path: String, on: Boolean, why: IOException): Boolean {
+        val server = account.scope
+        if (why is ApiException || server == null) return false
+        dao.putChange(PendingChange(server, path, on))
+        return true
     }
 
     /** Deletes what's kept for the account in use. Other servers and accounts aren't touched. */
@@ -577,6 +1041,13 @@ class OfflineStore(
             dao.deleteSong(it.server, it.id)
         }
         dao.everySound().filter { belongs(it.server) }.forEach { removeSound(it) }
+        for (server in dao.savedServers().filter(belongs)) {
+            dao.deleteAllSaved(server)
+            dao.deleteAllDownloads(server)
+            dao.deleteAllKeeps(server)
+            artFolder(server).deleteRecursively()
+        }
+        changes.incrementAndGet()
     }
 
     /** Clears out what's kept for other servers and accounts, when someone asks. */
@@ -643,14 +1114,18 @@ class OfflineStore(
         }
     }
 
+    private val syncing = Mutex()
+
     /** Sends what happened offline. What the server refuses isn't kept. */
-    suspend fun sync() = withContext(Dispatchers.IO) {
-        val server = account.scope ?: return@withContext
+    suspend fun sync() = syncing.withLock { withContext(Dispatchers.IO) { sendAll() } }
+
+    private suspend fun sendAll() {
+        val server = account.scope ?: return
         for (play in dao.plays().filter { it.server == server }) {
             try {
                 api.reportPlay(play.trackId, play.msPlayed, play.at, play.playLess)
             } catch (e: ApiException) {
-                if (e.status == 401) return@withContext
+                if (e.status == 401) return
             }
             dao.deletePlay(play.rowId)
         }
@@ -658,7 +1133,7 @@ class OfflineStore(
             try {
                 api.addToPlaylist(add.playlistId, add.trackId)
             } catch (e: ApiException) {
-                if (e.status == 401) return@withContext
+                if (e.status == 401) return
             }
             dao.deleteAdd(add.rowId)
         }
@@ -666,9 +1141,17 @@ class OfflineStore(
             try {
                 api.setLike(like.trackId, like.liked)
             } catch (e: ApiException) {
-                if (e.status == 401) return@withContext
+                if (e.status == 401) return
             }
             dao.deleteLike(like.server, like.trackId)
+        }
+        for (change in dao.changes().filter { it.server == server }) {
+            try {
+                api.setOn(change.path, change.on)
+            } catch (e: ApiException) {
+                if (e.status == 401) return
+            }
+            dao.deleteChange(change.server, change.path)
         }
     }
 
@@ -694,12 +1177,12 @@ class OfflineStore(
      * from the answer is left alone: it may only be a library drive that's
      * unplugged, and the copy still plays.
      */
-    suspend fun changed(): List<Track> = withContext(Dispatchers.IO) {
+    suspend fun changed(): List<OfflineSong> = withContext(Dispatchers.IO) {
         val server = account.scope ?: return@withContext emptyList()
         val kept = dao.songs(server)
         if (kept.isEmpty()) return@withContext emptyList()
         val current = kept.map { it.id }.chunked(500).flatMap { api.versions(it) }.associateBy { it.id }
-        kept.filter { song -> current[song.id]?.let { it.version != song.version } == true }.map { it.toTrack() }
+        kept.filter { song -> current[song.id]?.let { it.version != song.version } == true }
     }
 
     /**

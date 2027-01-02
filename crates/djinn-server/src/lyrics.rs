@@ -197,7 +197,56 @@ pub(crate) async fn store_found(
     Ok(())
 }
 
+/// When the `.lrc` beside a song was last changed; 0 when there's none.
+pub(crate) fn lrc_mtime(song: &Path) -> i64 {
+    found::sidecar(song)
+        .and_then(|p| crate::editor_api::stat(&p).ok())
+        .map_or(0, |(_, mtime)| mtime)
+}
+
+/// Has songs read again whose `.lrc` came, went or changed while the song
+/// file stayed the same. The first look only notes what's there.
+async fn note_changed_lrc(state: &AppState) -> anyhow::Result<()> {
+    let songs = state.store.lrc_seen().await?;
+    for part in songs.chunks(2_000) {
+        let part = part.to_vec();
+        let (first, changed) = tokio::task::spawn_blocking(move || {
+            let (mut first, mut changed) = (Vec::new(), Vec::new());
+            for song in part {
+                let path = Path::new(&song.path);
+                let now = lrc_mtime(path);
+                match song.lrc_mtime {
+                    Some(seen) if seen == now => {}
+                    // Never looked, but where the lyrics came from tells of
+                    // a `.lrc` that has gone or come since.
+                    None if (song.source == "lrc") != (now != 0) && path.is_file() => {
+                        changed.push((song.id, now));
+                    }
+                    None => first.push((song.id, now)),
+                    // A folder that's away for now takes its `.lrc` files
+                    // with it: that isn't a removal.
+                    Some(_) if now == 0 && !path.is_file() => {}
+                    Some(_) => changed.push((song.id, now)),
+                }
+            }
+            (first, changed)
+        })
+        .await?;
+        if !first.is_empty() {
+            state.store.save_lrc_seen(&first, false).await?;
+        }
+        if !changed.is_empty() {
+            state.store.save_lrc_seen(&changed, true).await?;
+        }
+        if *state.shutdown.borrow() {
+            break;
+        }
+    }
+    Ok(())
+}
+
 async fn read_files(state: &AppState) -> anyhow::Result<()> {
+    note_changed_lrc(state).await?;
     loop {
         let batch = state.store.lyrics_to_read(READ_BATCH).await?;
         if batch.is_empty() {
@@ -218,12 +267,20 @@ async fn read_files(state: &AppState) -> anyhow::Result<()> {
         set_phase("reading");
         let paths: Vec<PathBuf> = batch.iter().map(|t| PathBuf::from(&t.path)).collect();
         let results = tokio::task::spawn_blocking(move || {
-            paths.iter().map(|p| found::local(p)).collect::<Vec<_>>()
+            // The `.lrc`'s time first: one changed while it's read is read
+            // again next time.
+            paths
+                .iter()
+                .map(|p| (lrc_mtime(p), found::local(p)))
+                .collect::<Vec<_>>()
         })
         .await?;
-        for (song, result) in batch.iter().zip(results) {
+        let mut seen = Vec::new();
+        for (song, (lrc, result)) in batch.iter().zip(results) {
             store_found(&state.store, song.id, song.mtime, result.as_ref()).await?;
+            seen.push((song.id, lrc));
         }
+        state.store.save_lrc_seen(&seen, false).await?;
         tell(state, false).await;
     }
 }
@@ -532,6 +589,8 @@ struct LyricsFound {
     hits: Vec<LyricHit>,
     /// More songs match than were sent: ask again with a bigger `limit`.
     more: bool,
+    /// The party mode that's on hid some that matched.
+    hidden: bool,
 }
 
 /// Songs a lyrics search sends at most at once.
@@ -540,14 +599,20 @@ const MAX_LYRIC_SEARCH: i64 = 200;
 /// Search in lyrics only, forgiving a word or two remembered wrong.
 async fn search_lyrics(
     _: CurrentUser,
+    party: crate::party_modes::AtTheParty,
     State(state): State<AppState>,
     Query(query): Query<LyricsSearch>,
 ) -> ApiResult<Json<LyricsFound>> {
     let limit = query.limit.unwrap_or(50).clamp(1, MAX_LYRIC_SEARCH);
-    let mut hits = search(&state, &query.q, limit + 1, true).await?;
+    // Looks further while a party mode may hide some of them.
+    let further = if party.0.is_some() { 4 } else { 1 };
+    let mut hits = search(&state, &query.q, limit * further + 1, true).await?;
+    let before = hits.len();
+    hits.retain(|hit| party.song(hit.track.id));
+    let hidden = hits.len() < before;
     let more = hits.len() > usize::try_from(limit).unwrap_or(0);
     hits.truncate(usize::try_from(limit).unwrap_or(0));
-    Ok(Json(LyricsFound { hits, more }))
+    Ok(Json(LyricsFound { hits, more, hidden }))
 }
 
 // --- Admin ---
@@ -843,6 +908,50 @@ mod tests {
     use crate::test_util::{call, get_body, session};
     use axum::http::Method;
     use djinn_store::Role;
+
+    #[tokio::test]
+    async fn a_changed_lrc_is_read_though_the_song_is_as_it_was() {
+        let state = AppState::for_tests().await;
+        let dir = std::env::temp_dir().join(format!("djinn-lrc-seen-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (song, lrc) = (dir.join("Song.mp3"), dir.join("Song.lrc"));
+        std::fs::write(&song, b"no tags").unwrap();
+        state
+            .store
+            .save_scanned(&[djinn_store::ScannedTrack {
+                path: song.to_string_lossy().into(),
+                size: 7,
+                mtime: 1,
+                title: "Song".into(),
+                ..Default::default()
+            }])
+            .await
+            .unwrap();
+        let id = state.store.tracks_by_ids(&[1]).await.unwrap()[0].id;
+        let put = |words: &str, at: u64| {
+            std::fs::write(&lrc, words).unwrap();
+            std::fs::File::options()
+                .write(true)
+                .open(&lrc)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+                .unwrap();
+        };
+        let words = || async {
+            read_files(&state).await.unwrap();
+            state.store.lyrics(id).await.unwrap().and_then(|l| l.plain)
+        };
+        put("The first words", 1_000);
+        assert_eq!(words().await.as_deref(), Some("The first words"));
+        // Changed right after the first read.
+        put("Other words now", 2_000);
+        assert_eq!(words().await.as_deref(), Some("Other words now"));
+        std::fs::remove_file(&lrc).unwrap();
+        assert_eq!(words().await, None);
+        put("Back again", 3_000);
+        assert_eq!(words().await.as_deref(), Some("Back again"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[tokio::test]
     async fn lyrics_reach_members_search_and_the_page_until_its_off() {

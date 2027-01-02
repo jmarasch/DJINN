@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::AdminUser;
 use crate::error::{ApiError, ApiResult};
-use crate::jukebox::{room_key, Jukebox, WILD_PLAY};
+use crate::jukebox::{room_key, Jukebox, NEVER_PLAYED, RECENTLY_ADDED, WILD_PLAY};
+use crate::party_modes;
 use crate::state::AppState;
 
 /// Setting (per room): the schedule, as JSON ([`Schedule`]).
@@ -72,6 +73,14 @@ pub enum Play {
     },
     /// Random songs from the whole library.
     Wild,
+    /// This library's newest songs.
+    Recent,
+    /// Songs nobody has played.
+    Unplayed,
+    /// A party mode, for the whole house, until the rule ends.
+    Mode {
+        id: i64,
+    },
 }
 
 impl Schedule {
@@ -180,13 +189,24 @@ async fn follow(state: &AppState) -> anyhow::Result<()> {
                     continue;
                 }
                 tracing::info!(room = room.id, rule = i, "party schedule: a rule starts");
+                match rule.play {
+                    Play::Keep => {}
+                    Play::Mode { id } => {
+                        if !party_modes::start_scheduled(state, id, room.id, &jukebox).await? {
+                            tracing::warn!(mode = id, "party schedule: that party mode is gone");
+                        }
+                    }
+                    _ => party_modes::end_scheduled(state, room.id).await?,
+                }
                 apply(state, &mut *jukebox.lock().await, rule).await?;
                 state.store.set_setting(&applied_key, &key).await?;
             }
             None if applied.as_deref().is_some_and(|a| !a.is_empty()) => {
                 // The rule ended with none after it: the dial goes back to
-                // the middle, the music carries on.
+                // the middle and a mode it started goes off; the music
+                // carries on.
                 jukebox.lock().await.set_mood_base(0.0).await?;
+                party_modes::end_scheduled(state, room.id).await?;
                 state.store.set_setting(&applied_key, "").await?;
             }
             None => {}
@@ -195,19 +215,26 @@ async fn follow(state: &AppState) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Plays a list, unless it's playing already.
+async fn switch_to(jukebox: &mut Jukebox, id: i64) -> anyhow::Result<()> {
+    if jukebox.active_playlist() != Some(id) {
+        jukebox.play_playlist(id, None).await?;
+    }
+    Ok(())
+}
+
 async fn apply(state: &AppState, jukebox: &mut Jukebox, rule: &Rule) -> anyhow::Result<()> {
     match rule.play {
-        Play::Keep => {}
-        Play::Wild => {
-            if jukebox.active_playlist() != Some(WILD_PLAY) {
-                jukebox.play_playlist(WILD_PLAY, None).await?;
-            }
-        }
+        // A party mode is the whole house's, so `follow` starts it.
+        Play::Keep | Play::Mode { .. } => {}
+        Play::Wild => switch_to(jukebox, WILD_PLAY).await?,
+        Play::Recent => switch_to(jukebox, RECENTLY_ADDED).await?,
+        Play::Unplayed => switch_to(jukebox, NEVER_PLAYED).await?,
         Play::Playlist { id } => {
             if state.store.playlist_summary(id).await?.is_none() {
                 tracing::warn!(playlist = id, "party schedule: that playlist is gone");
-            } else if jukebox.active_playlist() != Some(id) {
-                jukebox.play_playlist(id, None).await?;
+            } else {
+                switch_to(jukebox, id).await?;
             }
         }
     }

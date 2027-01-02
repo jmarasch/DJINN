@@ -63,6 +63,8 @@ export function lyricPieces(line: string, query: string): { text: string; hit: b
 export class LyricSearch {
   hits = $state<LyricHit[]>([])
   more = $state(false)
+  /** The party mode that's on hid some that matched. */
+  hidden = $state(false)
   loading = $state(false)
   error = $state('')
   /** What the hits are for. */
@@ -84,6 +86,7 @@ export class LyricSearch {
       if (id !== this.latest) return
       this.hits = found.hits
       this.more = found.more
+      this.hidden = !!found.hidden
       this.query = q
       this.error = ''
     } catch (e) {

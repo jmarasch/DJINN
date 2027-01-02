@@ -93,6 +93,8 @@ pub struct AppState {
     pub open_setup: Arc<AtomicBool>,
     /// Linked servers' songs, fetched to play.
     pub link_files: Arc<crate::link_files::LinkFiles>,
+    /// The party mode that's on, worked out (`party_modes.rs`).
+    pub party_mode: Arc<crate::jukebox::RunningMode>,
 }
 
 #[derive(Default)]
@@ -104,6 +106,8 @@ pub struct ScanState {
     pub genres: crate::genre_sources::Job,
     /// Taking junk out of songs' lyrics tags and `.lrc` files.
     pub lyrics_clean: crate::problems_api::CleanJob,
+    /// Fixing lyrics in files: from a report, or tags against `.lrc` files.
+    pub lyrics_files: crate::lyrics_files::Job,
     /// "Recheck all" was asked for during a lookup; run it next.
     pub lookup_force_next: AtomicBool,
     /// How the last lookup went, and when it finished (Unix ms).
@@ -125,7 +129,7 @@ impl AppState {
         store: Store,
         art_dir: PathBuf,
         library_roots: Vec<PathBuf>,
-        jukebox: Jukebox,
+        mut jukebox: Jukebox,
         events: broadcast::Sender<ServerEvent>,
     ) -> Self {
         // Models live next to the art cache, in DJINN's data folder.
@@ -136,6 +140,8 @@ impl AppState {
             || PathBuf::from("linked-files"),
             |dir| dir.join("linked-files"),
         );
+        let party_mode = Arc::<crate::jukebox::RunningMode>::default();
+        jukebox.set_running_mode(Arc::clone(&party_mode));
         Self {
             store,
             art_dir: Arc::new(art_dir),
@@ -174,6 +180,7 @@ impl AppState {
             rooms: Arc::default(),
             open_setup: Arc::new(AtomicBool::new(false)),
             link_files: Arc::new(crate::link_files::LinkFiles::new(linked_files)),
+            party_mode,
         }
     }
 

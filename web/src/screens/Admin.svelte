@@ -28,6 +28,7 @@
   import OutputsPanel from '../lib/OutputsPanel.svelte'
   import PublicNetworkNote from '../lib/PublicNetworkNote.svelte'
   import ReplayGainPanel from '../lib/ReplayGainPanel.svelte'
+  import PartyModesPanel from '../lib/PartyModesPanel.svelte'
   import SmartPlayPanel from '../lib/SmartPlayPanel.svelte'
   import SchedulePanel from '../lib/SchedulePanel.svelte'
   import PageTitle from '../lib/PageTitle.svelte'
@@ -533,8 +534,8 @@
   <div data-subtab="casting" hidden={sub.audio !== 'casting'}><CastPanel /></div>
 {:else if id === 'smart'}
   {@render subtabs('smart', adminSubtabs('smart'))}
-  <div data-subtab="play" hidden={sub.smart !== 'play'}><div class="cards-2"><SmartPlayPanel part="play" /></div></div>
-  <div data-subtab="styles" hidden={sub.smart !== 'styles'}><SmartPlayPanel part="styles" /></div>
+  <div data-subtab="play" hidden={sub.smart !== 'play'}><div class="cards-2"><SmartPlayPanel /></div></div>
+  <div data-subtab="styles" hidden={sub.smart !== 'styles'}><PartyModesPanel /></div>
   <div data-subtab="schedule" hidden={sub.smart !== 'schedule'}><SchedulePanel /></div>
 {:else if id === 'ai'}
   {@render subtabs('ai', adminSubtabs('ai'))}

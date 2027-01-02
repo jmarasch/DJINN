@@ -479,6 +479,9 @@ pub struct ScannedTrack {
     /// Why the tags couldn't be read, if they couldn't. The song is still
     /// listed, under its file name; Admin > Library > Problems shows it.
     pub tag_problem: Option<String>,
+    /// What its sound is, tags left out (`djinn-library::audio_mark`): ''
+    /// when that can't be told.
+    pub audio_mark: Option<String>,
 }
 
 /// ReplayGain values from a file's tags.
@@ -708,6 +711,40 @@ impl Store {
             "SELECT t.id FROM tracks t WHERE ",
             available!(),
             " AND NOT EXISTS (SELECT 1 FROM track_problems tp WHERE tp.track_id = t.id)
+             ORDER BY t.id"
+        ))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(ids)
+    }
+
+    /// The newest `limit` songs of this library (no linked server's), newest
+    /// first; an album's songs stay together in order.
+    pub async fn recently_added_ids(&self, limit: i64) -> Result<Vec<i64>> {
+        let ids = sqlx::query_scalar(concat!(
+            "SELECT id FROM (
+               SELECT t.id, t.added_at, t.album_id, t.disc_no, t.track_no,
+                      max(t.added_at) OVER (PARTITION BY coalesce(t.album_id, -t.id)) AS newest
+               FROM tracks t WHERE t.linked = 0 AND ",
+            available!(),
+            "  AND NOT EXISTS (SELECT 1 FROM track_problems tp WHERE tp.track_id = t.id)
+               ORDER BY t.added_at DESC, t.id DESC LIMIT ?)
+             ORDER BY newest DESC, album_id, disc_no, track_no, id"
+        ))
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(ids)
+    }
+
+    /// Playable songs nobody has played, at the party or in DJINN GO.
+    pub async fn never_played_ids(&self) -> Result<Vec<i64>> {
+        let ids = sqlx::query_scalar(concat!(
+            "SELECT t.id FROM tracks t WHERE ",
+            available!(),
+            " AND NOT EXISTS (SELECT 1 FROM track_problems tp WHERE tp.track_id = t.id)
+              AND NOT EXISTS (SELECT 1 FROM play_events p WHERE p.track_id = t.id)
+              AND NOT EXISTS (SELECT 1 FROM go_plays g WHERE g.track_id = t.id)
              ORDER BY t.id"
         ))
         .fetch_all(&self.pool)

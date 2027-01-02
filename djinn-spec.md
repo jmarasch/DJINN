@@ -321,7 +321,7 @@ Personal listening, apart from the party, on the same library and database. Same
 - Admin > GO shows what streaming uses, so the admin can see when the home upload speed, not the server, is the limit.
 - Playback position follows you across devices.
 - Likes (songs, albums, artists), your own playlists (private or shared), history, "continue listening", personal radio (the smart mixer, learning from your likes and skips).
-- Personal listening doesn't feed party learning. "Send to the party" requests a song.
+- Personal listening doesn't feed party learning, and GO can't send songs to the party.
 
 **Remote access (0.4.0 guides, 0.4.x button)**
 - Admin > Remote access explains three ways in: Tailscale (recommended; DJINN shows its Tailscale address and QR), Cloudflare Tunnel (public HTTPS, no port forwarding), or port forwarding.
@@ -416,7 +416,7 @@ The official native app for DJINN GO, in `android/` in this repository: songs as
    - *Done when:* in flight mode downloads play, search finds them, and likes and plays made there reach the server afterward; removing `downloads` from a role deletes the copies at next contact; a large download never makes party audio stutter.
 3. **System sounds.** Saving a song as an alarm, ringtone or notification sound, and managing the saved ones.
    - *Done when:* a saved song can be picked in Google Clock and in the phone's sound settings, and rings in flight mode with DJINN closed, on at least two phone brands and on the oldest and newest supported Android.
-4. **Deeper Android.** Android Auto, voice search, home screen widgets, Cast and Send to party.
+4. **Deeper Android.** Android Auto, voice search, home screen widgets and Cast.
 
 **Distribution:** application id `com.newterrastudios.djinn.go`. Signed APKs on GitHub Releases first, built in CI, with the signing key kept out of the repository; Google Play later. Register for Android developer verification, which goes worldwide in 2027 and also affects installing APKs directly.
 

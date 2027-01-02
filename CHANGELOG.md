@@ -2,15 +2,60 @@
 
 ## Unreleased
 
+### Party modes
+
+- **Party modes** (Admin > Smart Play) replace Party Styles: set up a mode for each kind of party ahead of time, with the genres, artists and songs it leans into and the ones it bans. Your styles are kept as modes, with what they learned.
+- **Pick the sub-genres** that go along with a genre: all, some or none.
+- **A preview of the mix**, 10 to 1,000 songs, where you can ban a song, its artist or its genre on the spot.
+- **While a mode is on, banned music can't be searched or requested** in the party app and doesn't play. A song with several genres is banned when more than 65% of them are.
+- **End Party turns the mode off.** It can also be started from the Playlists page or the party schedule. DJINN GO isn't affected.
+
+### Playlists
+
+- **Recently added and Never played:** two playlists in the party app that keep themselves up to date. They can play as the auto mix and from the party schedule.
+
+### DJINN GO
+
+- **Send to the Party is gone** from the song menu, in the browser and the Android app. GO is for your own listening; requests are made in the party app.
+
 ### Discover
 
 - **Throwbacks is gone** from Discover and DJINN GO's home. It only ever showed the oldest albums in the library, whatever you listen to.
 
+### Lyrics
+
+- **The Lyrics Checker is in Library Problems** (Library Editor) now, as something you start and pause instead of a setting. It shows how far it is and stops when it's done.
+- **Open Fix Report:** one DJINN checks, another fixes. Send the zip from **Download Fix Report**, open it there, look through the songs, and the wrong lyrics come out of the tags, the `.lrc` files and DJINN. It needs no AI, and can be undone.
+- **Lyrics in Tags** (same page): **Take Lyrics Out of Tags**, **Put .lrc Files Into Tags**, or **Make Tags Match** to do both, for the whole library or one folder. It counts first, and can be undone.
+- **Checking is quicker:** a third of each song is enough for most, and you can choose how much. All of it is only heard when that isn't clear.
+- **Lyrics are only called wrong when they're really wrong:** at least half the words heard aren't in them, and no phrases match.
+- **Checking always separates the vocals** when a quick listen doesn't settle it, so the listener has to be installed with **Isolate the vocals first**.
+- **Wrong lyrics stay away:** the same words aren't taken again for that song, whichever source they come from.
+- **A changed `.lrc` file is noticed** at the next library check, also when the song's file didn't change.
+
+### Library
+
+- **New tags don't set off a new sound analysis.** DJINN tells a retagged file from a changed recording, so files fixed on another computer and synced over keep their analysis and loudness.
+
 ### DJINN GO for Android
 
+- **Offline mode**, on Home and in Settings: GO works from the songs on the phone alone and uses no data until you turn it off. Home, Library, Liked, Playlists, search, wild play, radio and Android Auto show what's on the phone, with covers and lyrics. Plays and likes reach the server when you go back online.
+- **Go offline on mobile data** (off by default) does it by itself when the phone leaves Wi-Fi.
+- **Download everything you like, or a whole artist**, next to albums and playlists.
+- **Music Folder** (Settings): pick a folder of music on the phone, and its songs get their own place in Library, search and Android Auto. They play without data and never lock, and their hearts, playlists and history stay on the phone.
+- **Use Without a Server:** GO as a player for your Music Folder, with no sign-in and no connection. It's on the first screen and in Settings.
+- **Keep downloaded** on a playlist or on Liked also downloads songs added later.
+- **Your Music > On Phone shows your downloads:** what's waiting, what didn't work and why, with Try again, and the space used and free.
+- **Settings shows when songs on the phone lock** if the server isn't reached, and GO warns you in the last few days.
 - **Fixed: "Couldn't play this song (ERROR_CODE_IO_FILE_NOT_FOUND)".** A queued song whose copy on the phone was deleted now streams from the server instead.
 - **Smart cache keeps songs in the queue** when it clears out old ones.
 - **Locked songs from another server say so** instead of showing an error code.
+
+### DJINN boxes (install disc and Pi image)
+
+- **Fixed: the setup QR code opened 127.0.0.1** when the screen came up before the network. The code now follows the box's address, and the screen says it's waiting until there is one.
+- **The setup screen is clearer:** it names the main DJINN it found and says your phone has to be on the same network. It's always dark, and the mouse pointer hides.
+- **Wi-Fi power saving is off** on newly installed boxes, so a node on Wi-Fi answers in time.
 
 ## 2026.12.27 (December 27, 2026)
 

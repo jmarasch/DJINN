@@ -484,6 +484,9 @@ class ListenerEngine:
         self.resolved_compute_type = resolve_compute_type(
             compute_type, self.resolved_device, self.model_name, self.gpu_info
         )
+        # Skip stretches without a voice. It takes most singing over music for
+        # no voice, so a listen to music as it is goes without.
+        self.vad_filter = True
         self._fw_model: Any = None
         self._ow_model: Any = None
 
@@ -613,7 +616,7 @@ class ListenerEngine:
         segments, info = model.transcribe(
             vocal_path,
             beam_size=5,
-            vad_filter=True,
+            vad_filter=self.vad_filter,
             word_timestamps=True,
             condition_on_previous_text=False,
             no_speech_threshold=0.6,

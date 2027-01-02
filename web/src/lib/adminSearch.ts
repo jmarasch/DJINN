@@ -57,7 +57,7 @@ export const adminEntries: AdminEntry[] = [
   { label: 'Show the mood dial', text: 'sp.mood_on', tab: 'smart', keywords: 'mood dial chill hype energy guests', key: 'mood_dial' },
   { label: 'How much the dial counts', text: 'sp.mood_strength', tab: 'smart', keywords: 'mood strength', key: 'mood_strength' },
   { label: 'Party schedule', text: 'admin.sub.schedule', tab: 'smart', keywords: 'schedule time rules quiet dance evening timer' },
-  { label: 'Party styles', text: 'admin.sub.styles', tab: 'smart', keywords: 'style learning forget' },
+  { label: 'Party modes', text: 'admin.sub.styles', tab: 'smart', keywords: 'party mode ban genre artist song block lean theme style learning forget' },
   { label: 'Background', text: 'bgp.title', tab: 'system', keywords: 'wallpaper picture image theme look appearance' },
   // Audio
   { label: 'Crossfade', text: 'xf.title', tab: 'audio', keywords: 'blend gapless fade transition', key: 'crossfade_secs' },
@@ -117,8 +117,6 @@ export const adminEntries: AdminEntry[] = [
     keywords: 'ai lyrics minimum score match confidence threshold slider',
     key: 'ai_lyrics_min_match',
   },
-  { label: 'Check the lyrics songs have', text: 'lvf.on', tab: 'ai', keywords: 'ai lyrics verify wrong incorrect listen report', key: 'lyrics_verify' },
-  { label: 'Songs to check', text: 'lvf.which', tab: 'ai', keywords: 'ai lyrics verify every song odd', key: 'lyrics_verify_all' },
   { label: 'Genres to leave out', text: 'aw.skip', tab: 'ai', keywords: 'ai lyrics genres exclude skip instrumental classical' },
   { label: 'Library Editor', text: 'admin.menu.editor', tab: 'library', keywords: 'compare database files tags differences corrections write grid' },
   { label: 'Protected Areas', text: 'admin.menu.protected', tab: 'protected', keywords: 'lock library changes strictness password two-step 2fa unlock max medium off' },
@@ -198,7 +196,7 @@ export const adminEntries: AdminEntry[] = [
   { label: 'YouTube playlist links', text: 'libx.youtube', tab: 'library', keywords: 'youtube import api key' },
   { label: 'Image cache', text: 'admin.image_cache', tab: 'library', keywords: 'art covers folder' },
   // Problems
-  { label: 'Problems', text: 'admin.home.problems', tab: 'library', keywords: 'broken missing unsupported tags reported diagnostics' },
+  { label: 'Problems', text: 'admin.home.problems', tab: 'library', keywords: 'broken missing unsupported tags reported diagnostics wrong lyrics checker verify fix report' },
   { label: 'Possible duplicates', text: 'dup.title', tab: 'library', keywords: 'copies duplicate same song' },
   { label: 'Duplicates', text: 'prob.duplicates', tab: 'library', keywords: 'copies duplicate same song twice folder problems' },
   { label: 'Check the library every night', text: 'sc.on', tab: 'library', keywords: 'nightly scheduled check summary', key: 'scheduled_check' },

@@ -13,6 +13,7 @@ mod bag;
 mod gain;
 mod linked;
 pub(crate) mod mix;
+mod mode;
 mod mood;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -41,6 +42,7 @@ pub use self::gain::{
 };
 pub use self::linked::{LinkedFile, LinkedFiles};
 pub use self::mix::{Copies, Learned, Mixer, Radio, RadioSeed, SongLinks};
+pub use self::mode::{ModeSongs, RunningMode};
 pub use self::mood::{MoodError, MoodState, DEFAULT_MOOD_STRENGTH, MOOD_DIAL, MOOD_STRENGTH};
 use crate::events::{
     Entry, NowPlaying, OutputStatus, PlayState, PlayerState, PlaylistRef, ServerEvent,
@@ -66,6 +68,12 @@ pub const ACTIVE_PLAYLIST: &str = "active_playlist";
 pub const WILD_PLAY: i64 = -1;
 /// The active "playlist" id for radio (see the `radio` setting).
 pub const RADIO: i64 = -2;
+/// The active "playlist" ids for the built-in lists: this library's newest
+/// songs, and songs nobody has played.
+pub const RECENTLY_ADDED: i64 = -3;
+pub const NEVER_PLAYED: i64 = -4;
+/// How many songs Recently added holds.
+pub const RECENT_SONGS: i64 = 200;
 /// Votes that skip a song; 0 turns skip voting off.
 pub const SKIP_VOTES: &str = "skip_votes";
 /// Last song the active playlist played, so in-order playback resumes.
@@ -285,6 +293,8 @@ pub struct Jukebox {
     copies: Option<Arc<dyn Copies>>,
     /// Fetches linked servers' songs before they play.
     linked_files: Option<Arc<dyn LinkedFiles>>,
+    /// The party mode that's on, if any: what's banned and leaned into.
+    mode: Arc<RunningMode>,
     /// The radio, while it's the active "playlist".
     radio: Option<Radio>,
     /// Each song's party weight, and when it was read.
@@ -307,6 +317,8 @@ pub enum QueueError {
     Add(#[from] AddRequestError),
     #[error("not found")]
     NotFound,
+    #[error("that's not available at this party")]
+    NotAtThisParty,
     #[error("you can only remove your own requests")]
     NotYours,
     #[error("nothing is playing")]
@@ -424,6 +436,7 @@ impl Jukebox {
             mixer: None,
             copies: None,
             linked_files: None,
+            mode: Arc::default(),
             radio: None,
             party: None,
             resuming: None,
@@ -615,6 +628,9 @@ impl Jukebox {
         track_id: i64,
         origin: &RequestOrigin,
     ) -> Result<(QueueItem, RequestOutcome), QueueError> {
+        if !self.allowed(track_id) {
+            return Err(QueueError::NotAtThisParty);
+        }
         let unlimited = user.is_admin()
             || user.unlimited
             || self.store.permissions(user).await?.unlimited_requests;
@@ -644,7 +660,7 @@ impl Jukebox {
     }
 
     /// Queues several songs in order (admin: no limits). Songs already in
-    /// the queue are skipped. Returns how many were added.
+    /// the queue, or banned by the party mode, are skipped. Returns how many were added.
     pub async fn add_requests(
         &mut self,
         admin: &User,
@@ -652,7 +668,7 @@ impl Jukebox {
         origin: &RequestOrigin,
     ) -> Result<usize, QueueError> {
         let mut added = 0;
-        for &id in track_ids {
+        for &id in track_ids.iter().filter(|&&id| self.allowed(id)) {
             match self
                 .store
                 .add_request(self.room, id, admin.id, RequestLimits::default(), origin)
@@ -1136,7 +1152,7 @@ impl Jukebox {
                 },
                 (None, Some(q)) if q.source == PlaySource::Pool => {
                     // Radio's pool shifts as it goes; what it drew stays.
-                    if self.weighted() && self.start_at.is_none() {
+                    if self.weighted() && self.start_at.is_none() && self.allowed(q.track.id) {
                         return Ok(());
                     }
                     let pool = self.auto_mix().await?;

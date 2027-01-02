@@ -118,6 +118,15 @@ import type {
   ProblemKind,
   ProblemLook,
   ProblemSummary,
+  BuiltIn,
+  BuiltInListItem,
+  BuiltInSongs,
+  GenreKinds,
+  ModeDetail,
+  ModeFound,
+  ModePreview,
+  ModeRule,
+  NamedModeRule,
   PartyStyle,
   PlayerState,
   ImportResult,
@@ -155,6 +164,8 @@ import type {
   Mp3Check,
   LyricsCheck,
   LyricsClean,
+  LyricsFiles,
+  LyricsTagsAsk,
   LyricsVerify,
   GenreGroups,
   WebTree,
@@ -285,7 +296,6 @@ export const api = {
   declineSubmission: (id: number, note: string) => post<void>(`/submissions/${id}/decline`, { note }),
   uploadSettings: () => get<UploadSettings>('/submissions/settings'),
   saveUploadSettings: (s: UploadSettings) => put<UploadSettings>('/submissions/settings', s),
-  goSendToParty: (trackId: number) => post<{ outcome: 'added' | 'backed' }>(`/go/party/${trackId}`),
   goStatus: () => get<GoStatus>('/go/status'),
   goApp: () => get<GoAppRelease | null>('/go/app'),
   saveGoSettings: (settings: { encryption: boolean; keep: GoKeepRules; server_name: string; discoverable: boolean; enabled: boolean; allow_remote: boolean; allow_plain_remote: boolean; https_hostname: string; upnp: boolean; trusted_proxies: string; admin_two_step: boolean }) =>
@@ -315,7 +325,7 @@ export const api = {
   searchWait: () => get<{ wait_ms: number }>('/search/wait'),
   ask: (q: string) => get<Described | null>(`/search/ask?q=${encodeURIComponent(q)}`),
   searchLyrics: (q: string, limit: number) =>
-    get<{ hits: LyricHit[]; more: boolean }>(`/search/lyrics?q=${encodeURIComponent(q)}&limit=${limit}`),
+    get<{ hits: LyricHit[]; more: boolean; hidden?: boolean }>(`/search/lyrics?q=${encodeURIComponent(q)}&limit=${limit}`),
   trackLyrics: (id: number) => get<Lyrics | null>(`/tracks/${id}/lyrics`),
   lyricsStatus: () => get<LyricsStatus>('/lyrics/status'),
   lyricsSettings: () => get<LyricsSettings>('/lyrics/settings'),
@@ -611,6 +621,9 @@ export const api = {
   trackJumps: (sort: TrackSort, lyrics: LyricsFilter = 'all', from = '') =>
     get<Jump[]>(`/tracks/jumps?sort=${sort}&lyrics=${lyrics}${from ? `&from=${encodeURIComponent(from)}` : ''}`),
   playWild: () => post<void>('/playlists/wild/play'),
+  builtInLists: () => get<BuiltInListItem[]>('/playlists/built-in'),
+  builtInSongs: (list: BuiltIn) => get<BuiltInSongs>(`/playlists/built-in/${list}`),
+  playBuiltIn: (list: BuiltIn) => post<void>(`/playlists/built-in/${list}/play`),
   playRadio: (seed: RadioSeed) => post<void>('/playlists/radio/play', seed),
   trackTags: (id: number) => get<TrackTags>(`/tracks/${id}/tags`),
   /** Takes a "Sounds like" genre off a song; it stays off when the AI listens again. */
@@ -803,7 +816,16 @@ export const api = {
   createPartyStyle: (name: string) => post<PartyStyle>('/party/styles', { name }),
   renamePartyStyle: (id: number, name: string) => patch<void>(`/party/styles/${id}`, { name }),
   deletePartyStyle: (id: number) => del<void>(`/party/styles/${id}`),
-  usePartyStyle: (id: number) => post<void>(`/party/styles/${id}/use`),
+  partyMode: (id: number) => get<ModeDetail>(`/party/modes/${id}`),
+  startPartyMode: (id: number) => post<void>(`/party/modes/${id}/start`),
+  stopPartyMode: () => post<void>('/party/modes/stop'),
+  setModeLean: (id: number, lean_share: number) => put<void>(`/party/modes/${id}`, { lean_share }),
+  changeModeRules: (id: number, add: ModeRule[], remove: ModeRule[]) =>
+    post<NamedModeRule[]>(`/party/modes/${id}/rules`, { add, remove }),
+  previewPartyMode: (id: number, count: number, keep: number[]) =>
+    post<ModePreview>(`/party/modes/${id}/preview`, { count, keep }),
+  findForMode: (q: string) => get<ModeFound>(`/party/modes/find?q=${encodeURIComponent(q)}`),
+  genreKinds: (name: string) => get<GenreKinds>(`/party/modes/genre?name=${encodeURIComponent(name)}`),
   clearPartyStyle: (id: number) => post<void>(`/party/styles/${id}/clear`),
   partyLearned: (id: number) => get<Learned>(`/party/styles/${id}/learned`),
   outputs: () => get<OutputList>('/outputs'),
@@ -885,6 +907,20 @@ export const api = {
   /** Takes junk out of the flagged songs' lyrics tags and .lrc files (all when ids is empty). */
   cleanLyrics: (ids: number[] = []) =>
     post<{ started: boolean }>('/library/problems/clean-lyrics', { ids }),
+  /** Fixing lyrics in files: how the run is going, or went. */
+  lyricsFiles: () => get<LyricsFiles>('/lyrics/files'),
+  stopLyricsFiles: () => del<void>('/lyrics/files'),
+  /** Makes lyrics tags and .lrc files agree, or only looks (`preview`). */
+  lyricsTags: (ask: LyricsTagsAsk) => post<void>('/lyrics/files/tags', ask),
+  /** Loads a report from a DJINN that listened; nothing is changed yet. */
+  async loadLyricsReport(file: File): Promise<void> {
+    const res = await fetch('/api/lyrics/files/report', { method: 'POST', body: file })
+    if (res.ok) return
+    const data = await res.json().catch(() => null)
+    throw new ApiError(res.status, data?.error ?? `Upload failed (${res.status})`)
+  },
+  dropLyricsReport: () => del<void>('/lyrics/files/report'),
+  applyLyricsReport: (leave: number[]) => post<void>('/lyrics/files/report/apply', { leave }),
   lyricsCleanStatus: () => get<LyricsClean>('/library/problems/clean-lyrics'),
   /** One problem up close: its songs, covers and missing numbers. */
   problemLook: (kind: ProblemKind, item: ProblemItem, names: string[]) => {
@@ -900,7 +936,7 @@ export const api = {
     put<void>(`/library/problems/${kind}/fine`, { key, fine }),
   forgetProblemsFine: (kind: ProblemKind) => del<void>(`/library/problems/${kind}/fine`),
   lyricsVerify: () => get<LyricsVerify>('/lyrics/verify'),
-  setLyricsVerify: (s: { on: boolean; all: boolean }) => put<void>('/lyrics/verify', s),
+  setLyricsVerify: (s: { on: boolean; all: boolean; part?: number }) => put<void>('/lyrics/verify', s),
   /** Has the listener check these songs' lyrics next. */
   checkLyrics: (ids: number[]) => post<{ songs: number }>('/lyrics/verify/songs', { ids }),
   lyricsCheck: (id: number) => get<LyricsCheck | null>(`/lyrics/verify/song/${id}`),

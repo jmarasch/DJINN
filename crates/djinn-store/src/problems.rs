@@ -701,6 +701,35 @@ impl Store {
         Ok(())
     }
 
+    /// Songs whose sound has no mark yet (`tracks.audio_mark`).
+    pub async fn songs_without_mark(&self, limit: i64) -> Result<Vec<Mp3ToCheck>> {
+        Ok(sqlx::query_as(
+            "SELECT id, path, size, mtime FROM tracks
+             WHERE removed_at IS NULL AND linked = 0 AND audio_mark IS NULL
+             ORDER BY id LIMIT ?",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Keeps the marks of songs whose files are still as the library has
+    /// them ('' when a mark can't be told).
+    pub async fn save_audio_marks(&self, marks: &[(Mp3ToCheck, String)]) -> Result<()> {
+        let mut tx = self.write().await?;
+        for (song, mark) in marks {
+            sqlx::query("UPDATE tracks SET audio_mark = ? WHERE id = ? AND size = ? AND mtime = ?")
+                .bind(mark)
+                .bind(song.id)
+                .bind(song.size)
+                .bind(song.mtime)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Forgets every result, so the thorough check reads every MP3 again.
     pub async fn forget_mp3_checks(&self) -> Result<()> {
         sqlx::query("DELETE FROM mp3_header_checks")

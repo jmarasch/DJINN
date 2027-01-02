@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import com.newterrastudios.djinn.go.DjinnApp
+import com.newterrastudios.djinn.go.data.MusicFolder
 import okhttp3.Request
 import java.io.File
 import java.io.FileNotFoundException
@@ -18,6 +19,9 @@ private const val KEEP = 300
 
 /** An art hash as the server names pictures, and the sizes it makes. */
 private val HASH = Regex("^[0-9a-f]{8,64}$")
+
+private fun isPicture(name: String) = HASH.matches(name) || MusicFolder.isPicture(name)
+
 private val SIZES = 32..2048
 
 /**
@@ -42,9 +46,11 @@ class ArtProvider : ContentProvider() {
         if (mode != "r") throw FileNotFoundException("read only")
         val (hash, size) = parse(uri) ?: throw FileNotFoundException("not a picture")
         val context = context ?: throw FileNotFoundException("not ready")
+        val app = context.applicationContext as DjinnApp
+        app.folder.picture(hash)?.let { return ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
         val folder = File(context.cacheDir, FOLDER).apply { mkdirs() }
         val file = File(folder, "$hash-$size")
-        if (file.length() == 0L) fetch(context.applicationContext as DjinnApp, hash, size, folder, file)
+        if (file.length() == 0L) fetch(app, hash, size, folder, file)
         else file.setLastModified(System.currentTimeMillis())
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
     }
@@ -103,7 +109,7 @@ class ArtProvider : ContentProvider() {
         /** The `content://` address of a picture, or null before the provider runs. */
         fun uri(hash: String?, size: Int): Uri? {
             val at = authority ?: return null
-            if (hash == null || !HASH.matches(hash) || size !in SIZES) return null
+            if (hash == null || !isPicture(hash) || size !in SIZES) return null
             return Uri.Builder().scheme("content").authority(at).appendPath(hash).appendPath(size.toString()).build()
         }
 
@@ -111,7 +117,7 @@ class ArtProvider : ContentProvider() {
         internal fun parse(uri: Uri): Pair<String, Int>? {
             val parts = uri.pathSegments
             if (parts.size != 2) return null
-            val hash = parts[0].takeIf(HASH::matches) ?: return null
+            val hash = parts[0].takeIf(::isPicture) ?: return null
             val size = parts[1].toIntOrNull()?.takeIf { it in SIZES } ?: return null
             return hash to size
         }

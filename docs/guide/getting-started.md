@@ -88,7 +88,8 @@ in `/srv/music`, and the box shows up on your network as
 1. **Open the setup page.** On Windows and Linux, DJINN opens your browser by
    itself. On a disc or Pi install, open `http://djinn.local:8066` on any phone
    or computer on the same network. If a screen is attached, it shows the
-   address and a QR code to scan.
+   address and a QR code to scan once the box is on the network. Your phone has
+   to be on the same network.
 2. **Main DJINN or node?** If this is your first DJINN, choose **Main DJINN**.
    Choose **Node** only if you already have a main DJINN and want this computer
    to play another room. If DJINN hears a main DJINN on your network it asks

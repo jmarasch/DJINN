@@ -217,6 +217,7 @@ async fn start_player(state: &AppState, room: i64) -> anyhow::Result<RoomPlayer>
     jukebox.set_mixer(Arc::new(crate::smart::SmartMixer::new(state)));
     jukebox.set_copies(Arc::new(crate::duplicates::KnownCopies::new(state)));
     jukebox.set_linked_files(state.link_files.clone());
+    jukebox.set_running_mode(Arc::clone(&state.party_mode));
     let jukebox = Arc::new(Mutex::new(jukebox));
     let pump = Arc::downgrade(&jukebox);
     tokio::spawn(async move {

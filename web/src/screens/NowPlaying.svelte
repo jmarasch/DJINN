@@ -16,7 +16,7 @@
     isAdmin,
     myRequest,
     signInAsHost,
-    toast,
+    playingFrom, toast,
   } from '../lib/state.svelte'
   import { checkPlayHere, playHere, startPlayHere, stopPlayHere } from '../lib/playHere.svelte'
   import Heart from '../lib/Heart.svelte'
@@ -214,7 +214,7 @@
       class:plain={!isAdmin()}
     >
       <Icon name={app.player.playlist.shuffle ? 'shuffle' : 'ordered'} size={16} />
-      {app.player.playlist.name}
+      {playingFrom(app.player.playlist)}
     </a>
   {:else}
     <span></span>

@@ -13,6 +13,7 @@ import androidx.media3.session.MediaButtonReceiver
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.newterrastudios.djinn.go.data.isFolderId
 import com.newterrastudios.djinn.go.player.NowPlayingWidget
 import com.newterrastudios.djinn.go.player.PlaybackService
 import com.newterrastudios.djinn.go.player.albumId
@@ -22,6 +23,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +41,7 @@ import java.util.concurrent.TimeUnit
 class ServiceTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
+    private val app get() = context.applicationContext as DjinnApp
     private lateinit var browser: MediaBrowser
 
     /** Runs on the thread the browser belongs to. */
@@ -84,7 +87,12 @@ class ServiceTest {
         val root = main { browser.getLibraryRoot(null) }.get(30, TimeUnit.SECONDS).value
         assertEquals("root", root?.mediaId)
         val top = children("root")
-        assertEquals(listOf("Lately played", "On this phone", "Playlists", "Albums"), top.map { it.mediaMetadata.title.toString() })
+        val expected = when {
+            app.offlineMode.local.value -> listOf("Played lately", "Playlists", "Albums", "Songs")
+            app.folder.chosen -> listOf("Played lately", "On this phone", "Playlists", "Albums", "Music Folder")
+            else -> listOf("Played lately", "On this phone", "Playlists", "Albums")
+        }
+        assertEquals(expected, top.map { it.mediaMetadata.title.toString() })
         assertTrue(top.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.isPlayable == false })
 
         val albums = children("albums")
@@ -92,6 +100,30 @@ class ServiceTest {
         val songs = children(albums.first().mediaId)
         assertTrue("songs listed", songs.isNotEmpty())
         assertTrue("songs have ids", songs.all { it.mediaId.toLongOrNull() != null })
+    }
+
+    /** Needs a Music Folder with a song that has a picture. */
+    @Test
+    fun aCarPlaysTheMusicFolder() {
+        assumeTrue("no Music Folder chosen", app.folder.chosen)
+        if (!app.offlineMode.local.value) {
+            val folder = children("music-folder").map { it.mediaMetadata.title.toString() }
+            assertEquals(listOf("Songs", "Playlists"), folder.take(2))
+            assertTrue("its albums are listed", folder.size > 2)
+        }
+        val songs = children("music-folder-songs")
+        assertTrue("its songs are its own", songs.isNotEmpty() && songs.all { isFolderId(it.mediaId.toLong()) })
+        val song = songs.first { it.mediaMetadata.artworkUri != null }
+        val picture = song.mediaMetadata.artworkUri!!
+        assertEquals("content", picture.scheme)
+        assertTrue("the picture opens", context.contentResolver.openInputStream(picture)!!.use { it.readBytes() }.size > 100)
+        main {
+            browser.setMediaItem(MediaItem.Builder().setMediaId(song.mediaId).build())
+            browser.prepare()
+            browser.play()
+        }
+        waitUntil("the song plays") { browser.isPlaying && browser.currentPosition > 500 }
+        assertEquals(song.albumId, main { browser.currentMediaItem }?.albumId)
     }
 
     @Test

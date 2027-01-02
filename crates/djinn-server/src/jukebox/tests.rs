@@ -1278,3 +1278,108 @@ async fn a_linked_song_on_its_way_lets_the_next_request_go_first() {
     let queue = h.store.queue(djinn_store::MAIN_ROOM).await.unwrap();
     assert!(queue.iter().all(|q| q.track.id != lost), "{queue:?}");
 }
+
+/// Turns a party mode on for the harness's jukebox.
+async fn mode_on(h: &mut Harness, mode: ModeSongs) -> Arc<RunningMode> {
+    let running = Arc::new(RunningMode::default());
+    running.set(Some(Arc::new(mode)));
+    h.jukebox.set_running_mode(Arc::clone(&running));
+    h.jukebox.mode_changed().await.unwrap();
+    running
+}
+
+#[tokio::test]
+async fn a_party_mode_keeps_banned_songs_out() {
+    let mut h = Harness::new(6).await;
+    let (banned, asked) = (h.tracks[7], h.tracks[8]);
+    for id in [banned, asked] {
+        h.jukebox.add_request(&h.user, id, &origin()).await.unwrap();
+    }
+    let mode = ModeSongs {
+        name: "Halloween".into(),
+        banned: h.tracks[..4].iter().copied().chain([banned]).collect(),
+        ..ModeSongs::default()
+    };
+    mode_on(&mut h, mode).await;
+    // The waiting request it bans is gone; the other plays next.
+    let queue = h.store.queue(djinn_store::MAIN_ROOM).await.unwrap();
+    assert_eq!(
+        queue.iter().map(|q| q.track.id).collect::<Vec<_>>(),
+        [asked]
+    );
+    assert_eq!(h.last_next(), Some(asked));
+    assert!(matches!(
+        h.jukebox.add_request(&h.user, banned, &origin()).await,
+        Err(QueueError::NotAtThisParty)
+    ));
+    let admin = h.admin.clone();
+    let added = h
+        .jukebox
+        .add_requests(&admin, &[banned, h.tracks[6]], &origin())
+        .await
+        .unwrap();
+    assert_eq!(added, 1);
+
+    // The playlist and wild play skip them too.
+    let mut heard = Vec::new();
+    for wild in [false, true] {
+        if wild {
+            h.jukebox.play_playlist(WILD_PLAY, None).await.unwrap();
+            assert_eq!(h.jukebox.player_state().playlist.unwrap().name, "Halloween");
+        }
+        for _ in 0..12 {
+            let id = h.play_next().await;
+            h.finish(id).await;
+            heard.push(id);
+        }
+    }
+    assert!(!heard.contains(&banned));
+    assert!(h.tracks[..4].iter().all(|id| !heard.contains(id)));
+}
+
+#[tokio::test]
+async fn starting_a_mode_lets_the_song_playing_finish() {
+    let mut h = Harness::new(6).await;
+    h.jukebox.play_playlist(WILD_PLAY, None).await.unwrap();
+    let playing = h.play_next().await;
+    // Everything but one song is banned, the one playing too.
+    let left = *h.tracks.iter().find(|id| **id != playing).unwrap();
+    let mode = ModeSongs {
+        banned: h.tracks.iter().copied().filter(|id| *id != left).collect(),
+        ..ModeSongs::default()
+    };
+    h.sent.lock().unwrap().clear();
+    let running = mode_on(&mut h, mode).await;
+    h.jukebox.play_mode().await.unwrap();
+    assert_eq!(h.last_next(), Some(left));
+    assert!(!h
+        .sent
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|c| matches!(c, Command::Skip)));
+    running.set(None);
+    h.jukebox.mode_changed().await.unwrap();
+    assert_eq!(h.jukebox.player_state().playlist.unwrap().name, "Wild play");
+}
+
+#[tokio::test]
+async fn built_in_lists_play_as_the_auto_mix() {
+    let mut h = Harness::new(3).await;
+    h.jukebox.play_playlist(NEVER_PLAYED, None).await.unwrap();
+    // Each song leaves the list as it plays, so none repeats.
+    let mut heard = Vec::new();
+    for _ in 0..h.tracks.len() {
+        let id = h.play_next().await;
+        h.finish(id).await;
+        heard.push(id);
+    }
+    heard.sort_unstable();
+    assert_eq!(heard, h.tracks);
+
+    h.jukebox
+        .play_playlist(RECENTLY_ADDED, Some(h.tracks[2]))
+        .await
+        .unwrap();
+    assert_eq!(h.last_next(), Some(h.tracks[2]), "play from here");
+}

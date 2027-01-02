@@ -22,11 +22,17 @@ import com.newterrastudios.djinn.go.DjinnApp
 import com.newterrastudios.djinn.go.R
 import com.newterrastudios.djinn.go.data.ApiException
 import com.newterrastudios.djinn.go.data.KIND_DOWNLOAD
-import com.newterrastudios.djinn.go.data.scopeOf
+import com.newterrastudios.djinn.go.data.DownloadBroken
+import com.newterrastudios.djinn.go.data.FAILED
 import com.newterrastudios.djinn.go.data.KIND_SMART
+import com.newterrastudios.djinn.go.data.NoSpace
+import com.newterrastudios.djinn.go.data.Offline
+import com.newterrastudios.djinn.go.data.WAITING
 import com.newterrastudios.djinn.go.data.Track
 import com.newterrastudios.djinn.go.i18n.t
-import kotlinx.serialization.encodeToString
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.IOException
@@ -57,58 +63,140 @@ private fun Context.downloadNotice(text: String): ForegroundInfo {
     }
 }
 
-/** Fetches one song you asked to keep. Retries when the network comes back. */
+/** A song that keeps breaking off part way is given up on after this many tries. */
+private const val MOST_TRIES = 5
+
+/** How often lists kept downloaded are compared with the server's. */
+private const val LISTS_EVERY_MS = 60 * 60 * 1000L
+
+/**
+ * Fetches the songs lined up to be kept, one after another, then what offline
+ * mode shows around them. What's lined up is in the app's own database, so
+ * nothing is lost when Android or offline mode stops this part way.
+ */
 @UnstableApi
 class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     private val app get() = applicationContext as DjinnApp
 
-    override suspend fun getForegroundInfo() =
-        applicationContext.downloadNotice(inputData.getString(TITLE)?.let { t("download.one", "title" to it) } ?: t("download.songs"))
+    override suspend fun getForegroundInfo() = applicationContext.downloadNotice(t("download.songs"))
 
-    override suspend fun doWork(): Result {
-        val track = Json.decodeFromString<Track>(inputData.getString(TRACK) ?: return Result.failure())
-        // Asked for on one server: song numbers mean something else on another, so it waits.
-        val forScope = inputData.getString(SCOPE)
-        if (forScope != app.account.scope) {
-            val stillKnown = app.account.servers.value.any { scopeOf(it) == forScope }
-            return if (stillKnown) Result.retry() else Result.failure()
-        }
-        runCatching { setForeground(getForegroundInfo()) }
-        return try {
-            app.offline.fetch(track, KIND_DOWNLOAD)
-            Result.success()
+    override suspend fun doWork(): Result = oneAtATime.withLock {
+        running = true
+        try {
+            takeOld()
+            fetchAll()
         } catch (e: ApiException) {
-            // 403: not allowed. 404: gone from the library. Trying again won't help.
-            if (e.status in 400..499) Result.failure() else Result.retry()
+            // The server is unwell, or the sign-in ended: later.
+            if (app.account.scope == null) Result.success() else Result.retry()
         } catch (_: IOException) {
-            Result.retry()
+            stopped()
+        } finally {
+            running = false
         }
+    }
+
+    /** A song asked for before the app kept its own list. */
+    private suspend fun takeOld() {
+        val track = inputData.getString(TRACK) ?: return
+        if (inputData.getString(SCOPE) == app.account.scope) app.offline.lineUp(listOf(Json.decodeFromString<Track>(track)))
+    }
+
+    /** Offline mode turned on by hand starts this again when it ends; a lost connection needs another try. */
+    private fun stopped(): Result =
+        if (app.offlineMode.now.value == Offline.Chosen) Result.success() else Result.retry()
+
+    private suspend fun fetchAll(): Result {
+        val server = app.account.scope ?: return Result.success()
+        if (app.offlineMode.blocks()) return stopped()
+        val dao = app.offline.dao
+        if (!app.api.me().permissions.downloads) return Result.success()
+        val keeping = dao.keeps(server).isNotEmpty()
+        val age = System.currentTimeMillis() - app.prefs.listsChecked
+        val due = age !in 0..(if (keeping) LISTS_EVERY_MS else 12 * LISTS_EVERY_MS)
+        if (due && (keeping || dao.waiting(server) > 0 || dao.songs(server).isNotEmpty())) app.offline.updateLists()
+        if (dao.waiting(server) > 0) runCatching { setForeground(getForegroundInfo()) }
+        while (app.account.scope == server) {
+            val next = dao.nextDownload(server) ?: break
+            val title = next.title
+            runCatching { setForeground(applicationContext.downloadNotice(t("download.one", "title" to title))) }
+            val tries = next.tries + 1
+            try {
+                app.offline.fetch(app.offline.trackOf(next), next.kind)
+                dao.finishDownload(server, next.id)
+            } catch (e: ApiException) {
+                when (e.status) {
+                    404 -> dao.markDownload(server, next.id, FAILED, "gone", tries)
+                    403 -> dao.markDownload(server, next.id, FAILED, "refused", tries)
+                    401, 408, 429 -> throw e
+                    else -> dao.markDownload(server, next.id, if (tries < MOST_TRIES) WAITING else FAILED, "server", tries)
+                }
+            } catch (_: NoSpace) {
+                // The rest won't fit either.
+                dao.failWaiting(server, "space")
+            } catch (e: DownloadBroken) {
+                // Called off by offline mode: not the song's fault.
+                if (app.offlineMode.blocks()) throw e
+                dao.markDownload(server, next.id, if (tries < MOST_TRIES) WAITING else FAILED, "broken", tries)
+                // A lost connection breaks every song: wait for the next try.
+                if (tries < MOST_TRIES) throw e
+            }
+        }
+        app.offline.saveAround()
+        return Result.success()
     }
 
     companion object {
         private const val TRACK = "track"
-        private const val TITLE = "title"
         private const val SCOPE = "scope"
+        private const val NAME = "downloads"
+        private const val DAILY = "downloads-regular"
+        private val oneAtATime = Mutex()
 
-        fun enqueue(context: Context, tracks: List<Track>, wifiOnly: Boolean) {
-            val network = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
-            val constraints = Constraints.Builder().setRequiredNetworkType(network).build()
-            val manager = WorkManager.getInstance(context)
-            val scope = (context.applicationContext as DjinnApp).account.scope
-            for (track in tracks) {
-                val request = OneTimeWorkRequestBuilder<DownloadWorker>()
-                    .setInputData(
-                        Data.Builder()
-                            .putString(TRACK, Json.encodeToString(track))
-                            .putString(TITLE, track.title)
-                            .putString(SCOPE, scope)
-                            .build(),
-                    )
-                    .setConstraints(constraints)
-                    .addTag(DOWNLOAD_TAG)
-                    .build()
-                manager.enqueueUniqueWork("download-$scope-${track.id}", ExistingWorkPolicy.KEEP, request)
+        @Volatile
+        private var running = false
+
+        /** Songs to keep, added to what's already lined up. */
+        fun enqueue(context: Context, tracks: List<Track>) {
+            val app = context.applicationContext as DjinnApp
+            app.background.launch {
+                app.offline.lineUp(tracks)
+                start(app)
             }
+        }
+
+        /** Without Wi-Fi only, going offline on mobile data would stop it there anyway. */
+        private fun constraints(app: DjinnApp): Constraints {
+            val free = app.prefs.wifiOnly || app.offlineMode.onMobile.value
+            return Constraints.Builder()
+                .setRequiredNetworkType(if (free) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                .build()
+        }
+
+        /**
+         * Sets it going. One under way looks again when it's done, unless
+         * [afresh], which starts over under the settings as they are now.
+         */
+        fun start(app: DjinnApp, afresh: Boolean = false) {
+            if (app.offlineMode.now.value == Offline.Chosen) return
+            val request = OneTimeWorkRequestBuilder<DownloadWorker>()
+                .setConstraints(constraints(app))
+                .addTag(DOWNLOAD_TAG)
+                .build()
+            val policy = if (running && !afresh) ExistingWorkPolicy.APPEND_OR_REPLACE else ExistingWorkPolicy.REPLACE
+            WorkManager.getInstance(app).enqueueUniqueWork(NAME, policy, request)
+        }
+
+        /** Looks for songs added to lists kept downloaded, with the app closed too. */
+        fun schedule(app: DjinnApp) {
+            val request = PeriodicWorkRequestBuilder<DownloadWorker>(12, TimeUnit.HOURS)
+                .setConstraints(constraints(app))
+                .build()
+            WorkManager.getInstance(app)
+                .enqueueUniquePeriodicWork(DAILY, ExistingPeriodicWorkPolicy.UPDATE, request)
+        }
+
+        fun stop(app: DjinnApp) {
+            WorkManager.getInstance(app).cancelUniqueWork(NAME)
         }
     }
 }
@@ -123,6 +211,8 @@ class SmartCacheWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
     override suspend fun doWork(): Result {
         val server = app.account.scope ?: return Result.success()
+        // Offline mode: nothing may be asked, so nothing changes either.
+        if (app.offlineMode.blocks()) return Result.success()
         app.offline.checkAccess()
         if (!app.prefs.smartCache) {
             removeSmart(server, keep = emptySet())
@@ -159,6 +249,8 @@ class SmartCacheWorker(context: Context, params: WorkerParameters) : CoroutineWo
             if (used >= limit) break
         }
         removeSmart(server, keep)
+        // Their covers, albums and lyrics, for offline mode.
+        DownloadWorker.start(app)
         return Result.success()
     }
 
@@ -204,12 +296,17 @@ class SmartCacheWorker(context: Context, params: WorkerParameters) : CoroutineWo
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as DjinnApp
+        if (app.offlineMode.blocks()) return Result.success()
         return try {
             app.offline.sync()
             app.offline.checkAccess()
             app.offline.withdraw()
             if (app.api.me().permissions.downloads) {
-                DownloadWorker.enqueue(app, app.offline.changed(), app.prefs.wifiOnly)
+                // A song picked by smart cache stays one.
+                app.offline.changed().groupBy { it.kind }.forEach { (kind, songs) ->
+                    app.offline.lineUp(songs.map { it.toTrack() }, kind)
+                }
+                DownloadWorker.start(app)
             }
             Result.success()
         } catch (_: IOException) {
@@ -219,6 +316,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
     companion object {
         fun enqueue(context: Context) {
+            // Offline mode sends it all when it ends.
+            if ((context.applicationContext as DjinnApp).offlineMode.now.value != Offline.No) return
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build()

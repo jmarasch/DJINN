@@ -93,6 +93,58 @@ pub fn text_hash(synced: Option<&str>, plain: Option<&str>) -> String {
     format!("{hash:016x}{:x}", text.len())
 }
 
+/// A fingerprint of the words alone: no timing, section names, punctuation,
+/// spaces or capitals, so the same words meet whether they came timed from a
+/// `.lrc` or plain from a tag. None when there are no words.
+pub fn words_key(text: &str) -> Option<String> {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let (mut count, mut brackets) = (0_usize, 0_usize);
+    for c in text.chars() {
+        match c {
+            '[' => brackets += 1,
+            ']' => brackets = brackets.saturating_sub(1),
+            // An unclosed bracket ends with its line.
+            '\n' => brackets = 0,
+            _ => {}
+        }
+        if brackets > 0 || !c.is_alphanumeric() {
+            continue;
+        }
+        for low in c.to_lowercase() {
+            count += 1;
+            let mut buf = [0; 4];
+            for byte in low.encode_utf8(&mut buf).bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    (count > 0).then(|| format!("{hash:016x}{count:x}"))
+}
+
+/// A song's lyrics as they were before they were removed as wrong, kept with
+/// the file change so undoing it brings them back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize, FromRow)]
+pub struct KeptLyrics {
+    pub source: String,
+    pub synced: Option<String>,
+    pub plain: Option<String>,
+    pub instrumental: bool,
+    pub ai: i64,
+    pub ai_model: Option<String>,
+    pub ai_match: Option<i64>,
+}
+
+/// A song, its `.lrc`'s change time as last seen (0 none, None not looked).
+#[derive(Clone, Debug, FromRow)]
+pub struct LrcSeen {
+    pub id: i64,
+    pub path: String,
+    /// Where the lyrics kept came from.
+    pub source: String,
+    pub lrc_mtime: Option<i64>,
+}
+
 /// What a song has now, for an import deciding whether to fill it.
 #[derive(Clone, Debug, PartialEq, Eq, FromRow)]
 pub struct LyricsState {
@@ -502,7 +554,135 @@ impl Store {
         .bind(source)
         .fetch_optional(&self.pool)
         .await?;
-        Ok(hash.is_some_and(|h| h == text_hash(synced, plain)))
+        if hash.is_some_and(|h| h == text_hash(synced, plain)) {
+            return Ok(true);
+        }
+        let Some(words) = plain.or(synced).and_then(words_key) else {
+            return Ok(false);
+        };
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM lyrics_wrong WHERE track_id = ? AND words = ?)",
+        )
+        .bind(track_id)
+        .bind(words)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// Words known not to be these songs': (song, [`words_key`]).
+    pub async fn wrong_words(&self, ids: &[i64]) -> Result<Vec<(i64, String)>> {
+        Ok(sqlx::query_as(
+            "SELECT track_id, words FROM lyrics_wrong
+             WHERE track_id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(crate::library::json_ids(ids))
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Notes `words` ([`words_key`]) as not this song's, refused from now on
+    /// wherever they come from, and with `take_out` removes the lyrics the
+    /// song has. What was removed. LRCLIB is asked about the song again,
+    /// unless they came from it.
+    pub async fn note_wrong_words(
+        &self,
+        track_id: i64,
+        words: &str,
+        take_out: bool,
+    ) -> Result<Option<KeptLyrics>> {
+        let now = now_ms();
+        let mut tx = self.write().await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO lyrics_wrong (track_id, words, added_at) VALUES (?, ?, ?)",
+        )
+        .bind(track_id)
+        .bind(words)
+        .bind(now)
+        .execute(&mut *tx)
+        .await?;
+        let mut had = None;
+        if take_out {
+            had = sqlx::query_as::<_, KeptLyrics>(
+                "SELECT source, synced, plain, instrumental, ai, ai_model, ai_match FROM lyrics
+                 WHERE track_id = ? AND plain IS NOT NULL",
+            )
+            .bind(track_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            sqlx::query(
+                "UPDATE lyrics SET synced = NULL, plain = NULL, instrumental = 0,
+                        online_checked_at = CASE WHEN source = 'lrclib' THEN ?1 END,
+                        source = 'none', ai = 0, ai_model = NULL, ai_match = NULL, updated_at = ?1
+                 WHERE track_id = ?2 AND plain IS NOT NULL",
+            )
+            .bind(now)
+            .bind(track_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(had)
+    }
+
+    /// Takes back [`Store::note_wrong_words`]: nothing is refused for the
+    /// song any more, and the lyrics it had are its lyrics again.
+    pub async fn bring_back_lyrics(&self, track_id: i64, had: Option<&KeptLyrics>) -> Result<()> {
+        let mut tx = self.write().await?;
+        sqlx::query("DELETE FROM lyrics_wrong WHERE track_id = ?")
+            .bind(track_id)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(had) = had {
+            sqlx::query(
+                "UPDATE lyrics SET synced = ?, plain = ?, instrumental = ?, source = ?, ai = ?,
+                        ai_model = ?, ai_match = ?, file_mtime = NULL, updated_at = ?
+                 WHERE track_id = ?",
+            )
+            .bind(&had.synced)
+            .bind(&had.plain)
+            .bind(had.instrumental)
+            .bind(&had.source)
+            .bind(had.ai)
+            .bind(&had.ai_model)
+            .bind(had.ai_match)
+            .bind(now_ms())
+            .bind(track_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Songs whose lyrics a `.lrc` beside them may change, and when theirs
+    /// was last changed. Lyrics from LRCLIB and ones typed by hand stay.
+    pub async fn lrc_seen(&self) -> Result<Vec<LrcSeen>> {
+        Ok(sqlx::query_as(
+            "SELECT t.id, t.path, l.source, l.lrc_mtime FROM lyrics l JOIN tracks t ON t.id = l.track_id
+             WHERE t.removed_at IS NULL AND t.linked = 0 AND l.source NOT IN ('lrclib', 'edited')",
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Notes the `.lrc` change times (0 for none); `read_again` has the songs
+    /// read for lyrics again.
+    pub async fn save_lrc_seen(&self, songs: &[(i64, i64)], read_again: bool) -> Result<()> {
+        let mut tx = self.write().await?;
+        for (id, mtime) in songs {
+            sqlx::query(
+                "UPDATE lyrics SET lrc_mtime = ?1,
+                        file_mtime = CASE WHEN ?2 THEN NULL ELSE file_mtime END
+                 WHERE track_id = ?3",
+            )
+            .bind(mtime)
+            .bind(read_again)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Takes a song's lyrics away as wrong or bad and remembers where they
@@ -561,7 +741,9 @@ impl Store {
         sqlx::query(
             "UPDATE lyrics SET file_mtime = NULL, online_checked_at = NULL, ai_removed = 0
              WHERE source = 'none'
-               AND track_id IN (SELECT track_id FROM lyrics_blocks WHERE ?1 IS NULL OR track_id = ?1)",
+               AND track_id IN (SELECT track_id FROM lyrics_blocks WHERE ?1 IS NULL OR track_id = ?1
+                                UNION SELECT track_id FROM lyrics_wrong
+                                WHERE ?1 IS NULL OR track_id = ?1)",
         )
         .bind(track_id)
         .execute(&mut *tx)
@@ -570,8 +752,12 @@ impl Store {
             .bind(track_id)
             .execute(&mut *tx)
             .await?;
+        let wrong = sqlx::query("DELETE FROM lyrics_wrong WHERE ?1 IS NULL OR track_id = ?1")
+            .bind(track_id)
+            .execute(&mut *tx)
+            .await?;
         tx.commit().await?;
-        Ok(done.rows_affected())
+        Ok(done.rows_affected().max(wrong.rows_affected()))
     }
 
     /// Takes back every imported lyric; those songs can be looked up again.
@@ -666,7 +852,8 @@ impl Store {
                  AS not_looked_up,
                count(CASE WHEN l.source = 'bulk' THEN 1 END) AS imported,
                count(CASE WHEN l.ai > 0 THEN 1 END) AS ai,
-               (SELECT count(*) FROM lyrics_blocks) AS blocked
+               (SELECT count(*) FROM (SELECT track_id FROM lyrics_blocks
+                                      UNION SELECT track_id FROM lyrics_wrong)) AS blocked
              FROM lyrics l JOIN tracks t ON t.id = l.track_id WHERE t.removed_at IS NULL AND t.linked = 0",
         )
         .bind(now_ms() - LYRICS_RECHECK_MS)

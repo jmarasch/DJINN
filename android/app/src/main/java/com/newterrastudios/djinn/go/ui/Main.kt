@@ -1,6 +1,8 @@
 package com.newterrastudios.djinn.go.ui
 
 import com.newterrastudios.djinn.go.data.AppRelease
+import com.newterrastudios.djinn.go.data.OfflineMode
+import androidx.compose.runtime.SideEffect
 import androidx.compose.material3.TextButton
 import com.newterrastudios.djinn.go.data.AppUpdater
 import androidx.activity.compose.BackHandler
@@ -56,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import com.newterrastudios.djinn.go.data.GoApi
 import com.newterrastudios.djinn.go.data.MilkStore
+import com.newterrastudios.djinn.go.data.MusicFolder
+import com.newterrastudios.djinn.go.data.isFolderId
 import com.newterrastudios.djinn.go.data.OfflineStore
 import com.newterrastudios.djinn.go.data.Prefs
 import com.newterrastudios.djinn.go.player.artUrl
@@ -82,6 +86,12 @@ sealed interface Screen {
 
 /** The tabs, with their names' translation keys. */
 enum class Tab(val key: String) { Home("go.home"), Library("nav.library"), Mine("go.your_music"), Account("go.account") }
+
+/** What's still on screen when the app goes offline or back, which starts its screens over. */
+class LastPlace {
+    var tab by mutableStateOf(Tab.Home)
+    var playing = false
+}
 
 /** Where you are in the app, and what every screen needs. */
 @UnstableApi
@@ -111,13 +121,25 @@ class Nav(
     /** Asks for what saving a system sound needs on older Android. */
     val askStorage: suspend () -> Boolean,
     private val onOfflineChange: () -> Unit,
+    val mode: OfflineMode,
+    /** In offline mode: the screens show what's on the phone. */
+    val offlineOn: Boolean,
+    private val place: LastPlace,
+    /** Music on this phone that isn't any server's. */
+    val folder: MusicFolder,
+    /** A player for the Music Folder, with no server. */
+    val local: Boolean,
+    /** Leaves the server (still signed in) and plays only what's in the Music Folder. */
+    val playLocally: () -> Unit,
 ) {
-    var tab by mutableStateOf(Tab.Home)
+    var tab by place::tab
     // How the library's lists are ordered, until the app closes.
     var artistSort by mutableStateOf(ARTIST_SORTS.first().first)
     var albumSort by mutableStateOf(ALBUM_SORTS.first().first)
     var albumFilter by mutableStateOf(ALBUM_FILTERS.first().first)
     var songSort by mutableStateOf(SONG_SORTS.first().first)
+    /** Which of Your music's tabs is open. */
+    var mineTab by mutableStateOf(0)
     var keptView by mutableStateOf(KEPT_VIEWS.first().first)
     var artistAlbumSort by mutableStateOf(ARTIST_ALBUM_SORTS.first().first)
     /** Library lists as picture tiles rather than rows. */
@@ -159,7 +181,12 @@ class Nav(
     var genrePath by mutableStateOf(emptyList<String>())
     /** Takes back what the message is about, while it shows. */
     var undo by mutableStateOf<(() -> Unit)?>(null)
-    val stack = mutableStateListOf<Screen>()
+    val stack = mutableStateListOf<Screen>().apply { if (place.playing) add(Screen.NowPlaying) }
+
+    fun remember(top: Screen?) {
+        place.playing = top == Screen.NowPlaying
+    }
+
     var menuFor by mutableStateOf<Track?>(null)
     val liked = mutableStateListOf<Long>()
     val likedAlbums = mutableStateListOf<Long>()
@@ -177,6 +204,23 @@ class Nav(
     var radioFor by mutableStateOf<Track?>(null)
 
     fun syncLater() = onOfflineChange()
+
+    /** Your music > On phone. */
+    fun openOnPhone() {
+        stack.clear()
+        mineTab = MINE_ON_PHONE
+        keptView = KEPT_VIEWS.first().first
+        tab = Tab.Mine
+    }
+
+    /** Hearts as they are now, for when the server can't say. */
+    fun saveLikes() {
+        // The Music Folder keeps its own.
+        prefs.likedIds = liked.filterNot(::isFolderId).toSet()
+        prefs.likedAlbumIds = likedAlbums.filterNot(::isFolderId).toSet()
+        prefs.likedArtistIds = likedArtists.filterNot(::isFolderId).toSet()
+        prefs.likedGenreKeys = likedGenres.toSet()
+    }
 
     fun push(screen: Screen) {
         stack.add(screen)
@@ -246,6 +290,7 @@ class Nav(
 fun MainScreen(nav: Nav) {
     BackHandler(enabled = nav.stack.isNotEmpty()) { nav.pop() }
     val top = nav.stack.lastOrNull()
+    SideEffect { nav.remember(top) }
     if (top == Screen.Visuals || top == Screen.Cover) {
         FullScreen(nav, cover = top == Screen.Cover)
         return
@@ -258,7 +303,8 @@ fun MainScreen(nav: Nav) {
     // The house's own background picture, over the page's backdrop.
     LaunchedEffect(Unit) {
         try {
-            nav.appearance = nav.api.appearance()
+            nav.appearance = nav.prefs.appearance
+            nav.appearance = nav.api.appearance().also { nav.prefs.appearance = it }
         } catch (_: IOException) {
             // Keep the default picture.
         }
@@ -323,12 +369,15 @@ fun MainScreen(nav: Nav) {
             }
         },
     ) { insets ->
-        Box(
+        Column(
             Modifier
                 .fillMaxSize()
                 .padding(bottom = insets.calculateBottomPadding())
                 .statusBarsPadding(),
         ) {
+        // Now Playing needs all its height for the buttons.
+        if (top != Screen.NowPlaying) OfflineBar(nav)
+        Box(Modifier.fillMaxWidth().weight(1f)) {
             when (top) {
                 is Screen.Album -> AlbumScreen(top.id, nav)
                 is Screen.Artist -> ArtistScreen(top.id, nav)
@@ -374,6 +423,7 @@ fun MainScreen(nav: Nav) {
                     },
                 ) { Text(message) }
             }
+        }
         }
     }
     nav.menuFor?.let { SongMenu(it, nav) }

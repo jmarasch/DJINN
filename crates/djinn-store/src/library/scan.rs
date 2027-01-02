@@ -229,7 +229,8 @@ impl Store {
 }
 
 /// A measurement column's new value when a scan saves a song: kept while the
-/// file is the same, or DJINN's own tag writing is all that changed it.
+/// file is the same, DJINN's own tag writing is all that changed it, or its
+/// sound is the same (another program, or a shared folder, changed its tags).
 macro_rules! loudness_kept {
     ($column:literal) => {
         concat!(
@@ -238,6 +239,8 @@ macro_rules! loudness_kept {
                 OR EXISTS (SELECT 1 FROM file_edits f WHERE f.path = excluded.path
                            AND f.size = excluded.size AND f.mtime = excluded.mtime
                            AND f.kind NOT IN ('replace', 'undo-replace'))
+                OR (coalesce(tracks.audio_mark, '') <> ''
+                    AND tracks.audio_mark IS excluded.audio_mark)
              THEN tracks.",
             $column,
             " END"
@@ -335,8 +338,8 @@ pub(crate) async fn save_track(
                              track_no, disc_no, year, genre, art_hash, sample_rate, channels,
                              codec, artist_id, album_id, added_at, embedded_art, folder_art,
                              artist_art, rg_track_gain, rg_track_peak, rg_album_gain,
-                             rg_album_peak)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             rg_album_peak, audio_mark)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (path) DO UPDATE SET
             size = excluded.size, mtime = excluded.mtime, duration_ms = excluded.duration_ms,
             title = excluded.title, artist = excluded.artist, album = excluded.album,
@@ -348,9 +351,9 @@ pub(crate) async fn save_track(
             embedded_art = excluded.embedded_art, folder_art = excluded.folder_art,
             artist_art = excluded.artist_art, rg_track_gain = excluded.rg_track_gain,
             rg_track_peak = excluded.rg_track_peak, rg_album_gain = excluded.rg_album_gain,
-            rg_album_peak = excluded.rg_album_peak,
-            -- A changed file gets measured again, unless DJINN only wrote
-            -- its tags (the `tracks_file_changed` trigger's rule).
+            rg_album_peak = excluded.rg_album_peak, audio_mark = excluded.audio_mark,
+            -- A changed file gets measured again, unless only its tags
+            -- changed (the `tracks_file_changed` trigger's rule).
 "
         , loudness_kept!("loudness_lufs"), ", "
         , loudness_kept!("loudness_peak"), ", "
@@ -383,6 +386,7 @@ pub(crate) async fn save_track(
         .bind(t.replay_gain.track_peak)
         .bind(t.replay_gain.album_gain)
         .bind(t.replay_gain.album_peak)
+        .bind(&t.audio_mark)
         .fetch_one(&mut **tx)
         .await?;
     // Whether its tags could be read this time.

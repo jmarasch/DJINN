@@ -892,6 +892,7 @@ async fn watch_once(state: &AppState) -> anyhow::Result<()> {
     if state.store.ai_drop_stale().await? > 0 {
         crate::ai_work::sweep_vocals(state).await?;
     }
+    crate::lyrics_verify::finish_if_done(state).await?;
     if !installed(&dir(state)) {
         return Ok(());
     }

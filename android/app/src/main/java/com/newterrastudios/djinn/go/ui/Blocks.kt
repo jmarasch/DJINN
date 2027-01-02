@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.common.util.UnstableApi
 import com.newterrastudios.djinn.go.data.GoBlock
 import com.newterrastudios.djinn.go.data.genreKey
+import com.newterrastudios.djinn.go.data.isFolderId
 import com.newterrastudios.djinn.go.i18n.t
 import com.newterrastudios.djinn.go.player.albumId
 import com.newterrastudios.djinn.go.player.artistId
@@ -52,6 +53,9 @@ fun blockId(kind: String, ref: String): String = "$kind:${if (kind == "genre") g
 fun Nav.isBlocked(kind: String, ref: String) = blockId(kind, ref) in blocked
 
 /** Changes on screen at once and goes back if the server says no. [ref] is an id or a genre's name. */
+internal fun isFolderBlock(id: String): Boolean =
+    !id.startsWith("genre:") && id.substringAfter(':').toLongOrNull()?.let(::isFolderId) == true
+
 @UnstableApi
 fun Nav.setBlocked(kind: String, ref: String, on: Boolean) {
     val id = blockId(kind, ref)
@@ -61,13 +65,15 @@ fun Nav.setBlocked(kind: String, ref: String, on: Boolean) {
         } else {
             blocked.remove(id)
         }
-        prefs.blocked = blocked.toSet()
+        // The Music Folder keeps its own.
+        prefs.blocked = blocked.filterNot(::isFolderBlock).toSet()
     }
     apply(on)
     scope.launch {
         try {
             api.setBlock(kind, ref, on)
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            if (offline.sendLater(api.blockPath(kind, ref), on, e)) return@launch syncLater()
             apply(!on)
             message = t("settings.not_changed")
         }
@@ -164,9 +170,12 @@ fun GenreHeart(name: String, nav: Nav) {
         if (on) nav.likedGenres.add(key) else nav.likedGenres.remove(key)
         nav.scope.launch {
             try {
+                nav.saveLikes()
                 nav.api.setGenreLike(name, on)
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                if (nav.offline.sendLater(nav.api.genreLikePath(name), on, e)) return@launch nav.syncLater()
                 if (on) nav.likedGenres.remove(key) else nav.likedGenres.add(key)
+                nav.saveLikes()
                 nav.message = t("settings.not_changed")
             }
         }
@@ -185,11 +194,12 @@ fun GenreHeart(name: String, nav: Nav) {
 fun NeverPlayedSettings(nav: Nav) {
     var list by remember { mutableStateOf<List<GoBlock>?>(null) }
     LaunchedEffect(Unit) {
-        list = try {
+        val server = try {
             nav.api.blocks()
         } catch (_: IOException) {
             emptyList()
         }
+        list = server + nav.folder.blocks()
     }
     Heading(t("gb.list_title"))
     Note(t("gb.list_note"))

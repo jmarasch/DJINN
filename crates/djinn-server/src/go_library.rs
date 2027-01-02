@@ -1,6 +1,5 @@
 //! DJINN GO: your own library. Likes, history, where you left off, your
-//! own playlists, personal radio, and sending a song to the party. Only on
-//! the GO port; the guard there has already checked the role.
+//! own playlists, and personal radio. Only on the GO port; the guard there has already checked the role.
 
 use std::collections::{HashMap, HashSet};
 
@@ -11,13 +10,13 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use djinn_store::{
     Block, BlockKind, GoPlaylist, GoPlaylistDetail, GoPrefs, LikeKind, Liked, LikedIds, Played,
-    RadioWander, RequestOrigin, Resume, Track, User,
+    RadioWander, Resume, Track, User,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 
-use crate::auth::{CurrentSession, Device};
+use crate::auth::CurrentSession;
 use crate::error::{ApiError, ApiResult};
 use crate::go::GoRequest;
 use crate::jukebox::mix::{draw_spread, Favored, ARTIST_MEMORY};
@@ -64,7 +63,6 @@ pub fn router() -> Router<AppState> {
         .route("/go/playlists/{id}/songs", post(add_songs).put(set_songs))
         .route("/go/radio/{id}", get(radio))
         .route("/go/wild", get(wild))
-        .route("/go/party/{id}", post(send_to_party))
 }
 
 /// A signed-in user, on the GO port only (404 elsewhere).
@@ -802,43 +800,6 @@ async fn fallback_radio(state: &AppState, seed: &Track) -> ApiResult<Vec<i64>> {
 fn shuffle(ids: &mut [i64]) {
     use rand::seq::SliceRandom;
     ids.shuffle(&mut rand::rng());
-}
-
-#[derive(Serialize)]
-struct SentToParty {
-    /// "added", or "backed" when someone had already asked for it.
-    outcome: djinn_store::RequestOutcome,
-}
-
-/// Asks the party for a song, like requesting it from the party app. Only
-/// from home: the party plays there.
-async fn send_to_party(
-    me: GoUser,
-    State(state): State<AppState>,
-    device: Device,
-    Path(id): Path<i64>,
-) -> ApiResult<Json<SentToParty>> {
-    if !device.home {
-        return Err(ApiError::new(
-            StatusCode::FORBIDDEN,
-            "you can send songs to the party from home",
-        ));
-    }
-    let origin = RequestOrigin {
-        name: me.user.name().to_owned(),
-        mac: me.user.mac.clone(),
-        ip: device.ip.clone(),
-    };
-    // Into the room this person is in at the party.
-    let (_, outcome) = state
-        .jukebox_of(me.user.id)
-        .await
-        .lock()
-        .await
-        .add_request(&me.user, id, &origin)
-        .await
-        .map_err(crate::player_api::queue_error)?;
-    Ok(Json(SentToParty { outcome }))
 }
 
 #[cfg(test)]

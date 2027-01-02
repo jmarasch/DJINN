@@ -39,4 +39,15 @@ class CacheAheadTest {
     fun offFetchesNothing() {
         assertEquals(emptyList<Int>(), aheadIndices(0, 0, nextIn((0..9).toList(), wrap = false)))
     }
+
+    @Test
+    fun aCarGetsAListInPages() {
+        val list = (1..250).toList()
+        assertEquals((1..100).toList(), list.page(0, 100))
+        assertEquals((201..250).toList(), list.page(2, 100))
+        assertEquals(emptyList<Int>(), list.page(3, 100))
+        // Older cars ask for everything.
+        assertEquals(list, list.page(0, Int.MAX_VALUE))
+        assertEquals(emptyList<Int>(), list.page(2, Int.MAX_VALUE))
+    }
 }

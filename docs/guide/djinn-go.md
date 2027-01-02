@@ -94,9 +94,8 @@ listeners. Tailscale addresses count as home.
 - **Your music:** your liked songs, albums, artists and genres (the heart), your
   playlists, and your history. Share a playlist with other GO listeners if
   your role allows it.
-- **Send to the party** requests the song at the party, like the party app
-  does, when you're at home. Your own listening never changes what the
-  party learns.
+- **Apart from the party:** your own listening never changes what the party
+  learns, and requests are made in the party app.
 - **Even volume:** when ReplayGain is on for the party (Admin > Audio), GO
   applies the same levels on your device.
 - **Lyrics:** when a song has lyrics, Now Playing shows them, and timed
@@ -145,11 +144,15 @@ also on each release on GitHub.
 **The Android app** is DJINN GO's own app, for Android 7 and newer. On top of
 what the web player does, it can:
 
-- **Keep music on the phone.** Download a song from its menu, or a whole album
-  or playlist. **Smart cache** also keeps what you play most and like, on Wi-Fi
-  while charging. Both need the role's **Download songs** permission. Without
-  a connection, Home shows what's on the phone, search finds it, and plays,
-  likes and songs added to playlists reach the server once you're back.
+- **Keep music on the phone.** Download a song from its menu, or a whole album,
+  artist or playlist, or everything you like. **Keep downloaded** on a playlist
+  or on Liked also downloads songs added later. **Smart cache** keeps what you
+  play most and like, on Wi-Fi while charging. All of it needs the role's
+  **Download songs** permission.
+- **See your downloads.** **Your Music > On Phone** shows the space used and
+  free, and above the songs what's waiting, what didn't work and why, with
+  **Try again**. Downloads carry on by themselves after a lost connection.
+- **Go offline.** See **Offline mode** below.
 - **Save space.** FLAC and WAV songs become MP3s of about 128 kbit/s on the way
   to the phone, if converting is on for your account (below). Settings in the
   app can choose another rate or full quality. Without converting they stay at
@@ -212,6 +215,25 @@ phone apps unless they're told to use `https://` and accept it. If the server is
 moved to another computer, copy the `tls` folder beside its database, or the app
 will warn that the certificate changed.
 
+**Offline mode** is for places where mobile data is slow or expensive. Download
+your music on Wi-Fi, then turn on **Offline mode** on Home or in Settings. Until
+you turn it off:
+
+- GO uses no data. Anything still downloading or streaming stops.
+- Home, Library, Liked, Playlists, search, wild play and radio work from the
+  songs on the phone, with their covers and lyrics. So does Android Auto.
+- Songs in the queue that aren't on the phone are skipped.
+- Casting, your history and anything else that needs the server is off.
+- What you play and like is saved, and reaches the server when you go back
+  online. Waiting downloads carry on then too.
+
+**Settings > Go offline on mobile data** does this by itself whenever the phone
+leaves Wi-Fi, and goes back online when it returns. It's off until you turn it
+on. Another phone's hotspot counts as mobile data.
+
+If your server locks or deletes songs after too long away, Settings shows the
+date, and GO warns you in the last few days.
+
 **What happens to kept songs** is the admin's choice, under Admin > DJINN GO > **Songs
 kept on devices**:
 
@@ -227,7 +249,7 @@ one server, so being on another server, or someone else signing in, leaves them
 alone: time away is counted for each server, and they're there when you come
 back. Removing a server from that list deletes what was kept for it.
 
-**Library > On phone > All servers** lists everything on the phone from every
+**Your Music > On Phone > All servers** lists everything on the phone from every
 server, and plays it whichever server you're on, as long as that server's rules
 allow it. Songs from a server you've signed out of, or that's been out of reach
 past its limit, stay locked and are counted at the top. The car's **On this phone**
@@ -259,6 +281,36 @@ away. Make a new one (or remove it) any time and apps using the old one stop
 working. Changing your password removes it too. Likes, playlists, history and "carry on" are shared between the
 apps and GO's page. Apps get the original files, whatever quality they ask
 for.
+
+### Music Folder
+
+GO for Android can also play music files that are already on your phone. In
+**Settings > Music Folder**, tap **Choose Folder** and pick the folder they're
+in; the folders inside it count too. GO reads the songs' titles, artists and
+covers, which takes a minute or two for a large folder the first time.
+
+- **Library > Music Folder** has its artists, albums, songs, liked songs and
+  playlists, apart from the server's. Searches show them under their own
+  heading, and Android Auto has a **Music Folder** too.
+- They play without using data, in offline mode too, and never lock.
+- Songs without tags go by their names and folders, such as
+  `Artist/Album/01 - Title.mp3`.
+- Lyrics come from the song file, or from a `.lrc` file beside it with the same
+  name.
+- Hearts, playlists and what you played stay on the phone. The server isn't
+  told about these songs, so they can't go to a Chromecast.
+- GO looks for new and removed songs each time you open it, or with **Look for
+  New Songs**.
+
+Android doesn't let apps use all of its **Download** folder or the phone's top
+folder. Make a folder inside **Music** instead.
+
+**No server at all?** Tap **Use Without a Server** on the first screen, or in
+**Settings > Music Folder** if you're signed in. GO is then a player for your
+Music Folder: no sign-in, and it never connects to anything. **Settings >
+Connect to a Server** goes back, and a server you were signed in to still knows
+you. New versions of the app come from a server, so without one it doesn't
+update itself.
 
 ## Submitting music
 

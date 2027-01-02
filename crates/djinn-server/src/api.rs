@@ -17,9 +17,9 @@ use crate::{
     duplicates, editable, editor_api, editor_files, editor_import, editor_lookup, editor_lyrics,
     folders, go, go_library, identify_api, library_api, likes_api, link_catalog, link_copies,
     link_files, link_reports, links, lyrics, lyrics_import, lyrics_verify, mood_api, nodes,
-    party_api, player_api, playlist_api, playlist_import, problem_look, problems_api, protected,
-    quarantine, rooms_api, scheduled_check, smart, sse, stats_api, submissions, system_api, tv_api,
-    two_step, update, wishes_api,
+    party_api, party_modes, player_api, playlist_api, playlist_import, problem_look, problems_api,
+    protected, quarantine, rooms_api, scheduled_check, smart, sse, stats_api, submissions,
+    system_api, tv_api, two_step, update, wishes_api,
 };
 
 pub fn router() -> Router<AppState> {
@@ -66,6 +66,7 @@ pub fn router() -> Router<AppState> {
         .merge(problems_api::router())
         .merge(problem_look::router())
         .merge(lyrics_verify::router())
+        .merge(crate::lyrics_files::router())
         .merge(crate::mp3_check::router())
         .merge(crate::genre_groups::router())
         .merge(crate::genre_sources::router())
@@ -78,6 +79,7 @@ pub fn router() -> Router<AppState> {
         .merge(playlist_api::router())
         .merge(playlist_import::router())
         .merge(party_api::router())
+        .merge(party_modes::router())
         .merge(mood_api::router())
         .merge(crate::schedule::router())
         .merge(audio_api::router())

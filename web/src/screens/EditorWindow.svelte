@@ -9,6 +9,7 @@
   import { api } from '../lib/api'
   import EditorWorkspace from '../lib/EditorWorkspace.svelte'
   import GenreRebuild from '../lib/GenreRebuild.svelte'
+  import LyricsFiles from '../lib/LyricsFiles.svelte'
   import LibraryCompare from '../lib/LibraryCompare.svelte'
   import LibraryDuplicates from '../lib/LibraryDuplicates.svelte'
   import LibraryFolders from '../lib/LibraryFolders.svelte'
@@ -109,6 +110,7 @@
             <ScheduledCheck />
             <LibraryProblems />
             <LibraryDuplicates />
+            <LyricsFiles />
             <GenreRebuild />
           {/if}
         </div>

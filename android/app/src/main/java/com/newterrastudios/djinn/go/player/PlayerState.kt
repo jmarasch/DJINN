@@ -21,6 +21,8 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.newterrastudios.djinn.go.data.GoApi
 import com.newterrastudios.djinn.go.data.GoResume
+import com.newterrastudios.djinn.go.data.isFolderId
+import com.newterrastudios.djinn.go.data.isOfflineMode
 import com.newterrastudios.djinn.go.data.Track
 import com.newterrastudios.djinn.go.i18n.t
 import java.io.IOException
@@ -34,6 +36,8 @@ private const val RADIO_LOW = 5
 private const val RADIO_EXCLUDE = 400
 /** The radio seed that means wild play: random songs from the whole library. */
 private const val WILD_SEED = -1L
+/** The same for the Music Folder alone. */
+private const val FOLDER_WILD_SEED = -2L
 
 private const val ARTIST_ID = "com.newterrastudios.djinn.go.artist_id"
 private const val ALBUM_ID = "com.newterrastudios.djinn.go.album_id"
@@ -149,6 +153,8 @@ class PlayerState(private val api: GoApi) {
         override fun onPlayerError(e: PlaybackException) {
             val why = e.cause?.message.orEmpty()
             error = when {
+                e.isOfflineMode() -> t("off.skipped")
+                e.isFolderGone(controller?.currentMediaItem) -> t("mf.song_gone")
                 KEPT_LOCKED in why -> t("player.kept_locked")
                 "429" in why -> t("player.too_many_streams")
                 else -> t("player.play_failed", "error" to e.errorCodeName)
@@ -210,9 +216,9 @@ class PlayerState(private val api: GoApi) {
     }
 
     /** Wild play: plays `songs` and keeps adding random ones as it runs low. */
-    fun playWild(songs: List<Track>) {
+    fun playWild(songs: List<Track>, fromFolder: Boolean = false) {
         play(songs)
-        radioSeed = WILD_SEED
+        radioSeed = if (fromFolder) FOLDER_WILD_SEED else WILD_SEED
     }
 
     /** Turns shuffle on and starts from any of the songs. */
@@ -292,15 +298,16 @@ class PlayerState(private val api: GoApi) {
                 val known = (0 until player.mediaItemCount).mapNotNull { player.getMediaItemAt(it).mediaId.toLongOrNull() }
                 // The newest are what matter if the queue has grown very long.
                 val lined = known.takeLast(RADIO_EXCLUDE)
-                var more = if (seed == WILD_SEED) {
-                    // The server leaves out what's lined up, and starts over in a small library.
-                    api.wild(lined)
-                } else {
-                    api.radio(seed, lined).filter { it.id !in known }
+                var more = when (seed) {
+                    // What's lined up is left out, and a small library starts over.
+                    WILD_SEED -> api.wild(lined)
+                    FOLDER_WILD_SEED -> api.folder?.wild(lined).orEmpty()
+                    else -> api.radio(seed, lined).filter { it.id !in known }
                 }
-                if (more.isEmpty() && seed != WILD_SEED) {
-                    // Nothing left around the seed: wander on from the last song.
-                    more = api.radio(known.last(), lined).filter { it.id !in known }
+                if (more.isEmpty() && seed != WILD_SEED && seed != FOLDER_WILD_SEED) {
+                    // Nothing left around the seed: wander on from the last song of the same library.
+                    val last = known.lastOrNull { isFolderId(it) == isFolderId(seed) } ?: seed
+                    more = api.radio(last, lined).filter { it.id !in known }
                 }
                 if (radioSeed == seed) player.addMediaItems(more.map { it.toMediaItem(api) })
             } catch (_: IOException) {
@@ -371,6 +378,14 @@ class PlayerState(private val api: GoApi) {
             if (at < now.mediaItemCount && now.currentMediaItemIndex != at && now.getMediaItemAt(at).mediaId == gone) {
                 now.removeMediaItem(at)
             }
+        }
+    }
+
+    /** Takes songs out of the queue, the one playing too. */
+    fun dropWhere(matches: (MediaItem) -> Boolean) {
+        val player = controller ?: return
+        for (i in player.mediaItemCount - 1 downTo 0) {
+            if (matches(player.getMediaItemAt(i))) player.removeMediaItem(i)
         }
     }
 

@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Lyrics
 import com.newterrastudios.djinn.go.data.Lyrics
@@ -101,11 +100,13 @@ import androidx.media3.common.util.UnstableApi
 import com.newterrastudios.djinn.go.data.ApiException
 import com.newterrastudios.djinn.go.data.GoPlaylist
 import com.newterrastudios.djinn.go.data.KIND_DOWNLOAD
+import com.newterrastudios.djinn.go.data.OfflineModeOn
 import com.newterrastudios.djinn.go.data.OfflineSong
 import com.newterrastudios.djinn.go.data.LYRICS_REPORT_REASONS
 import com.newterrastudios.djinn.go.data.REPORT_REASONS
 import com.newterrastudios.djinn.go.data.SoundKind
 import com.newterrastudios.djinn.go.data.Track
+import com.newterrastudios.djinn.go.data.isFolderId
 import com.newterrastudios.djinn.go.work.DownloadWorker
 import com.newterrastudios.djinn.go.i18n.t
 import kotlinx.serialization.encodeToString
@@ -188,7 +189,7 @@ fun NowPlayingScreen(nav: Nav) {
     var pickDevice by remember { mutableStateOf(false) }
     val casting = nav.cast.castingTo
     DisposableEffect(Unit) {
-        nav.cast.start()
+        if (!nav.offlineOn) nav.cast.start()
         onDispose { nav.cast.stopLooking() }
     }
     // While casting the sound plays elsewhere, so there's nothing here to react to.
@@ -217,7 +218,7 @@ fun NowPlayingScreen(nav: Nav) {
                     IconButton(onClick = { nav.push(if (visuals) Screen.Visuals else Screen.Cover) }) {
                         Icon(Icons.Default.Fullscreen, contentDescription = t("player.full_screen"))
                     }
-                    if (casting != null || nav.cast.devices.isNotEmpty()) {
+                    if (casting != null || (!nav.offlineOn && nav.cast.devices.isNotEmpty())) {
                         IconButton(onClick = { pickDevice = true }) {
                             Icon(
                                 if (casting != null) Icons.Default.CastConnected else Icons.Default.Cast,
@@ -423,7 +424,8 @@ fun NowPlayingScreen(nav: Nav) {
                         lyrics = lyrics,
                         loading = lyricsLoading,
                         position = player::livePositionMs,
-                        onReport = { reportingLyrics = true },
+                        // Only a server has someone to tell.
+                        onReport = if (nav.offlineOn || isFolderId(id)) null else ({ reportingLyrics = true }),
                         onClose = { showLyrics = false },
                     )
                 }
@@ -508,12 +510,12 @@ fun NowPlayingScreen(nav: Nav) {
 @UnstableApi
 suspend fun Nav.setLiked(id: Long, on: Boolean) {
     if (on) liked.add(id) else liked.remove(id)
-    prefs.likedIds = liked.toSet()
+    saveLikes()
     try {
         api.setLike(id, on)
     } catch (_: ApiException) {
         if (on) liked.remove(id) else liked.add(id)
-        prefs.likedIds = liked.toSet()
+        saveLikes()
     } catch (_: IOException) {
         offline.dao.putLike(com.newterrastudios.djinn.go.data.PendingLike(server, id, on))
         syncLater()
@@ -531,6 +533,9 @@ fun SongMenu(track: Track, nav: Nav) {
     var reporting by remember { mutableStateOf(false) }
     var viewingLyrics by remember { mutableStateOf(false) }
     LaunchedEffect(track.id) { kept = nav.offline.local(track.id) }
+    // The Music Folder's songs are already here, and no server knows them.
+    val inFolder = isFolderId(track.id)
+    var naming by remember { mutableStateOf(false) }
     fun then(action: () -> Unit) {
         nav.menuFor = null
         action()
@@ -567,7 +572,8 @@ fun SongMenu(track: Track, nav: Nav) {
         }
         MenuRow(t("menu.add_to_playlist"), Icons.AutoMirrored.Filled.PlaylistAdd) {
             scope.launch {
-                choosingPlaylist = try {
+                choosingPlaylist = if (inFolder) nav.api.playlistsFor(track.id) else try {
+                    if (nav.offlineOn) throw OfflineModeOn()
                     nav.api.playlists().also { nav.prefs.playlists = nav.api.json.encodeToString(it) }
                 } catch (_: IOException) {
                     // Away from the server: the ones last seen, added when it's back.
@@ -575,28 +581,22 @@ fun SongMenu(track: Track, nav: Nav) {
                 }
             }
         }
-        MenuRow(t("menu.send_to_party"), Icons.Default.Celebration) {
-            then {
-                scope.launch {
-                    nav.message = try {
-                        nav.api.sendToParty(track.id)
-                        t("menu.sent_to_party")
-                    } catch (e: IOException) {
-                        if (e is ApiException) e.message else t("common.no_server")
-                    }
-                }
-            }
-        }
-        if (nav.canKeepSongs) {
+        if (nav.canKeepSongs && !inFolder) {
             if (kept != null) {
                 MenuRow(t("menu.remove_from_phone"), Icons.Default.Delete) {
-                    then { scope.launch { nav.offline.remove(track.id) } }
+                    then { scope.launch { nav.offline.removeByHand(track) } }
                 }
             } else {
                 MenuRow(t("menu.download"), Icons.Default.Download) {
                     then {
-                        DownloadWorker.enqueue(context, listOf(track), nav.prefs.wifiOnly)
-                        nav.message = if (nav.prefs.wifiOnly) t("menu.downloading_wifi") else t("menu.downloading")
+                        DownloadWorker.enqueue(context, listOf(track))
+                        nav.message = t(
+                            when {
+                                nav.offlineOn -> "dl.waits_online"
+                                nav.prefs.wifiOnly -> "menu.downloading_wifi"
+                                else -> "menu.downloading"
+                            },
+                        )
                     }
                 }
             }
@@ -639,7 +639,7 @@ fun SongMenu(track: Track, nav: Nav) {
                 }
             }
         }
-        MenuRow(t("menu.report"), Icons.Default.Flag) { reporting = true }
+        if (!nav.offlineOn && !inFolder) MenuRow(t("menu.report"), Icons.Default.Flag) { reporting = true }
     }
     if (viewingLyrics) {
         var lyrics by remember(track.id) { mutableStateOf<Lyrics?>(null) }
@@ -683,13 +683,33 @@ fun SongMenu(track: Track, nav: Nav) {
             },
         )
     }
+    if (naming) {
+        NameDialog(t("playlist.new"), "", onDone = { name ->
+            naming = false
+            then {
+                if (name != null) {
+                    scope.launch {
+                        nav.api.createPlaylist(name, listOf(track.id))
+                        nav.message = t("menu.added_to", "name" to name)
+                    }
+                }
+            }
+        })
+    }
     choosingPlaylist?.let { lists ->
         AlertDialog(
             onDismissRequest = { choosingPlaylist = null },
             title = { Text(t("menu.add_to_playlist")) },
             text = {
                 Column {
-                    if (lists.isEmpty()) Text(t("menu.no_playlists"))
+                    if (inFolder) {
+                        TextButton(onClick = {
+                            choosingPlaylist = null
+                            naming = true
+                        }) { Text(t("playlist.new")) }
+                    } else if (lists.isEmpty()) {
+                        Text(t("menu.no_playlists"))
+                    }
                     lists.forEach { list ->
                         TextButton(onClick = {
                             choosingPlaylist = null
@@ -784,7 +804,7 @@ private fun LyricsScreen(
     lyrics: Lyrics?,
     loading: Boolean,
     position: () -> Long,
-    onReport: () -> Unit,
+    onReport: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     androidx.compose.ui.window.Dialog(
@@ -813,7 +833,7 @@ private fun LyricsScreen(
                 }
                 LyricsBlock(lyrics, loading, position, big = true)
                 if (lyrics != null && !lyrics.instrumental) {
-                    TextButton(onClick = onReport) { Text(t("lyrics.report")) }
+                    if (onReport != null) TextButton(onClick = onReport) { Text(t("lyrics.report")) }
                 }
             }
         }

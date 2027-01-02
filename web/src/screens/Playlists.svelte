@@ -4,14 +4,20 @@
   import { api } from '../lib/api'
   import Icon from '../lib/Icon.svelte'
   import ImportPlaylist from '../lib/ImportPlaylist.svelte'
-  import { app, canStartAutoMix, isAdmin, toast } from '../lib/state.svelte'
-  import type { PlaylistListItem } from '../lib/types'
+  import { app, canStartAutoMix, isAdmin, playingFrom, toast } from '../lib/state.svelte'
+  import { EVERYDAY, type BuiltInListItem, type PartyStyle, type PlaylistListItem } from '../lib/types'
 
   let playlists = $state<PlaylistListItem[]>([])
+  let builtIn = $state<BuiltInListItem[]>([])
+  let modes = $state<PartyStyle[]>([])
   let name = $state('')
 
   async function load() {
-    playlists = await api.playlists()
+    ;[playlists, builtIn, modes] = await Promise.all([
+      api.playlists(),
+      api.builtInLists(),
+      isAdmin() ? api.smartPlay().then((smart) => smart.styles.filter((m) => m.id !== EVERYDAY)) : [],
+    ])
   }
 
   onMount(() => {
@@ -21,6 +27,7 @@
   // Reload when the playing playlist changes.
   $effect(() => {
     void app.player.playlist?.id
+    void app.partyMode
     load().catch(() => {})
   })
 
@@ -52,8 +59,19 @@
     }
   }
 
-  /** Wild play has no playlist of its own: its id is negative. */
-  const wild = $derived((app.player.playlist?.id ?? 0) < 0)
+  async function switchMode(mode: PartyStyle) {
+    const on = app.partyMode?.id === mode.id
+    try {
+      if (on) await api.stopPartyMode()
+      else await api.startPartyMode(mode.id)
+      toast(t(on ? 'pm.stopped' : 'pm.started', { name: mode.name }))
+    } catch (e) {
+      toast(e instanceof Error ? e.message : t('common.failed'), true)
+    }
+  }
+
+  /** Wild play has no playlist of its own: its id is -1. */
+  const wild = $derived(app.player.playlist?.id === -1 && !app.partyMode)
 </script>
 
 <h1>{t('nav.playlists')}</h1>
@@ -70,12 +88,12 @@
 
 {#if app.player.playlist}
   <div class="playing card">
-    <span>{t('pls.playing_from')} <b>{app.player.playlist.name}</b></span>
+    <span>{t('pls.playing_from')} <b>{playingFrom(app.player.playlist)}</b></span>
     {#if canStartAutoMix()}<button onclick={stop}>{t('pls.stop')}</button>{/if}
   </div>
 {/if}
 
-{#if isAdmin()}
+{#if isAdmin() && !(app.partyMode && app.player.playlist?.id === -1)}
 <button class="row wild" class:active={wild} onclick={playWild}>
   <span class="icon"><Icon name="shuffle" /></span>
   <span class="text">
@@ -88,6 +106,34 @@
     <span class="play">{t('pls.play')}</span>
   {/if}
 </button>
+{/if}
+
+{#each builtIn as item (item.list)}
+  <a class="row" href="#/playlists/{item.list}">
+    <span class="icon"><Icon name={item.list === 'recently_added' ? 'clock' : 'disc'} /></span>
+    <span class="text">
+      <span class="ellipsis block">{t(`pls.${item.list}`)}</span>
+      <span class="muted small">{t('count.songs', { n: item.songs })} · {t(`pls.${item.list}_note`)}</span>
+    </span>
+    {#if item.active}<span class="badge">{t('pls.playing')}</span>{/if}
+  </a>
+{/each}
+
+{#if modes.length}
+  <h2>{t('pm.title')}</h2>
+  <p class="muted small">{t('pm.short')}</p>
+  {#each modes as mode (mode.id)}
+    <div class="row">
+      <span class="icon"><Icon name="headphones" /></span>
+      <span class="text">
+        <span class="ellipsis block">{mode.name}</span>
+        <span class="muted small">{t('pm.leans', { n: mode.leans })} · {t('pm.bans', { n: mode.bans })}</span>
+      </span>
+      {#if app.partyMode?.id === mode.id}<span class="badge">{t('pm.on')}</span>{/if}
+      <button class="small-button" class:primary={app.partyMode?.id !== mode.id} onclick={() => switchMode(mode)}>{t(app.partyMode?.id === mode.id ? 'pm.stop' : 'pm.start')}</button>
+    </div>
+  {/each}
+  <h2>{t('nav.playlists')}</h2>
 {/if}
 
 <form class="new" onsubmit={create}>

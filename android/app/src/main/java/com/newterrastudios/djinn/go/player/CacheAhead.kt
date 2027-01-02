@@ -34,6 +34,10 @@ fun aheadIndices(current: Int, count: Int, next: (Int) -> Int): List<Int> {
     return found
 }
 
+/** The part of a list a car asks for; more than that is refused. */
+internal fun <T> List<T>.page(page: Int, size: Int): List<T> =
+    drop((page.toLong() * size).coerceIn(0, this.size.toLong()).toInt()).take(size.coerceAtLeast(0))
+
 /**
  * Fetches the next few songs in the queue into the recent cache, one at a
  * time, so they play through a weak signal or a lost one. Songs already
